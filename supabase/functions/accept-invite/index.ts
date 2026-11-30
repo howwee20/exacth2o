@@ -17,7 +17,7 @@ type InviteRow = {
   email: string;
   role: string;
   expires_at: string;
-  access_scope: "project" | "gas_mixer";
+  access_scope: "project" | "gas_mixer" | "walker";
   accepted_at: string | null;
 };
 

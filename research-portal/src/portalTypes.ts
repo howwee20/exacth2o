@@ -83,6 +83,7 @@ export type PortalAccess = {
   projectDirectory?: { id: string; name: string }[];
   deviceId: string | null;
   accessScope: string;
+  walkerResearcher?: boolean;
   gasMixerAllowed: boolean;
   salesSupportAllowed?: boolean;
 } | null;

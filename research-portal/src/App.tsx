@@ -919,6 +919,13 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     );
   }
 
+  const walkerAllowed = isAdmin || portalAccess.walkerResearcher;
+  const walkerPage = walkerAllowed && route.view === "walker-health"
+    ? <WalkerHealthView onBack={() => setPortalView("home")} />
+    : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment")
+      ? <FeatureBoundary name="Walker observation"><WalkerExperimentView userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
+      : null;
+
   if (!isAdmin && portalView === "chamber" && portalAccess.gasMixerAllowed) {
     return <GasMixerResearcherView onBack={() => setPortalView("home")} />;
   }
@@ -926,6 +933,12 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return <main className="px-shell">{portalHeader}<ChamberHealthView onBack={() => setPortalView("home")} /></main>;
   }
 
+  if (!projectAccess && portalAccess.walkerResearcher) {
+    return <main className="px-shell">{portalHeader}{walkerPage ?? <MachineHome>
+      <WalkerMachineTile userId={portalAccess.userId} />
+      {showChamberTile && portalAccess.gasMixerAllowed && <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} />}
+    </MachineHome>}</main>;
+  }
   if (!projectAccess) {
     return (
       <main className="dashboard-shell portal-admin-shell">
@@ -1289,15 +1302,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     );
   }
 
-  if (isAdmin && route.view === "walker-health") {
-    return productShell(<WalkerHealthView onBack={() => setPortalView("home")} />);
-  }
+  if (walkerPage) return productShell(walkerPage);
   if ((isAdmin || portalAccess.gasMixerAllowed) && route.view === "chamber-health") {
     return productShell(<ChamberHealthView onBack={() => setPortalView("home")} />);
-  }
-
-  if (isAdmin && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment")) {
-    return productShell(<FeatureBoundary name="Walker observation"><WalkerExperimentView userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>);
   }
 
   if (isAdmin && portalView === "chamber") {
@@ -1489,7 +1496,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       ) : (
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />
       ))}
-      {isAdmin ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
+      {walkerAllowed ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
       {showChamberTile && (isAdmin || portalAccess.gasMixerAllowed) ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
     </MachineHome>,
   );

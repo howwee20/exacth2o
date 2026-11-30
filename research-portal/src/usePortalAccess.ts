@@ -9,6 +9,7 @@ import { portalAccessTimeoutMs } from "./portalConstants";
 import { needsProjectDirectory,projectDirectoryIds,scopedProjectDirectory,selectPortalAccessRow,selectProjectDevice } from "./portalProjectContext";
 import { type PortalAccess } from "./portalTypes";
 import { supabase } from "./supabase";
+import { walkerProjectId } from "./walkerObservation";
 import { withSupabaseTimeout } from "./supabaseTimeout";
 
 
@@ -42,7 +43,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         const userId = userResponse.data.user?.id ?? null;
         if (!userId) throw { status: 401, message: "Portal session is unavailable" };
 
-        const accessResponse = await withSupabaseTimeout(
+        const [accessResponse, walkerResponse] = await Promise.all([withSupabaseTimeout(
           supabase
             .from("portal_access")
             .select("project_id, role, email, created_at, access_scope")
@@ -52,11 +53,19 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
             .limit(20),
           portalAccessTimeoutMs,
           "Portal access",
-        );
+        ), withSupabaseTimeout(
+          supabase.from("walker_researcher_access").select("user_id").eq("user_id", userId).limit(1),
+          portalAccessTimeoutMs, "Walker researcher access",
+        ).catch(error => ({ data: null, error }))]);
         if (accessResponse.error) throw accessResponse.error;
         const requestedProjectId = new URLSearchParams(window.location.search).get("project");
+        const walkerResearcher = walkerResponse.data?.some(row => row.user_id === userId) === true;
+        if (walkerResponse.error && !accessResponse.data?.length) throw walkerResponse.error;
+        const walkerRow = walkerResearcher ? [{
+          project_id: walkerProjectId, role: "researcher", email: userResponse.data.user?.email ?? null, access_scope: "walker",
+        }] : [];
         const accessRow = selectPortalAccessRow(
-          accessResponse.data ?? [],
+          [...(accessResponse.data ?? []), ...walkerRow],
           requestedProjectId,
         );
         if (!accessRow) return { data: null };
@@ -88,7 +97,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         ).catch(() => null) : null;
         const sales_support_allowed = supportAccess?.error == null && supportAccess?.data === true;
         if (accessRow.access_scope !== "project") {
-          return { data: { ...accessRow, device_id: null, gas_mixer_allowed, sales_support_allowed, user_id: signedInUserId, project_name, project_directory } };
+          return { data: { ...accessRow, walkerResearcher, device_id: null, gas_mixer_allowed, sales_support_allowed, user_id: signedInUserId, project_name, project_directory } };
         }
 
         const deviceResponse = await withSupabaseTimeout(
@@ -115,6 +124,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         return {
           data: {
             ...accessRow,
+            walkerResearcher,
             gas_mixer_allowed,
             sales_support_allowed,
             user_id: signedInUserId,
@@ -150,6 +160,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         projectDirectory: response.data?.project_directory,
         deviceId: response.data?.device_id ?? null,
         accessScope: response.data?.access_scope ?? "none",
+        walkerResearcher: response.data?.walkerResearcher === true,
         gasMixerAllowed: response.data?.gas_mixer_allowed === true,
         salesSupportAllowed: response.data?.sales_support_allowed === true,
       };
