@@ -30,6 +30,8 @@ const RUN = "11111111-1111-4111-8111-111111111111";
 const curve = [100.68, -.1289, .00004];
 const keys = ["B1:A", "B1:B", "B1:C", "B1:D", "B1:E", "B1:F"];
 let inventoryKeys = keys;
+let graphHistoryKeys:string[] = [];
+let holdRows:any[] = [];
 let pairingRows: any[] = [], scheduledRows: any[] = [], experimentRows: any[] = [], assignmentRows: any[] = [];
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 type Cmd = Record<string, any>;
@@ -42,6 +44,8 @@ const normal = (key: string) => json({ sensorKey: key, rawValue: level[key] });
 
 function reset(pots: number[], probes = keys) {
   inventoryKeys = probes;
+  graphHistoryKeys=[];
+  holdRows=[];
   pairingRows = [];
   scheduledRows = [];
   experimentRows = [];
@@ -93,6 +97,7 @@ const tables: Record<string, () => unknown[]> = {
   rhee_discovery_runs: () => [run],
   project_control_commands: () => commands,
   sensor_readings: () => scheduledRows,
+  manual_hold_sessions: () => holdRows,
   experiments: () => experimentRows,
   experiment_assignments: () => assignmentRows,
   device_config_state: () => [{
@@ -157,6 +162,10 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return reader(key, ++asked[key]);
   }
   if (url.pathname === "/auth/v1/user") return json({ id: "owner" });
+  if (url.pathname === "/rest/v1/rpc/rhee_calibration_history") {
+    graphHistoryKeys=(await req.json()).eligible;
+    return json(Object.fromEntries(graphHistoryKeys.map(k=>[k, [[Date.now(),1850,1]]])));
+  }
   if (url.pathname === "/rest/v1/rpc/pulse_rhee_discovery") {
     rpcCalls++;
     const b = await req.json();
@@ -598,6 +607,23 @@ Deno.test("pot 4 replay: the saved run reports its coverage without a new readin
 });
 
 // ---- Live sensor readings: every sensor outside an experiment, and no way to a valve ----
+Deno.test("calibration graph scopes historical samples to current inventory and watering to confirmed routes", options, async () => {
+  reset([4],twoBoards);
+  experimentRows=[{id:"experiment", current_revision_id:"active"}];
+  assignmentRows=[{experiment_id:"experiment",revision_id:"active",sensor_key_snapshot:"B1:A",valve_key_snapshot:"0x20:20",pot_number:70}];
+  const at=new Date().toISOString();
+  holdRows=["released","stopped_before_start","start_failed"].map((end_reason,i)=>({
+    id:"h"+i, status:"closed", relay_address:36, channel:4, started_at:at,ended_at:at,end_reason
+  }));
+  holdRows.push({...holdRows[0],id:"different-valve",channel:5});
+  commands=[{id:"cmd", status:"succeeded",result:{dryRun:false,pulses:[{ok:true,pulseId:"cmd:0x24:4",startedAt:at}]}},
+    {id:"dry",status:"succeeded",result:{dryRun:true,pulses:[{ok:true,pulseId:"dry:0x24:4",startedAt:at}]}}];
+  const graph=await act({action:"graph"});
+  check(!graph.error && graph.keys.length===twoBoards.length-1 && !graphHistoryKeys.includes("B1:A"),"reserved sensors excluded before history read");
+  check(graph.events.map((e:any)=>e.id).sort().join() === "cmd:0x24:4,h0","only confirmed watering in this setup");
+  check(rpcCalls===0 && commands.length===2,"reading the graph sent no valve commands");
+});
+
 Deno.test("live readings follow every sensor outside an experiment and never send a valve command", options, async () => {
   reset([1, 2], twoBoards);
   // The state the operator starts from: a reviewed run that keeps an earlier trial's readings.

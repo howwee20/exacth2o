@@ -23,12 +23,12 @@ export type LoadState = {
 export type ChartPoint = {
   timestampMs: number;
   value: number;
-  reading: SensorReading;
+  reading?: SensorReading;
 };
 
 export type ChartSeries = {
   name: string;
-  kind: "pot" | "group";
+  kind: "pot" | "group" | "sensor";
   zone: number;
   potNumber: number;
   treatment: Treatment;
@@ -100,7 +100,7 @@ export type TooltipState = {
   x: number;
   y: number;
   seriesName: string;
-  seriesKind: "pot" | "group";
+  seriesKind: "pot" | "group" | "sensor";
   color: string;
   zone: number;
   potNumber: number;

@@ -4,6 +4,15 @@ const steps = [1, 2, 3, 6, 12, 24, 48, 168, 336, 720];
 /** Calendar boundaries in the reader's local zone, including daylight-saving transitions. */
 export function timeTicks(domain: { startMs: number; endMs: number }, width: number, minGapPx = 74) {
   const span = Math.max(1, domain.endMs - domain.startMs);
+  if (span < hour * 2) {
+    const stride = [1, 2, 5, 10, 15, 30, 60].map(m => m * 60000).find(ms => ms / span * width >= minGapPx) ?? hour;
+    const format = new Intl.DateTimeFormat("en-US", {hour:"numeric",minute:"2-digit"});
+    const ticks: { at:number; label:string }[] = [];
+    for(let at=Math.ceil(domain.startMs/stride)*stride;at<=domain.endMs && ticks.length<400;at+=stride) {
+      ticks.push({at,label:format.format(at)});
+    }
+    return ticks.length ? ticks : [{at:domain.startMs,label:format.format(domain.startMs)}];
+  }
   const step = steps.find((hours) => hours * hour / span * width >= minGapPx) ?? steps.at(-1)!;
   const dayFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
   const hourFormat = new Intl.DateTimeFormat("en-US", { hour: "numeric" });

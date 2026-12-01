@@ -3,6 +3,12 @@ import { timeTicks, timeZoneLabel } from "./timeAxis";
 const original = process.env.TZ;
 afterAll(() => { process.env.TZ = original; });
 describe("calendar time axis", () => {
+  it("labels short calibration windows between whole-hour ticks", () => {
+    const start = new Date("2026-12-01T17:38:30").getTime();
+    const ticks = timeTicks({startMs:start,endMs:start+15*60000},260,75);
+    expect(ticks.length).toBeGreaterThan(1);
+    expect(ticks.every(t => t.label.includes(":"))).toBe(true);
+  });
   it.each(["2026-10-31", "2027-03-13"])("keeps six-hour ticks on clock boundaries across %s", (date) => {
     process.env.TZ = "America/Detroit";
     const start = new Date(`${date}T00:00:00`).getTime();

@@ -73,6 +73,7 @@ export type Setup = {
   mode: "calibration" | "controlled";
   curve: string;
   pots: Choice[];
+  existing?: Choice[];
 };
 export type Pair = {
   name: string;

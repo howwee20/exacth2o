@@ -14,7 +14,11 @@ export function TimeRangeControl({
   bounds,
   value,
   onChange,
+  presets = timeRangePresets,
+  initialHours = null,
 }: {
+  initialHours?: number | null;
+  presets?: readonly {label:string;hours:number|null}[];
   bounds: TimeBounds | null;
   value: TimeWindow;
   onChange: (value: TimeWindow) => void;
@@ -24,7 +28,7 @@ export function TimeRangeControl({
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
   const [customError, setCustomError] = useState("");
-  const pinnedPreset = useRef<{ hours: number | null; value: TimeWindow } | null>({ hours: null, value: fullTimeWindow });
+  const pinnedPreset = useRef<{ hours: number | null; value: TimeWindow } | null>({ hours: initialHours, value: fullTimeWindow });
   useEffect(() => {
     const pinned = pinnedPreset.current;
     if (!bounds || !pinned) return;
@@ -102,7 +106,7 @@ export function TimeRangeControl({
   if (!bounds) return null;
   const startMs = timeFromPercent(bounds, start);
   const endMs = timeFromPercent(bounds, end);
-  const selected = timeRangePresets.find((preset) => {
+  const selected = presets.find((preset) => {
     const next = presetTimeWindow(bounds, preset.hours);
     return Math.abs(next.start - start) < 0.0001 && Math.abs(next.end - end) < 0.0001;
   });
@@ -163,7 +167,7 @@ export function TimeRangeControl({
         </div>
       </div>
       <div className="time-range-presets" role="group" aria-label="Time range">
-        {timeRangePresets.map((preset) => <button key={preset.label} type="button" aria-pressed={!customOpen && selected === preset}
+        {presets.map((preset) => <button key={preset.label} type="button" aria-pressed={!customOpen && selected === preset}
           onClick={() => { setCustomOpen(false); setCustomError(""); const next = presetTimeWindow(bounds, preset.hours); pinnedPreset.current = { hours: preset.hours, value: next }; onChange(next); }}>{preset.label}</button>)}
         <button type="button" aria-pressed={customOpen || !selected} onClick={() => {
           setCustomStart(localInput(startMs)); setCustomEnd(localInput(endMs)); setCustomError(""); setCustomOpen((open) => !open);

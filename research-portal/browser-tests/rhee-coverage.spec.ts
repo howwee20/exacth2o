@@ -11,6 +11,7 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
   const token=`eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:user.id,role:'authenticated',aud:'authenticated',exp})).toString('base64url')}.test`;
   await page.addInitScript(({token,user,exp})=>localStorage.setItem('sb-zmhdclcjrkntrpynozvo-auth-token',JSON.stringify({access_token:token,refresh_token:'test',token_type:'bearer',expires_in:3600,expires_at:exp,user})),{token,user,exp});
   const now=new Date().toISOString(), run=saved.status.run;
+  await page.addInitScript(id=>sessionStorage.setItem('calibration-traces-paused:'+id,'1'),run.id);
   const config={project_id:project,device_id:device,pairings:[],sensors:[],calibrations:[{name:run.setup.curve,polynomialCoefficientsCommaDelimited:'100.68,-0.1289,0.00004'}],groups:[],observed_at:now,updated_at:now,config_hash:'preview'};
   const actions:string[]=[];
   let started=false;
@@ -30,7 +31,8 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
         const body=req.postDataJSON();actions.push(body.action);
-        if(body.action==='trace')data=saved.traces[body.pot]??{trace:null,coverage:null};
+        if(body.action==='graph')data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};
+        else if(body.action==='trace')data=saved.traces[body.pot]??{trace:null,coverage:null};
         else if(sequence){if(body.action==='series')started=true;else expect(body.action).toBe('status');data={run:seriesRun()};}
         else{expect(body.action).toBe('status');data=saved.status;}
         break;}
@@ -41,6 +43,7 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(`/portal?view=new-experiment&discovery=${run.id}`);
+  await page.getByRole('button',{name:'Pairing controls'}).click();
   return actions;
 }
 test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({ page }) => {
@@ -64,8 +67,9 @@ test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({
   await expect(page.getByText(/pot 1 unresolved/)).toBeVisible();
   // A reload returns to the same saved state, and nothing but reads was sent.
   await page.reload();
+  await page.getByRole('button',{name:'Pairing controls'}).click();
   await expect(page.getByText('14 of 34 responded · D30GQN2D 0/20 · pot 4 unresolved')).toBeVisible();
-  expect(new Set(actions)).toEqual(new Set(['status','trace']));
+  expect(new Set(actions)).toEqual(new Set(['status','trace','graph']));
 });
 
 test('field continuation starts once and follows the live VWC leader after a reload', async ({page})=>{
@@ -76,6 +80,7 @@ test('field continuation starts once and follows the live VWC leader after a rel
   await expect(card.getByText(/0.77 VWC points/)).toBeVisible();
   await expect(page.getByRole('button',{name:'VWC points',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.reload();
+  await page.getByRole('button',{name:'Pairing controls'}).click();
   await expect(card.getByText(/0.77 VWC points/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Stop Autopair'})).toBeVisible();
   expect(actions.filter(a=>a==='series')).toHaveLength(1);

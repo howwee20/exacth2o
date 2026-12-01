@@ -54,6 +54,9 @@ type SensorCanvasChartProps = {
   onChartMoment?: (timestampMs: number) => void;
   /** Smallest height the full chart draws at; several stacked graphs ask for less. */
   minHeight?: number;
+  measurement?: { axis: string; unit: string };
+  timeline?: {id:string; at:number; end?:number; label:string; note?:boolean}[];
+  onSelectMoment?: (id:string) => void;
 };
 
 function SensorCanvasChartComponent({
@@ -69,7 +72,7 @@ function SensorCanvasChartComponent({
   targetLines = noTargetLines,
   describeTarget,
   headerSpace = 0,
-  targetLayer, extraTargetValues = noExtraValues, freezeScale = false, affectedNames, onChartMoment, minHeight = 360,
+  targetLayer, extraTargetValues = noExtraValues, freezeScale = false, affectedNames, onChartMoment, minHeight = 360, measurement, timeline, onSelectMoment,
 }: SensorCanvasChartProps) {
   const [geometry, setGeometry] = useState<ChartBounds | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -164,7 +167,7 @@ function SensorCanvasChartComponent({
 
       const frozen = frozenDomainRef.current;
       const bounds = chartBounds(visibleSeries, width, height, xDomain, targetValues, compact, headerSpace,
-        frozen ? { yMin: frozen.yMin, yMax: frozen.yMax, ySpan: frozen.ySpan, yTicks: frozen.yTicks } : null);
+        frozen ? { yMin: frozen.yMin, yMax: frozen.yMax, ySpan: frozen.ySpan, yTicks: frozen.yTicks } : null, !!measurement);
       boundsRef.current = bounds;
       setGeometry(bounds);
       const { margin, plotWidth, plotHeight, minX, maxX, spanX, xScale, yScale, yTicks } = bounds;
@@ -222,7 +225,7 @@ function SensorCanvasChartComponent({
         context.fillStyle = axisColor;
         context.font = axisFont;
         context.textAlign = "center";
-        context.fillText("VWC (%)", 0, 0);
+        context.fillText(measurement?.axis ?? "VWC (%)", 0, 0);
         context.restore();
       }
 
@@ -374,7 +377,7 @@ function SensorCanvasChartComponent({
       window.removeEventListener("resize", scheduleDraw);
       window.cancelAnimationFrame(animationFrame);
     };
-  }, [affectedNames, compact, freezeScale, gapBySeries, headerSpace, minHeight, selectedName, targetLines, targetValues, viewMode, visibleSeries, wateringMarkers, xDomain]);
+  }, [affectedNames, compact, measurement, freezeScale, gapBySeries, headerSpace, minHeight, selectedName, targetLines, targetValues, viewMode, visibleSeries, wateringMarkers, xDomain]);
 
   function plotPosition(clientX: number, clientY: number) {
     const canvas = canvasRef.current;
@@ -489,7 +492,7 @@ function SensorCanvasChartComponent({
       return;
     }
     const nearest = nearestAt(event);
-    if (nearest?.seriesKind === "pot") {
+    if (nearest && nearest.seriesKind !== "group") {
       setLockedSeriesName(nearest.seriesName);
       onSelectSeries(nearest.seriesName);
       setTooltip(pointOnSeriesAtX(event, nearest.seriesName) ?? nearest);
@@ -554,7 +557,7 @@ function SensorCanvasChartComponent({
   const wrapperWidth = wrapperRef.current?.clientWidth ?? 960;
   const wrapperHeight = wrapperRef.current?.clientHeight ?? 560;
   const potCount = visibleSeries.filter((item) => item.kind === "pot").length;
-  const chartLabel = `${wateringEvents.length ? "Soil moisture with watering events" : "Soil moisture"} (VWC %) for ${potCount} ${potCount === 1 ? "pot" : "pots"}${targetLines.length ? `; ${targetLines.map((line) => line.label).join(", ")}` : ""}.${compact ? "" : " Use the arrow keys to step through readings."}`;
+  const chartLabel = measurement ? `${measurement.axis} for ${visibleSeries.length} ${visibleSeries.length === 1 ? "sensor" : "sensors"}. Use the arrow keys to step through readings.` : `${wateringEvents.length ? "Soil moisture with watering events" : "Soil moisture"} (VWC %) for ${potCount} ${potCount === 1 ? "pot" : "pots"}${targetLines.length ? `; ${targetLines.map((line) => line.label).join(", ")}` : ""}.${compact ? "" : " Use the arrow keys to step through readings."}`;
 
   return (
     <div
@@ -581,6 +584,12 @@ function SensorCanvasChartComponent({
         aria-label={compact ? chartLabel : undefined}
         aria-hidden={compact ? undefined : true}
       />
+      {geometry && timeline?.filter(m => m.at >= geometry.minX && m.at <= geometry.maxX).map(m => (
+        <button type="button" key={m.id} className={"trace-time-mark"+(m.note ? " is-note" : "")}
+          style={{left:geometry.xScale(m.at),top:geometry.margin.top,height:geometry.plotHeight,
+            width:Math.max(2,geometry.xScale(Math.min(m.end ?? m.at, geometry.maxX))-geometry.xScale(m.at))}}
+          aria-label={m.label} title={m.label} onClick={() => onSelectMoment?.(m.id)} />
+      ))}
       {!compact && geometry && targetLayer ? <div className="px-target-layer">
         {targetLayer({ yScale: geometry.yScale, top: geometry.margin.top, bottom: geometry.margin.top + geometry.plotHeight,
           left: geometry.margin.left, right: geometry.margin.left + geometry.plotWidth, pixelsPerPercent: geometry.plotHeight / geometry.ySpan,
@@ -611,7 +620,7 @@ function SensorCanvasChartComponent({
         </div>
       ) : null}
       {!loading && !visibleSeries.length ? (
-        <div className="chart-empty-state" role="status"><strong>{visibleNames.size ? "No readings in this time range" : "No traces selected"}</strong><span>{visibleNames.size ? "Try a wider time range or check reporting status." : "Select a pot or choose Show all to compare readings."}</span></div>
+        <div className="chart-empty-state" role="status"><strong>{measurement && !series.length ? "No eligible sensor readings" : visibleNames.size ? "No readings in this time range" : "No traces selected"}</strong><span>{measurement ? "Readings appear when an eligible sensor reports." : visibleNames.size ? "Try a wider time range or check reporting status." : "Select a pot or choose Show all to compare readings."}</span></div>
       ) : null}
       {wateringTooltip ? (
         <>
@@ -674,18 +683,18 @@ function SensorCanvasChartComponent({
             }}
           >
             <strong>
-              {tooltip.seriesKind === "pot"
+              {tooltip.seriesKind === "sensor" ? tooltip.seriesName : tooltip.seriesKind === "pot"
                 ? `Pot ${tooltip.potNumber}`
                 : `${plantGroupLabel(tooltip.plantGroup)} ${treatmentLabel(tooltip.treatment)}`}
             </strong>
-            <span>{formatMeasurementTime(tooltip.point.timestampMs)}</span>
+            <span>{measurement ? new Date(tooltip.point.timestampMs).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit",second:"2-digit"}) : formatMeasurementTime(tooltip.point.timestampMs)}</span>
             {tooltip.treatment !== "unknown" || tooltip.plantGroup !== "unknown" ? (
               <span>
                 {plantGroupLabel(tooltip.plantGroup)} / {treatmentLabel(tooltip.treatment)}
                 {tooltip.seriesKind === "pot" ? "" : " median"}
               </span>
             ) : null}
-            <b>{tooltip.point.value.toFixed(1)}% VWC</b>
+            <b>{tooltip.point.value.toFixed(measurement ? 2 : 1)}{measurement ? " " + measurement.unit : "% VWC"}</b>
             {tooltipTarget ? <span>{tooltipTarget}</span> : null}
             {tooltipGapBefore ? <small>No readings for {formatDuration(tooltipGapBefore)} before this one</small> : null}
           </div>

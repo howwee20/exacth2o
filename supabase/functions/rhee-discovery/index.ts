@@ -39,6 +39,7 @@ type Watch = {
   startedAt: number;
   until: number; // stops itself; a forgotten phone must not keep the reader busy
   by: string;
+  paused?: boolean;
   probes: Probe[]; // no controller pairing: read one at a time through the bench reader
   scheduled: string[]; // paired but idle: the controller already records these on its schedule
   cursor: number;
@@ -211,6 +212,7 @@ function shownWatch(r: Run, detail: boolean) {
   const keys = [...w.probes.map((p) => p.key), ...w.scheduled];
   return {
     live,
+    paused: w.paused === true,
     startedAt: w.startedAt,
     until: w.until,
     sweeps: w.sweeps,
@@ -223,7 +225,7 @@ function shownWatch(r: Run, detail: boolean) {
     coefficients: detail ? r.progress.coefficients : undefined,
     samples: detail
       ? Object.fromEntries(
-        Object.entries(w.samples).map((
+        Object.entries(w.samples).filter(([k]) => keys.includes(k)).map((
           [k, list],
         ) => [k, list.map((s) => [s.c ?? s.t, s.raw, s.c ? 1 : 0])]),
       )
@@ -231,7 +233,7 @@ function shownWatch(r: Run, detail: boolean) {
     quiet: detail
       ? Object.fromEntries(
         Object.entries(w.reads).filter(([k, n]) =>
-          n.state !== "ok" && !w.samples[k]?.length
+          keys.includes(k) && n.state !== "ok" && !w.samples[k]?.length
         ).map(([k, n]) => [k, n.state]),
       )
       : undefined,
@@ -310,8 +312,8 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
       missing: r.progress.missing,
     }
     : null;
-async function inventory() {
-  const [cf, es, as, rt, ex, cs] = await Promise.all([
+async function sensorInventory() {
+  const [cf, es, as] = await Promise.all([
     db.from("device_config_state").select(
       "pairings,sensors,valves,calibrations,config_hash,updated_at",
     ).eq("project_id", project).eq("device_id", device).single(),
@@ -327,22 +329,8 @@ async function inventory() {
     db.from("experiment_assignments").select(
       "experiment_id,revision_id,pairing_name,sensor_key_snapshot,valve_key_snapshot,pot_number",
     ).eq("project_id", project),
-    db.from("device_runtime_state").select("controller_state,state_fresh_until")
-      .eq("project_id", project).eq("device_id", device).single(),
-    db.from("device_control_executor_status").select(
-      "manual_water_enabled,dry_run,local_api_reachable,observed_at",
-    ).eq("project_id", project).eq("device_id", device).single(),
-    db.from("commissioning_sessions").select("run_id").eq("project_id", project)
-      .eq("device_id", device).eq("active", true).limit(1),
   ]);
-  const config = requireData(cf),
-    active = requireData(es),
-    rows = requireData(as),
-    runtime = requireData(rt),
-    executor = requireData(ex);
-  if (requireData(cs).length) {
-    throw Error("Another Autopair session is open on Rhee.");
-  }
+  const config=requireData(cf), active=requireData(es), rows=requireData(as);
   const assignments = rows.filter((a) =>
     active.some((e) =>
       e.id === a.experiment_id && e.current_revision_id === a.revision_id
@@ -365,13 +353,68 @@ async function inventory() {
   }
   return {
     config,
-    runtime,
-    executor,
     pairs,
     occupiedSensors,
     occupiedValves,
     occupiedPots,
   };
+}
+async function inventory() {
+  const [sensors, rt, ex, cs] = await Promise.all([
+    sensorInventory(),
+    db.from("device_runtime_state").select("controller_state,state_fresh_until")
+      .eq("project_id", project).eq("device_id", device).single(),
+    db.from("device_control_executor_status").select(
+      "manual_water_enabled,dry_run,local_api_reachable,observed_at",
+    ).eq("project_id", project).eq("device_id", device).single(),
+    db.from("commissioning_sessions").select("run_id").eq("project_id", project)
+      .eq("device_id", device).eq("active", true).limit(1),
+  ]);
+  if (requireData(cs).length) throw Error("Another Autopair session is open on Rhee.");
+  return {...sensors, runtime:requireData(rt), executor:requireData(ex)};
+}
+// Events use physical valve routes, independently of any proposed sensor-to-pot match.
+async function calibrationGraph(r: Run) {
+  const inventoryNow = await sensorInventory();
+  const keys = probes(inventoryNow).map(p => p.key);
+  const paired = new Set(inventoryNow.pairs.map(sensorId));
+  const routes = new Map<string, number>();
+  for (const {pot} of [...r.setup.pots, ...(r.setup.existing ?? [])]) {
+    const key = normalizedValveKey(route(pot).key);
+    if (key && !inventoryNow.occupiedValves.has(key)) routes.set(key, pot);
+  }
+  const asOf = Date.now(), since = asOf - 86400000, iso = new Date(since).toISOString();
+  const [history, holds, commands, automatic] = await Promise.all([
+    db.rpc("rhee_calibration_history", {rid:r.id, eligible:keys, scheduled:keys.filter(k => paired.has(k)), since_ms:since}),
+    db.from("manual_hold_sessions").select("id,relay_address,channel,status,end_reason,started_at,ended_at")
+      .eq("project_id", project).eq("device_id", device).gte("started_at",iso).in("status",["open","closed"]).order("started_at",{ascending:false}),
+    db.from("project_control_commands").select("id,result").eq("project_id", project).eq("device_id", device)
+      .eq("command_type","manual_water").eq("status","succeeded").gte("requested_at",iso).order("requested_at",{ascending:false}),
+    db.from("valve_events").select("event_id,valve_key,device_recorded_at,duration_ms").eq("project_id",project).eq("device_id",device)
+      .eq("action","open").eq("source_class","automatic").in("valve_key", [...routes.keys()].flatMap(k => {
+        const [relay,channel] = k.split(":"); return [k,"0x"+Number(relay).toString(16)+":"+channel];
+      })).gte("device_recorded_at",iso).order("device_recorded_at",{ascending:false}),
+  ]);
+  const events: {id:string;pot:number;at:number;end?:number;source:string}[] = [];
+  for(const h of requireData(holds)) {
+    const pot = routes.get(h.relay_address+":"+h.channel);
+    if (!pot || (h.status === "closed" && !["released","expired","continuous_limit","preempted","controller_stop"].includes(h.end_reason))) continue;
+    events.push({id:h.id, pot, at:Date.parse(h.started_at), ...(h.ended_at ? {end:Date.parse(h.ended_at)} : {}), source:"Manual hold"});
+  }
+  for (const cmd of requireData(commands)) {
+    if (cmd.result?.dryRun !== false || !Array.isArray(cmd.result.pulses)) continue;
+    for (const p of cmd.result.pulses) {
+      if (p?.ok !== true || !String(p.pulseId).startsWith(cmd.id+":")) continue;
+      const pot = routes.get(normalizedValveKey(String(p.pulseId).slice(cmd.id.length+1)) ?? "");
+      const at = Date.parse(p.startedAt);
+      if (pot && Number.isFinite(at) && at >= since) events.push({id:p.pulseId,pot,at,source:"Valve pulse"});
+    }
+  }
+  for (const e of requireData(automatic)) {
+    const pot = routes.get(normalizedValveKey(e.valve_key) ?? ""), at = Date.parse(e.device_recorded_at);
+    if (pot && Number.isFinite(at)) events.push({id:e.event_id,pot,at,source:"Controller watering"});
+  }
+  return {keys, samples:requireData(history), coefficients:r.progress.coefficients, asOf, events:events.sort((a,b)=>a.at-b.at)};
 }
 type Inventory = Awaited<ReturnType<typeof inventory>>;
 function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
@@ -429,7 +472,7 @@ function checkController(i: Inventory) {
     !i.executor.local_api_reachable || i.executor.dry_run
   ) throw Error("Waiting for a fresh, running Rhee controller.");
 }
-function probes(i: Inventory): Probe[] {
+function probes(i: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
   const used = new Set(
     i.pairs.filter((p) => i.occupiedValves.has(valveId(p))).map(sensorId),
   );
@@ -983,10 +1026,12 @@ async function watchProbes(r: Run, i: Inventory) {
     );
   }
   if (Date.now() < (g.holdUntil ?? 0)) return;
-  const eligible = new Set(probes(i).map((s) => s.key));
-  // A sensor that joined an experiment since the start is no longer ours to read.
-  w.probes = w.probes.filter((p) => eligible.has(p.key));
-  w.scheduled = w.scheduled.filter((k) => eligible.has(k));
+  const free = probes(i), paired = new Set(i.pairs.map(sensorId));
+  const next = w.probes[w.cursor]?.key;
+  w.probes = free.filter(p => !paired.has(p.key));
+  w.scheduled = free.filter(p => paired.has(p.key)).map(p => p.key);
+  const position = w.probes.findIndex(p => p.key === next);
+  w.cursor = position >= 0 ? position : Math.min(w.cursor, w.probes.length);
   if (!w.probes.length && !w.scheduled.length) {
     return endWatch(r, "Every followed sensor is now in an experiment.");
   }
@@ -1505,6 +1550,10 @@ Deno.serve(async (req) => {
       return reply({ error: "Rhee project access is required." }, 403);
     }
     let r = await current();
+    if (action === "graph") {
+      if (!r || r.id !== body.id) return reply({error:"Calibration setup unavailable."},404);
+      return reply(await calibrationGraph(r));
+    }
     if (action === "trace") {
       if (!r || r.id !== body.id || !r.setup.pots.some((p) => p.pot === body.pot)) {
         return reply({ error: "This pot is unavailable in the current setup." }, 404);
@@ -1607,6 +1656,7 @@ Deno.serve(async (req) => {
           await table().update({
             progress: {
               ...after.progress,
+              watch: {...after.progress.watch, paused:true},
               message: "Live readings stopped. No valve was opened. Your setup is saved.",
             },
             revision: after.revision + 1,

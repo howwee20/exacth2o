@@ -31,7 +31,12 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
       case 'devices':data=[{id:device}];break;
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
-        const body=req.postDataJSON();if(!['status','trace'].includes(body.action))actions.push(body.action);
+        const body=req.postDataJSON();
+        if(body.action==='graph'){
+          data={asOf:Math.max(...Object.values(live.samples).flatMap(list=>(list as number[][]).map(p=>p[0]))),keys:[...keys,...Object.keys(live.quiet)],samples:{...live.samples,'ACTIVE-PAN:A':[[opened,100,1]]},
+            coefficients:[100.68,-0.1289,0.00004],events:[{id:'pot-1',pot:1,at:opened,end:opened+5000,source:'Manual hold'}]};break;
+        }
+        if(!['status','trace'].includes(body.action))actions.push(body.action);
         if(body.action==='trace'){data=saved.traces[body.pot]??{trace:null,coverage:null};break;}
         if(body.action==='monitor')state='live';
         else if(body.action==='stop')state='stopped';
@@ -45,37 +50,35 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(`/portal?view=new-experiment&discovery=${base.id}`);
-  // From the reviewed setup, one tap starts readings. The copy says what it will and will not do.
-  await expect(page.getByText('Readings only. No valve opens.')).toBeVisible();
-  await page.getByRole('button',{name:'Start live readings'}).click();
-  const card=page.getByRole('region',{name:'Live sensor readings'});
-  await expect(card.getByRole('heading',{name:'Sensors not in an experiment'})).toBeVisible();
-  await expect(card.getByText('37 of 81 reporting · pass 13 · each read about every 1 min')).toBeVisible();
+  const card=page.getByRole('region',{name:'Calibration traces'});
   await expect(card.getByText('Live',{exact:true})).toBeVisible();
-  await expect(card.getByRole('img',{name:/Live VWC % for 37 sensors not in an experiment/})).toBeVisible();
-  await expect(card.getByText('Lines between dots are not measurements.',{exact:false})).toBeVisible();
-  await expect(card.getByText('D30GQN2D:d (no answer)')).toBeVisible();
-  await expect(card.getByText('Opened pot 1 for 5 s')).toBeVisible();
-  // The sensor that rose leads the table: the real response to the pot 1 pulse.
-  const first=card.locator('.dt-readings button.dt-row').first();
-  await expect(first).toContainText('A');await expect(first).toContainText('D30GQN2D');await expect(first).toContainText('+1.44');
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
-  await card.screenshot({path:test.info().outputPath('rhee-live-sensors-level-phone.png')});
+  await expect(card.getByRole('group',{name:/VWC .* for 37 sensors/})).toBeVisible();
+  await expect(card.locator('canvas')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Pairing controls'})).toHaveAttribute('aria-expanded','false');
+  await expect(card.getByRole('button',{name:/Pot 1 .*Manual hold/})).toBeVisible();
+  await expect(card.locator('.trace-time-mark:not(.is-note)')).toHaveCount(1);
+  await expect(card.locator('.trace-time-mark.is-note')).toHaveCount(1);
+  await card.getByText(/Sensor legend ·/).click();
+  const colors=await card.locator('.dt-sensor-legend button:not(:disabled) i').evaluateAll(els=>els.map(e=>getComputedStyle(e).backgroundColor));
+  expect(new Set(colors).size).toBe(37);
+  await expect(card.getByText('ACTIVE-PAN:A')).toHaveCount(0);
+  await card.getByText(/Sensor legend ·/).click();
+  await card.getByLabel('Sensor',{exact:true}).selectOption('D30GQN2D:A');
   await card.getByRole('button',{name:'Change since first reading'}).click();
   await card.getByRole('button',{name:'Raw counts'}).click();
-  await expect(first).toContainText('+42.5');
-  await card.screenshot({path:test.info().outputPath('rhee-live-sensors-change-phone.png')});
-  // A timestamped note, then a refresh: the readings and the note are still there.
+  await expect(card.getByRole('group',{name:/Change in raw counts for 1 sensor/})).toBeVisible();
+  await card.getByRole('button',{name:'Show all sensors'}).click();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await card.screenshot({path:test.info().outputPath('rhee-calibration-traces-phone.png')});
+  await card.getByText(/Watering and field notes ·/).click();
   await card.getByLabel('Note what you just did').fill('Poured 200 mL by hand on pot 1');
   await card.getByRole('button',{name:'Mark now'}).click();
-  await expect(card.getByText('Poured 200 mL by hand on pot 1')).toBeVisible();
+  await expect(card.getByRole('button',{name:/Poured 200 mL/}).last()).toBeVisible();
   await page.reload();
-  await expect(card.getByText('Poured 200 mL by hand on pot 1')).toBeVisible();
-  await expect(card.getByText('37 of 81 reporting',{exact:false})).toBeVisible();
+  await expect(card.locator('.trace-time-mark.is-note')).toHaveCount(2);
   await card.getByRole('button',{name:'Stop live readings'}).click();
-  await expect(page.getByText('Live readings stopped. No valve was opened. Your setup is saved.',{exact:false})).toBeVisible();
-  await expect(card.getByRole('button',{name:'Start live readings again'})).toBeVisible();
-  // The saved setup underneath is untouched, and nothing but read-only actions were sent.
-  await expect(page.getByText('14 of 34 responded · D30GQN2D 0/20 · pot 4 unresolved')).toBeVisible();
+  await expect(card.getByRole('button',{name:'Resume live readings'})).toBeVisible();
+  await page.reload();
+  await expect(card.getByRole('button',{name:'Resume live readings'})).toBeVisible();
   expect(actions).toEqual(['monitor','mark','stop']);
 });
