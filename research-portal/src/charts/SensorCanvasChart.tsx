@@ -111,13 +111,15 @@ function SensorCanvasChartComponent({
     () => visibleSeries.some((item) => item.treatment === "drought") && visibleSeries.some((item) => item.treatment !== "drought"),
     [visibleSeries],
   );
+  const sensorTraces = visibleSeries.length > 0 && visibleSeries.every(item => item.kind === "sensor");
   const hasGaps = useMemo(() => visibleSeries.some((item) => {
     const gap = gapBySeries.get(item.name) ?? Infinity;
     for (let index = 1; index < item.points.length; index += 1) {
-      if (item.points[index].timestampMs - item.points[index - 1].timestampMs > gap) return true;
+      const start = item.points[index - 1].timestampMs, end = item.points[index].timestampMs;
+      if (end - start > gap && (!xDomain || (end > xDomain.startMs && start < xDomain.endMs))) return true;
     }
     return false;
-  }), [gapBySeries, visibleSeries]);
+  }), [gapBySeries, visibleSeries, xDomain]);
 
   useEffect(() => {
     if (tooltip && !visibleSeries.some((item) => item.name === tooltip.seriesName)) {
@@ -294,6 +296,22 @@ function SensorCanvasChartComponent({
           buckets,
           gapMs: gapBySeries.get(item.name) ?? gapThresholdMs(null),
         });
+        // Join the actual endpoints across a calibration sampling pause. Only the canvas
+        // gets this dashed stroke. Readouts and matching continue to use captured points.
+        if (item.kind === "sensor" && segments.length > 1) {
+          context.save();
+          context.globalAlpha *= 0.55;
+          context.lineWidth *= 0.85;
+          context.setLineDash([5, 4]);
+          context.beginPath();
+          for (let i = 1; i < segments.length; i++) {
+            const before = segments[i - 1].at(-1)!, after = segments[i][0];
+            context.moveTo(xScale(before.timestampMs), yScale(before.value));
+            context.lineTo(xScale(after.timestampMs), yScale(after.value));
+          }
+          context.stroke();
+          context.restore();
+        }
         for (const segment of segments) {
           if (segment.length === 1) {
             context.beginPath();
@@ -557,7 +575,7 @@ function SensorCanvasChartComponent({
   const wrapperWidth = wrapperRef.current?.clientWidth ?? 960;
   const wrapperHeight = wrapperRef.current?.clientHeight ?? 560;
   const potCount = visibleSeries.filter((item) => item.kind === "pot").length;
-  const chartLabel = measurement ? `${measurement.axis} for ${visibleSeries.length} ${visibleSeries.length === 1 ? "sensor" : "sensors"}. Use the arrow keys to step through readings.` : `${wateringEvents.length ? "Soil moisture with watering events" : "Soil moisture"} (VWC %) for ${potCount} ${potCount === 1 ? "pot" : "pots"}${targetLines.length ? `; ${targetLines.map((line) => line.label).join(", ")}` : ""}.${compact ? "" : " Use the arrow keys to step through readings."}`;
+  const chartLabel = measurement ? `${measurement.axis} for ${visibleSeries.length} ${visibleSeries.length === 1 ? "sensor" : "sensors"}. ${hasGaps ? "Dashed lines span gaps between readings. " : ""}Use the arrow keys to step through readings.` : `${wateringEvents.length ? "Soil moisture with watering events" : "Soil moisture"} (VWC %) for ${potCount} ${potCount === 1 ? "pot" : "pots"}${targetLines.length ? `; ${targetLines.map((line) => line.label).join(", ")}` : ""}.${compact ? "" : " Use the arrow keys to step through readings."}`;
 
   return (
     <div
@@ -600,7 +618,7 @@ function SensorCanvasChartComponent({
           {targetLayer ? null : targetLines.map((line) => <span key={`${line.label}-${line.value}`} style={{ color: targetColors[line.tone] }}><i className="is-dashed" />{line.label}</span>)}
           {hasTreatments ? <span><i className="is-solid" />Control</span> : null}
           {hasTreatments ? <span><i className="is-dashed" />Drought</span> : null}
-          {hasGaps ? <span><i className="is-break" />Line break = no readings</span> : null}
+          {hasGaps ? <span><i className={sensorTraces ? "is-dashed" : "is-break"} />{sensorTraces ? "Dashed = gap between readings" : "Line break = no readings"}</span> : null}
         </div>
       ) : null}
       {wateringEvents.length ? (

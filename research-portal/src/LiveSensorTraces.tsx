@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { SensorCanvasChart } from "./charts/SensorCanvasChart";
 import { TimeRangeControl } from "./charts/TimeRangeControl";
+import { observedCadenceMs } from "./seriesStatistics";
 import { timeFromPercent } from "./charts/chartGeometry";
 import type { ChartSeries } from "./portalTypes";
 import type { DiscoveryRun } from "./RheeDiscovery";
@@ -86,7 +87,10 @@ export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:bool
       return [{timestampMs,value:change ? value-first : value}];
     });
     return {name,kind:"sensor",potNumber:0,zone:0,treatment:"unknown",plantGroup:"unknown",color:sensorColor(name),
-      points,rawPointCount:points.length,expectedIntervalMs:null,invalidCount:0,duplicateCount:0,conflictingDuplicateCount:0};
+      points,rawPointCount:points.length,
+      // Field trials can take several rapid readings from one probe. The newest intervals
+      // describe its current sweep better than the median across those earlier trials.
+      expectedIntervalMs:observedCadenceMs(points.slice(-9)),invalidCount:0,duplicateCount:0,conflictingDuplicateCount:0};
   }),[graph,run.watch?.samples,raw,change]);
   const reporting=series.filter(s=>s.points.length);
   const activeSensor=selected && reporting.some(s=>s.name===selected) ? selected : null;

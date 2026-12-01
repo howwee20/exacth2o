@@ -109,6 +109,16 @@ export function chartBounds(
     if (!item.points.length) continue;
     firstTime = Math.min(firstTime, item.points[0].timestampMs);
     lastTime = Math.max(lastTime, item.points[item.points.length - 1].timestampMs);
+    // When a zoom starts or ends between calibration captures, fit the two measurements
+    // bracketing that boundary too. A window entirely inside a pause still has a trace.
+    if (item.kind === "sensor" && domainIsValid && xDomain) {
+      for (const edge of [xDomain.startMs, xDomain.endMs]) {
+        const i = lowerBound(item.points, edge);
+        if (i > 0 && i < item.points.length && item.points[i].timestampMs !== edge) {
+          inDomain.push(item.points[i - 1], item.points[i]);
+        }
+      }
+    }
     const points = domainIsValid && xDomain
       ? pointsInRange(item.points, xDomain.startMs, xDomain.endMs)
       : item.points;

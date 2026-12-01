@@ -22,6 +22,8 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
     setup:{...base.setup,observations:notes},watch:watch(state==='live')};
   const config={project_id:project,device_id:device,pairings:[],sensors:[],calibrations:[{name:base.setup.curve,polynomialCoefficientsCommaDelimited:'100.68,-0.1289,0.00004'}],groups:[],observed_at:now,updated_at:now,config_hash:'preview'};
   const actions:string[]=[];
+  let includeAfternoon = false;
+  const afternoonCapture = [Date.parse('2026-12-01T22:37:17.210Z'), 2046.5, 1];
   await page.route('https://*.supabase.co/**',async route=>{
     const req=route.request(),url=new URL(req.url()),endpoint=url.pathname.split('/').pop();let data:unknown=[];
     switch(endpoint){
@@ -33,7 +35,10 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
       case 'rhee-discovery':{
         const body=req.postDataJSON();
         if(body.action==='graph'){
-          data={asOf:Math.max(...Object.values(live.samples).flatMap(list=>(list as number[][]).map(p=>p[0]))),keys:[...keys,...Object.keys(live.quiet)],samples:{...live.samples,'ACTIVE-PAN:A':[[opened,100,1]]},
+          const samples = includeAfternoon
+            ? {...live.samples,'D30GQN2D:D':[...live.samples['D30GQN2D:D'],afternoonCapture]}
+            : live.samples;
+          data={asOf:Math.max(...Object.values(samples).flatMap(list=>(list as number[][]).map(p=>p[0]))),keys:[...keys,...Object.keys(live.quiet)],samples:{...samples,'ACTIVE-PAN:A':[[opened,100,1]]},
             coefficients:[100.68,-0.1289,0.00004],events:[{id:'pot-1',pot:1,at:opened,end:opened+5000,source:'Manual hold'}]};break;
         }
         if(!['status','trace'].includes(body.action))actions.push(body.action);
@@ -80,5 +85,28 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
   await expect(card.getByRole('button',{name:'Resume live readings'})).toBeVisible();
   await page.reload();
   await expect(card.getByRole('button',{name:'Resume live readings'})).toBeVisible();
+  // Replay a morning and afternoon capture with the intervening samples absent.
+  includeAfternoon = true;
+  await page.reload();
+  await card.getByLabel('Sensor',{exact:true}).selectOption('D30GQN2D:D');
+  await card.getByRole('button',{name:'24h history'}).click();
+  await expect(card.getByText('Dashed = gap between readings')).toBeVisible();
+  // The center of this window lies hours from either measured endpoint. Both ink
+  // and whitespace must be visible there on the isolated green trace.
+  await expect.poll(async () => card.locator('canvas').evaluate(canvas => {
+    const ctx = canvas.getContext('2d')!;
+    const {width,height}=canvas, start=Math.floor(width*0.45), end=Math.floor(width*0.65);
+    const top=Math.ceil(height*0.1), bottom=Math.floor(height*0.84);
+    const pixels=ctx.getImageData(start,top,end-start,bottom-top).data;
+    let inkColumns=0;
+    for(let x=0;x<end-start;x++) {
+      for(let y=0;y<bottom-top;y++) {
+        const i=4*(y*(end-start)+x);
+        if(pixels[i+1]-Math.max(pixels[i],pixels[i+2])>20) {inkColumns++;break;}
+      }
+    }
+    const fraction=inkColumns/(end-start);
+    return fraction>0.15 && fraction<0.95;
+  })).toBe(true);
   expect(actions).toEqual(['monitor','mark','stop']);
 });
