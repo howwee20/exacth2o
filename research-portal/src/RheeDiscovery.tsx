@@ -77,6 +77,8 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
       {seriesLive&&leader&&<p>Leading response · <strong>{leader.key}</strong> · {leader.delta.toFixed(2)} VWC points · {leader.rawDelta.toFixed(1)} raw counts</p>}
       {onAction&&run.owner&&plan.canStart&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction("series")}>{plan.startedAt?"Resume remaining pots":"Start pots "+plan.pots[0]+"–"+plan.pots.at(-1)+" · 10 seconds each"}</button>}
     </section>}
+    {plan?.startedAt && run.status==="review" && run.missing.length>0 && run.owner && onAction &&
+      <button type="button" disabled={busy} onClick={()=>onAction("monitor")}>Watch live readings for manual watering</button>}
     {(!plan?.startedAt||run.phase==="monitor")&&<LiveSensorTraces run={run} busy={busy} onAction={onAction}/>}
     <DiscoveryTraces run={run} busy={busy} onSingle={onAction&&run.owner&&!plan?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
     {!!run.issues?.length&&<details><summary>{run.issues.length} probe read{run.issues.length>1?'s':''} skipped</summary><ul>{run.issues.map(i=><li key={i.t+i.probe}>{clock(i.t)} · {i.probe} · {i.phase} pass {i.pass}{i.pot?` · pot ${i.pot}`:''} · {i.reason}</li>)}</ul></details>}

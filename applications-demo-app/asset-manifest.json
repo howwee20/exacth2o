@@ -1,28 +1,28 @@
 {
   "../research-portal/src/ExperimentBuilder.tsx": {
-    "file": "assets/ExperimentBuilder-ZZhP36vS.js",
+    "file": "assets/ExperimentBuilder-D-lwm1P-.js",
     "name": "ExperimentBuilder",
     "src": "../research-portal/src/ExperimentBuilder.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_model-DfubCKux.js",
-      "_ExperimentSoilCalibration-THAyyQ79.js",
-      "_PhysicalPotMap-DSpWZdyn.js",
-      "_moisture-BLfCXFj2.js",
+      "_ExperimentSoilCalibration-BisccCeh.js",
+      "_PhysicalPotMap-C0LMJHuF.js",
+      "_moisture-C_0HgCO0.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/analytics/WebsiteAnalyticsWorkspace.tsx": {
-    "file": "assets/WebsiteAnalyticsWorkspace-DDiLza9C.js",
+    "file": "assets/WebsiteAnalyticsWorkspace-CKPBW1An.js",
     "name": "WebsiteAnalyticsWorkspace",
     "src": "../research-portal/src/analytics/WebsiteAnalyticsWorkspace.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_download-B-gnnJDb.js",
+      "_App-sM1greIN.js",
+      "_download-CVYbXlbs.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
@@ -31,196 +31,196 @@
     "src": "../research-portal/src/assets/exacth2o-logo.jpeg"
   },
   "../research-portal/src/autocalibrate/AutocalibratePage.tsx": {
-    "file": "assets/AutocalibratePage-DGbluTW2.js",
+    "file": "assets/AutocalibratePage-Bqk98941.js",
     "name": "AutocalibratePage",
     "src": "../research-portal/src/autocalibrate/AutocalibratePage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
       "../research-portal/src/autocalibrate/AutocalibrateWorkspace.tsx",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js",
-      "_download-B-gnnJDb.js",
+      "_download-CVYbXlbs.js",
       "_orchestrator-Dxj2JeaL.js",
       "../research-portal/src/product/ManualWaterPanel.tsx",
-      "_SettingsChrome-_WEznhyw.js",
-      "_PhysicalPotMap-DSpWZdyn.js"
+      "_SettingsChrome-DUkOlUeI.js",
+      "_PhysicalPotMap-C0LMJHuF.js"
     ]
   },
   "../research-portal/src/autocalibrate/AutocalibrateWorkspace.tsx": {
-    "file": "assets/AutocalibrateWorkspace-BJSSR1CV.js",
+    "file": "assets/AutocalibrateWorkspace-KNeWrrVx.js",
     "name": "AutocalibrateWorkspace",
     "src": "../research-portal/src/autocalibrate/AutocalibrateWorkspace.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_download-B-gnnJDb.js",
+      "_App-sM1greIN.js",
+      "_download-CVYbXlbs.js",
       "_orchestrator-Dxj2JeaL.js",
       "../research-portal/src/product/ManualWaterPanel.tsx",
-      "_SettingsChrome-_WEznhyw.js",
-      "_PhysicalPotMap-DSpWZdyn.js",
+      "_SettingsChrome-DUkOlUeI.js",
+      "_PhysicalPotMap-C0LMJHuF.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/benchCalibration/BenchCalibration.tsx": {
-    "file": "assets/BenchCalibration-BLTZWMco.js",
+    "file": "assets/BenchCalibration-Dt4kIoX0.js",
     "name": "BenchCalibration",
     "src": "../research-portal/src/benchCalibration/BenchCalibration.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_model-DfubCKux.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/health/SystemHealthView.tsx": {
-    "file": "assets/SystemHealthView-RhyfjYVo.js",
+    "file": "assets/SystemHealthView-Buzi0Tjf.js",
     "name": "SystemHealthView",
     "src": "../research-portal/src/health/SystemHealthView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/AccountPage.tsx": {
-    "file": "assets/AccountPage-D6pYbUlv.js",
+    "file": "assets/AccountPage-CAVM28TI.js",
     "name": "AccountPage",
     "src": "../research-portal/src/product/AccountPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_moisture-BLfCXFj2.js",
+      "_App-sM1greIN.js",
+      "_moisture-C_0HgCO0.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/ArchiveExperimentDialog.tsx": {
-    "file": "assets/ArchiveExperimentDialog-BtVjoan9.js",
+    "file": "assets/ArchiveExperimentDialog-DKDsYkxc.js",
     "name": "ArchiveExperimentDialog",
     "src": "../research-portal/src/product/ArchiveExperimentDialog.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/BenchView.tsx": {
-    "file": "assets/BenchView-lYmQW6xS.js",
+    "file": "assets/BenchView-sHS-bG63.js",
     "name": "BenchView",
     "src": "../research-portal/src/product/BenchView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/ExperimentExport.tsx": {
-    "file": "assets/ExperimentExport-DV32LaaE.js",
+    "file": "assets/ExperimentExport-CDqGNGGz.js",
     "name": "ExperimentExport",
     "src": "../research-portal/src/product/ExperimentExport.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_waterline-CO3oXNFD.js",
-      "_recordModel-DOmP0fDc.js",
+      "_App-sM1greIN.js",
+      "_waterline-D4w97i4s.js",
+      "_recordModel-C6G6Inur.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/ManualWaterPanel.tsx": {
-    "file": "assets/ManualWaterPanel-jrV1gJbo.js",
+    "file": "assets/ManualWaterPanel-CcgXZk7e.js",
     "name": "ManualWaterPanel",
     "src": "../research-portal/src/product/ManualWaterPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/PotPage.tsx": {
-    "file": "assets/PotPage-P6GCbgOx.js",
+    "file": "assets/PotPage-CR0HMS0f.js",
     "name": "PotPage",
     "src": "../research-portal/src/product/PotPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_waterline-CO3oXNFD.js",
-      "_measurementPresentation-BDUc4WAL.js",
+      "_App-sM1greIN.js",
+      "_waterline-D4w97i4s.js",
+      "_measurementPresentation-BDqIDRg7.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/RecordView.tsx": {
-    "file": "assets/RecordView-CJc1oNSK.js",
+    "file": "assets/RecordView-DGBAN6yW.js",
     "name": "RecordView",
     "src": "../research-portal/src/product/RecordView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_recordModel-DOmP0fDc.js",
+      "_App-sM1greIN.js",
+      "_recordModel-C6G6Inur.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/product/TrendsView.tsx": {
-    "file": "assets/TrendsView-ieEgP13l.js",
+    "file": "assets/TrendsView-Dvlcv_rc.js",
     "name": "TrendsView",
     "src": "../research-portal/src/product/TrendsView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_waterline-CO3oXNFD.js",
-      "_measurementPresentation-BDUc4WAL.js",
+      "_App-sM1greIN.js",
+      "_waterline-D4w97i4s.js",
+      "_measurementPresentation-BDqIDRg7.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/settings/PortalSettingsPanel.tsx": {
-    "file": "assets/PortalSettingsPanel-D_oZTygk.js",
+    "file": "assets/PortalSettingsPanel-ghRlQbAQ.js",
     "name": "PortalSettingsPanel",
     "src": "../research-portal/src/settings/PortalSettingsPanel.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_SettingsChrome-_WEznhyw.js",
-      "_download-B-gnnJDb.js",
-      "_ExperimentSoilCalibration-THAyyQ79.js",
+      "_App-sM1greIN.js",
+      "_SettingsChrome-DUkOlUeI.js",
+      "_download-CVYbXlbs.js",
+      "_ExperimentSoilCalibration-BisccCeh.js",
       "_demo-dataset-D0E41yC2.js",
       "_model-DfubCKux.js"
     ]
   },
   "../research-portal/src/support/SalesSupportView.tsx": {
-    "file": "assets/SalesSupportView-GQODoZ-i.js",
+    "file": "assets/SalesSupportView-CI0yAPW9.js",
     "name": "SalesSupportView",
     "src": "../research-portal/src/support/SalesSupportView.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
   "../research-portal/src/walker/WalkerExperimentPage.tsx": {
-    "file": "assets/WalkerExperimentPage-DQ7P-CIG.js",
+    "file": "assets/WalkerExperimentPage-BXSCJ5Pc.js",
     "name": "WalkerExperimentPage",
     "src": "../research-portal/src/walker/WalkerExperimentPage.tsx",
     "isDynamicEntry": true,
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
+      "_App-sM1greIN.js",
       "_demo-dataset-D0E41yC2.js"
     ]
   },
-  "_App-BU_I5TPh.js": {
-    "file": "assets/App-BU_I5TPh.js",
+  "_App-sM1greIN.js": {
+    "file": "assets/App-sM1greIN.js",
     "name": "App",
     "isDynamicEntry": true,
     "imports": [
@@ -249,30 +249,30 @@
       "../research-portal/src/product/ManualWaterPanel.tsx"
     ]
   },
-  "_ExperimentSoilCalibration-THAyyQ79.js": {
-    "file": "assets/ExperimentSoilCalibration-THAyyQ79.js",
+  "_ExperimentSoilCalibration-BisccCeh.js": {
+    "file": "assets/ExperimentSoilCalibration-BisccCeh.js",
     "name": "ExperimentSoilCalibration",
     "imports": [
       "index.html",
       "_model-DfubCKux.js",
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ]
   },
-  "_PhysicalPotMap-DSpWZdyn.js": {
-    "file": "assets/PhysicalPotMap-DSpWZdyn.js",
+  "_PhysicalPotMap-C0LMJHuF.js": {
+    "file": "assets/PhysicalPotMap-C0LMJHuF.js",
     "name": "PhysicalPotMap",
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ]
   },
-  "_SettingsChrome-_WEznhyw.js": {
-    "file": "assets/SettingsChrome-_WEznhyw.js",
+  "_SettingsChrome-DUkOlUeI.js": {
+    "file": "assets/SettingsChrome-DUkOlUeI.js",
     "name": "SettingsChrome",
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js",
-      "_download-B-gnnJDb.js"
+      "_App-sM1greIN.js",
+      "_download-CVYbXlbs.js"
     ]
   },
   "_browser-BjcGmAWY.js": {
@@ -284,30 +284,30 @@
     "file": "assets/demo-dataset-D0E41yC2.js",
     "name": "demo-dataset"
   },
-  "_download-B-gnnJDb.js": {
-    "file": "assets/download-B-gnnJDb.js",
+  "_download-CVYbXlbs.js": {
+    "file": "assets/download-CVYbXlbs.js",
     "name": "download",
     "imports": [
       "index.html"
     ]
   },
-  "_measurementPresentation-BDUc4WAL.js": {
-    "file": "assets/measurementPresentation-BDUc4WAL.js",
+  "_measurementPresentation-BDqIDRg7.js": {
+    "file": "assets/measurementPresentation-BDqIDRg7.js",
     "name": "measurementPresentation",
     "imports": [
-      "_waterline-CO3oXNFD.js"
+      "_waterline-D4w97i4s.js"
     ]
   },
   "_model-DfubCKux.js": {
     "file": "assets/model-DfubCKux.js",
     "name": "model"
   },
-  "_moisture-BLfCXFj2.js": {
-    "file": "assets/moisture-BLfCXFj2.js",
+  "_moisture-C_0HgCO0.js": {
+    "file": "assets/moisture-C_0HgCO0.js",
     "name": "moisture",
     "imports": [
       "index.html",
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ]
   },
   "_orchestrator-Dxj2JeaL.js": {
@@ -315,27 +315,27 @@
     "name": "orchestrator",
     "isDynamicEntry": true
   },
-  "_recordModel-DOmP0fDc.js": {
-    "file": "assets/recordModel-DOmP0fDc.js",
+  "_recordModel-C6G6Inur.js": {
+    "file": "assets/recordModel-C6G6Inur.js",
     "name": "recordModel",
     "imports": [
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ]
   },
-  "_waterline-CO3oXNFD.js": {
-    "file": "assets/waterline-CO3oXNFD.js",
+  "_waterline-D4w97i4s.js": {
+    "file": "assets/waterline-D4w97i4s.js",
     "name": "waterline",
     "imports": [
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ]
   },
   "index.html": {
-    "file": "assets/demo-CXGdjf5Z.js",
+    "file": "assets/demo-BWDgoWkQ.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "dynamicImports": [
-      "_App-BU_I5TPh.js"
+      "_App-sM1greIN.js"
     ],
     "assets": [
       "assets/exacth2o-logo.jpeg"
