@@ -102,7 +102,7 @@ const tables: Record<string, () => unknown[]> = {
       boardSerialId: k.split(":")[0],
       address: k.split(":")[1],
     })),
-    valves: [1, 2, 3, 4].map((n) => ({
+    valves: Array.from({length:12}, (_,n)=>n+1).map((n) => ({
       relayAddress: "0x24",
       address: String(n),
     })),
@@ -123,7 +123,7 @@ const tables: Record<string, () => unknown[]> = {
     observed_at: new Date().toISOString(),
   }],
   manual_valve_routes: () =>
-    [1, 2, 3, 4].map((n) => ({
+    Array.from({length:12}, (_,n)=>n+1).map((n) => ({
       pot_number: n,
       status: "confirmed",
       relay_address: 36,
@@ -664,4 +664,76 @@ Deno.test("live readings stop themselves and survive a reader outage without tou
   await tick();
   check(run.status === "review" && /ended after 10 minutes\. No valve was opened/.test(run.progress.message), "it stops itself: " + run.progress.message);
   check(rpcCalls === 0 && !commands.length, "no valve command");
+});
+
+function setupSeries() {
+  const pots = Array.from({length:12}, (_, n) => n + 1);
+  const probes = pots.map((_, n) => (n % 2 ? "B2:" : "B1:") + String.fromCharCode(65+n));
+  reset(pots, probes);
+  run.status = "review";
+  run.progress.phase = "review";
+  run.field_continuation = { pots: pots.slice(3), field: probes.slice(0,3).map((key,n) => ({pot:n+1,key,before:1800,after:1850})) };
+  reader = key => {
+    skew += 300;
+    return json({sensorKey:key, rawValue:level[key], capturedAt:new Date().toISOString()});
+  };
+  return probes;
+}
+function confirmSeries() {
+  const cmd=commands.at(-1)!;
+  const startedAt=new Date().toISOString();
+  skew+=10001;
+  cmd.id=crypto.randomUUID();
+  confirm({result:{dryRun:false,failSafe:"controller_timed_pulse",durationSeconds:10,pulses:[{commandId:cmd.id,
+    pulseId:cmd.id+":0x24:"+cmd.pot,startedAt}]}});
+}
+Deno.test("nine fenced field trials progress on a measured match, survive status reloads and stop after pot 12", options, async () => {
+  const probes=setupSeries();
+  const started = await act({action:"series"});
+  check(started.run?.pot === 4 && run.progress.matches.length === 3, "seeds the measured field results");
+  const actual = probes.slice(3).reverse();
+  for (let pot=4;pot<=12;pot++) {
+    await until(()=>run.status==="review" || run.progress.phase==="receipt");
+    check(commands.length===pot-3 && commands.at(-1)?.pot===pot && run.progress.singlePot===pot && !run.progress.queue.length,"one scoped pulse per pot");
+    confirmSeries();
+    level[actual[pot-4]]+=50;
+    await tick();
+    await tick();
+    const live=(await act({action:"status",detail:true})).run;
+    check(live.phase==="observe" && live.preview[0]?.key===actual[pot-4] && live.trace.after[actual[pot-4]].length===1,"the leading VWC response is visible before confirmation");
+    check(commands.length===pot-3 && !run.progress.matches.some((m:any)=>m.pot===pot),"one reading cannot advance the valve");
+    await until(()=>run.status==="review" || run.progress.phase==="baseline");
+    check(run.progress.matches.find((m:any)=>m.pot===pot)?.sensorKey===actual[pot-4],"blind match for pot "+pot);
+    check(run.progress.archive.after[actual[pot-4]].length===3,"three fresh winner measurements");
+  }
+  check(run.status==="review" && run.progress.matches.length===12 && rpcCalls===9,"all results stop for review");
+  check((await act({action:"series"})).error && (await act({action:"retry"})).error && rpcCalls===9,"refresh and duplicate start cannot rewater");
+});
+Deno.test("a tied or previously matched response holds the next outlet and preserves the field controls", options, async () => {
+  for (const tied of [false,true]) {
+    const probes=setupSeries();
+    await act({action:"series"});
+    await until(()=>run.progress.phase==="receipt");
+    confirmSeries();
+    if (tied) { level[probes[3]]+=60; level[probes[4]]+=60; }
+    else level[probes[0]]+=60;
+    await until(()=>run.status==="review");
+    check(run.progress.matches.length===3 && commands.length===1 && run.progress.missing[0]===4,"stop on disputed pot");
+    check((await act({action:"series"})).error && (await act({action:"single",pot:5})).error,"a new action cannot silently advance or repeat the pulse");
+  }
+});
+Deno.test("a missing field probe, stale capture, or wrong outlet receipt stops the sequence", options, async () => {
+  for (const fault of ["silent","stale","receipt"]) {
+    const probes=setupSeries();
+    if (fault==="silent") reader=k=>k===probes[0]?silent():json({sensorKey:k,rawValue:level[k],capturedAt:new Date().toISOString()});
+    await act({action:"series"});
+    if (fault!=="silent") {
+      await until(()=>run.progress.phase==="receipt");
+      confirmSeries();
+      if (fault==="receipt") commands[0].result.pulses[0].pulseId=commands[0].id+":0x24:5";
+      else reader=k=>json({sensorKey:k,rawValue:level[k]+80,capturedAt:new Date(Date.now()-70000).toISOString()});
+    }
+    await until(()=>run.status==="review");
+    check(run.progress.matches.length===3 && commands.length===(fault==="silent"?0:1),"held on "+fault);
+  }
 });

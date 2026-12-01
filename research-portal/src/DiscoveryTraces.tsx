@@ -12,7 +12,7 @@ type ReadNote = { state: string; t: number; detail?: string; last?: number };
 export type DiscoveryTrace = {
   pot: number; seconds: number; command: string; before: Series; after: Series;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
-  eligible?: string[]; reads?: Record<string, ReadNote>;
+  comparisonPasses?: number; eligible?: string[]; reads?: Record<string, ReadNote>;
 };
 type BoardCoverage = { board: string; eligible: number; attempted: number; responding: number; baseline: number; post: number;
   reasons: Record<string, number>; accepted?: { board: string; by: string; at: number; silent: number } };
@@ -44,8 +44,8 @@ function sampling(trace: DiscoveryTrace, marker: number) {
   for (const list of Object.values(trace.after)) {
     if (!list.length) continue;
     most = Math.max(most, list.length);
-    if (marker) firsts.push((list[0].t - marker) / 1000);
-    for (let i = 1; i < list.length; i++) gaps.push((list[i].t - list[i-1].t) / 1000);
+    if (marker) firsts.push(((list[0].c ?? list[0].t) - marker) / 1000);
+    for (let i = 1; i < list.length; i++) gaps.push(((list[i].c ?? list[i].t) - (list[i-1].c ?? list[i-1].t)) / 1000);
   }
   const every = median(gaps);
   return { most, total, captured, first: firsts.length ? [Math.min(...firsts), Math.max(...firsts)] : null, every };
@@ -60,7 +60,7 @@ function Spark({values, extent}:{values:number[]; extent:number}) {
   </svg>;
 }
 function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:string;live:boolean;coverage?:DiscoveryCoverage|null}) {
-  const [unit,setUnit]=useState<Unit>("raw");
+  const [unit,setUnit]=useState<Unit>(trace.comparisonPasses ? "v" : "raw");
   const [focus,setFocus]=useState("");
   const rows=Array.from(new Set([...Object.keys(trace.before),...Object.keys(trace.after)])).flatMap(key=>{
     const pre=points(trace.before[key]??[],unit), post=points(trace.after[key]??[],unit);
@@ -159,7 +159,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
   const coverage=current?run.coverage??null:saved?.pot===pot?saved.coverage??null:null;
   const blind=(coverage?.boards??[]).filter(b=>coverage!.blind.includes(b.board));
   return <div className="dt-workspace">
-    {run.matches.length>0&&<div className="dt-matches"><strong>Matched probes</strong>{run.matches.map(m=><button type="button" key={m.pot} onClick={()=>setPicked(m.pot)}>Pot {m.pot} · {m.sensorKey} · {signed(m.delta,"v")} VWC points</button>)}</div>}
+    {run.matches.length>0&&<div className="dt-matches"><strong>Matched probes</strong>{run.matches.map(m=><button type="button" key={m.pot} onClick={()=>setPicked(m.pot)}>Pot {m.pot} · {m.sensorKey} · {signed(m.delta,"v")} VWC points{run.continuation?.field.some(f=>f.pot===m.pot)?" · field confirmed":""}</button>)}</div>}
     <nav className="dt-pots" aria-label="Calibration pots">{run.setup.pots.map(p=>{
       const matched=run.matches.some(m=>m.pot===p.pot);
       const running=run.status==="running"&&run.pot===p.pot;
@@ -179,7 +179,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
         {confirmBoard===b.board&&<button type="button" disabled={busy} onClick={()=>setConfirmBoard("")}>Cancel</button>}
       </div>}
     </section>)}
-    {trace?<ResponsePlot key={pot} trace={trace} match={match?.sensorKey} live={active} coverage={coverage}/>:<section className="dt-card"><h4>Sensor response</h4>
+    {trace?<ResponsePlot key={pot+"-"+(trace.comparisonPasses?"series":"trial")} trace={trace} match={match?.sensorKey} live={active} coverage={coverage}/>:<section className="dt-card"><h4>Sensor response</h4>
       {saved?.pot===pot&&saved.error?<p role="alert">{saved.error}</p>:evidence?<><p>{evidence.reason}. This earlier pass saved the rises below without their sample timestamps.</p>
         <ul className="dt-old-rises">{evidence.rises.map(r=><li key={r.key}><b>{r.key}</b><span>{signed(r.rawDelta,"raw")} counts</span></li>)}</ul></>:<p>{saved?.pot===pot?"Readings will appear here when this pot is sampled.":"Loading readings…"}</p>}
     </section>}

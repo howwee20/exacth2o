@@ -13,7 +13,8 @@ type Rise = {key:string; delta:number; rawDelta:number; score?:number};
 type Scan = {pass:number; done:number; total:number; answering:number; readMs?:number; holdUntil?:number};
 type Issue = {t:number; probe:string; phase:string; pass:number; pot?:number; reason:string};
 type Unconfirmed = {pot:number; at:number; why:string};
-export type DiscoveryRun = {watch?:LiveWatch;coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
+type Continuation = {pots:number[]; field:{pot:number;key:string;before:number;after:number}[]; startedAt?:number; canStart:boolean};
+export type DiscoveryRun = {continuation?:Continuation;watch?:LiveWatch;coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
 export async function discoveryRequest(action:string,body:Record<string,unknown>={}) {
   const {data,error}=await supabase.functions.invoke<{run:DiscoveryRun|null}>("rhee-discovery",{body:{action,...body}});
   if(error)throw Error(await functionErrorMessage(error));
@@ -54,6 +55,9 @@ export function DiscoveryTile({projectId}:{projectId?:string}) {
 }
 export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;onEdit?:()=>void}) {
   const [confirmClose,setConfirmClose]=useState(false);
+  const plan=run.continuation;
+  const seriesLive=Boolean(plan?.startedAt && run.status==="running" && run.phase!=="monitor");
+  const leader=run.preview?.[0];
   const [confirmPulse,setConfirmPulse]=useState<number|null>(null);
   const held=new Set(run.unconfirmed?.map(u=>u.pot));
   const retryable=run.missing.filter(p=>!held.has(p));
@@ -64,13 +68,22 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
     <p role="status" className="dt-status">{run.message}{run.status==='running'&&run.phase==='soak'?' '+scanLine(run):''}
       {run.updatedAt&&<> · Updated {new Date(run.updatedAt).toLocaleTimeString()}</>}</p>
     {onAction&&(run.owner||run.canClose)&&run.status==='running'&&<button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction('stop')}>{run.phase==='monitor'?'Stop live readings':'Stop Autopair'}</button>}
-    <LiveSensorTraces run={run} busy={busy} onAction={onAction}/>
-    <DiscoveryTraces run={run} busy={busy} onSingle={onAction&&run.owner?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
+    {plan&&<section className="dt-card" aria-label="Remaining pot sequence">
+      <div className="dt-heading"><div><h4>Automatic calibration · pots {plan.pots[0]}–{plan.pots.at(-1)}</h4>
+        <p>{plan.field.map(f=>"Pot "+f.pot+" = "+f.key).join(" · ")} (field confirmed)</p></div></div>
+      <p>One 10-second pulse per pot. The next pot starts when a unique probe shows a sustained moisture rise.</p>
+      {plan.startedAt&&<p>{run.matches.filter(m=>plan.pots.includes(m.pot)).length} of {plan.pots.length} automatic matches{seriesLive&&<>{' · Pot '+run.pot+' · '+stateLabel(run)}</>}</p>}
+      {seriesLive&&run.scan&&<p>{scanLine(run)}</p>}
+      {seriesLive&&leader&&<p>Leading response · <strong>{leader.key}</strong> · {leader.delta.toFixed(2)} VWC points · {leader.rawDelta.toFixed(1)} raw counts</p>}
+      {onAction&&run.owner&&plan.canStart&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction("series")}>{plan.startedAt?"Resume remaining pots":"Start pots "+plan.pots[0]+"–"+plan.pots.at(-1)+" · 10 seconds each"}</button>}
+    </section>}
+    {(!plan?.startedAt||run.phase==="monitor")&&<LiveSensorTraces run={run} busy={busy} onAction={onAction}/>}
+    <DiscoveryTraces run={run} busy={busy} onSingle={onAction&&run.owner&&!plan?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
     {!!run.issues?.length&&<details><summary>{run.issues.length} probe read{run.issues.length>1?'s':''} skipped</summary><ul>{run.issues.map(i=><li key={i.t+i.probe}>{clock(i.t)} · {i.probe} · {i.phase} pass {i.pass}{i.pot?` · pot ${i.pot}`:''} · {i.reason}</li>)}</ul></details>}
     {run.missing.length>0&&<p>Awaiting a match · {run.missing.join(', ')}</p>}
     {run.unconfirmed?.map(u=><p key={u.pot} role="alert">Pot {u.pot} · pulse sent {clock(u.at)} was not confirmed ({u.why}). The valve may have opened, so Autopair will not pulse it again on its own.</p>)}
-    {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&retryable.length>0&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('retry')}>Retry {retryable.length} unresolved pot{retryable.length>1?'s':''} · 3 seconds per outlet</button>}
-    {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&run.unconfirmed?.map(u=><button key={u.pot} type="button" disabled={busy} onClick={()=>{if(confirmPulse===u.pot)onAction('retry',{repulse:[u.pot]});else setConfirmPulse(u.pot)}}>{confirmPulse===u.pot?`Confirm a second 3-second pulse on pot ${u.pot}`:`Pulse pot ${u.pot} again`}</button>)}
+    {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&!plan&&retryable.length>0&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('retry')}>Retry {retryable.length} unresolved pot{retryable.length>1?'s':''} · 3 seconds per outlet</button>}
+    {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&!plan&&run.unconfirmed?.map(u=><button key={u.pot} type="button" disabled={busy} onClick={()=>{if(confirmPulse===u.pot)onAction('retry',{repulse:[u.pot]});else setConfirmPulse(u.pot)}}>{confirmPulse===u.pot?`Confirm a second 3-second pulse on pot ${u.pot}`:`Pulse pot ${u.pot} again`}</button>)}
     {onAction&&run.owner&&run.status==='review'&&run.matches.length===run.setup.pots.length&&!run.missing.length&&<><p>Saving briefly pauses the controller to install the pairings and soil curve.</p><button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('apply')}>Save matches and apply curve</button></>}
     {onUse&&run.owner&&run.status==='ready'&&<button type="button" className="is-primary" disabled={busy} onClick={onUse}>Continue to create experiment</button>}
     {onEdit&&(run.owner||run.canClose)&&run.status==='review'&&<button type="button" disabled={busy} onClick={onEdit}>Return to saved setup</button>}

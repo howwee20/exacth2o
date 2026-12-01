@@ -56,10 +56,17 @@ type Trace = {
   pot: number; seconds: number; command: string;
   before: Record<string, Sample[]>; after: Record<string, Sample[]>;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
+  comparisonPasses?: number;
   // Every identity that was eligible, with the outcome of its last read. Absent on older traces.
   eligible?: string[]; reads?: Record<string, ReadNote>; decisions?: CoverageDecision[];
 };
+type FieldPlan = {
+  pots: number[];
+  field: { pot: number; key: string; before: number; after: number }[];
+};
 type Progress = {
+  series?: { startedAt: number; known: string[] };
+
   singlePot?: number;
   lastPot?: number;
   openedAt?: number;
@@ -131,6 +138,7 @@ type Run = {
   progress: Progress;
   revision: number;
   worker_version: number;
+  field_continuation?: FieldPlan;
   dispatch_token?: string;
   lease_until: string | null;
   updated_at: string;
@@ -168,11 +176,12 @@ function liveTrace(r: Run): Trace | null {
   return {
     pot, seconds: g.singlePot === pot ? 10 : 3, command: g.command,
     before: g.baseline, after: g.after, queuedAt: g.pulseAt || 0,
+    ...(g.series ? { comparisonPasses: 2 } : {}),
     openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
     eligible: g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
   };
 }
-const postPasses = (g: Progress) => g.singlePot ? 4 : 3;
+const postPasses = (g: Progress) => g.series ? 3 : g.singlePot ? 4 : 3;
 function covered(g: Progress, post = 0): Coverage {
   return coverage(
     g.probes.map((p) => p.key),
@@ -188,7 +197,7 @@ function covered(g: Progress, post = 0): Coverage {
 function shownCoverage(r: Run): Coverage | null {
   const g = r.progress;
   if (r.status === "running") {
-    return covered(g, g.phase === "observe" ? postPasses(g) : 0);
+    return covered(g, g.phase === "observe" ? (g.series ? 2 : postPasses(g)) : 0);
   }
   if (g.coverage) return g.coverage;
   if (!Object.keys(g.baseline ?? {}).length && !g.reads) return null;
@@ -248,7 +257,13 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
       canClose: admin || r.owner_id === uid,
       updatedAt: r.updated_at,
       workerVersion: r.worker_version,
-      singlePot: r.progress.singlePot,
+      singlePot: r.progress.series ? undefined : r.progress.singlePot,
+      continuation: r.field_continuation ? {
+        ...r.field_continuation,
+        startedAt: r.progress.series?.startedAt,
+        canStart: r.status === "review" && (!r.progress.series ||
+          (!r.progress.pulseAt && !r.progress.unconfirmed?.length && !!nextSeriesPot(r))),
+      } : undefined,
       lastPot: r.progress.lastPot,
       trace: detail ? liveTrace(r) : undefined,
       evidence: r.progress.evidence ?? {},
@@ -277,7 +292,7 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
           pass: r.progress.pass + 1,
           done: r.progress.cursor,
           total: r.progress.candidates.length
-            ? (r.progress.pass < (r.progress.phase === "observe" && r.progress.singlePot ? 4 : 3)
+            ? (r.progress.pass < (r.progress.phase === "observe" ? postPasses(r.progress) : 3)
               ? r.progress.candidates.length
               : r.progress.fill?.length ?? 0)
             : r.progress.probes.length,
@@ -553,7 +568,8 @@ async function scan(r: Run, i: Inventory) {
   const baseline = g.phase === "baseline",
     first = baseline && !g.candidates.length && g.pass === 0;
   if (Date.now() < (g.holdUntil ?? 0)) return;
-  const passes = !baseline && g.singlePot ? 4 : 3;
+  const passes = baseline ? 3 : postPasses(g);
+  let early = false;
   const keys = first
     ? g.probes.map((p) => p.key)
     : g.pass < passes
@@ -624,8 +640,10 @@ async function scan(r: Run, i: Inventory) {
       );
       const raw = "raw" in read ? read.raw : NaN;
       const v = g.coefficients.reduceRight((value, c) => value * raw + c, 0);
-      if (Number.isFinite(raw) && raw > 0 && Number.isFinite(v)) {
-        const c = "raw" in read ? read.capturedAt : undefined;
+      const c = "raw" in read ? read.capturedAt : undefined;
+      const fresh = !g.series || (c && c > (readings[key]?.at(-1)?.c ?? 0) &&
+        c >= asked - 60000 && c <= Date.now() + 5000 && (baseline || c >= (g.openedAt ?? g.pulseAt)));
+      if (Number.isFinite(raw) && raw > 0 && Number.isFinite(v) && fresh) {
         (readings[key] ??= []).push({
           v,
           raw,
@@ -635,11 +653,20 @@ async function scan(r: Run, i: Inventory) {
         remember(g, key, "ok");
       } else if ("raw" in read) {
         // An acknowledgement or zero frame is not moisture and not a reading.
-        remember(g, key, "invalid", "raw value " + raw);
+        remember(g, key, "invalid", fresh ? "raw value " + raw : "missing, stale or duplicate capture time");
       } else remember(g, key, "silent");
     }
     g.tries = 0;
     g.cursor++;
+    if (g.series && !baseline && g.pass === 2) {
+      // Two complete comparisons on both boards, plus a third independent capture of the winner.
+      const ranks = rankResponses(g.baseline, g.after, g.candidates);
+      if (ranks[0]?.delta >= .3 && clearResponse(ranks, !coverageGap(covered(g, 2)))) {
+        early = true;
+        break;
+      }
+    }
+    if (g.series && WATCH_YIELD_MS > 0) await sleep(WATCH_YIELD_MS);
     if (Date.now() - saved > 10000) {
       g.message = label();
       if (!await checkpoint(r)) return;
@@ -647,7 +674,7 @@ async function scan(r: Run, i: Inventory) {
     }
   }
   g.message = label();
-  if (g.cursor < keys.length) return;
+  if (!early && g.cursor < keys.length) return;
   if (first) {
     g.candidates = keys.filter((k) =>
       g.baseline[k]?.length || g.unsure?.includes(k)
@@ -664,13 +691,33 @@ async function scan(r: Run, i: Inventory) {
     // A whole board with nothing answering is a coverage hole, not an empty bench.
     const found = covered(g);
     if (found.blind.length) throw blindBoards(g, found);
+    if (g.series) {
+      const missing = g.series.known.filter(key => !g.candidates.includes(key));
+      if (missing.length) throw Error("Previously reporting probes did not answer: " + missing.join(", "));
+      g.series.known = [...new Set([...g.series.known, ...g.candidates])];
+      const previous = g.watch?.samples ?? {};
+      if (g.candidates.every(k => {
+        const past = previous[k]?.slice(-2), current = g.baseline[k]?.[0]?.c;
+        return current && past?.length === 2 && past[0].c && past[1].c &&
+          past[0].c < past[1].c && past[1].c < current && current - past[0].c < 15 * 60000;
+      })) {
+        for (const k of g.candidates) g.baseline[k] = [...previous[k].slice(-2), ...g.baseline[k]];
+        g.pass = 2;
+      }
+    }
   }
   g.cursor = 0;
   g.pass++;
-  if (g.pass < passes) return;
+  if (g.pass < passes) {
+    if (g.series && !baseline && g.pass === 2) {
+      const leader = rankResponses(g.baseline, g.after, g.candidates)[0]?.key;
+      if (leader) g.candidates = [leader, ...g.candidates.filter(k => k !== leader)];
+    }
+    return;
+  }
   // One failed read must not end the run: re-read only the probes that are short, at most twice.
   const short = g.candidates.filter((k) => (readings[k]?.length ?? 0) < passes);
-  if (short.length && g.pass < passes + 2) {
+  if (!early && short.length && g.pass < passes + 2) {
     g.fill = short;
     g.message = "Re-reading " + short.length + " missed probe" +
       (short.length > 1 ? "s" : "") + " for pot " + pot;
@@ -701,6 +748,7 @@ async function scan(r: Run, i: Inventory) {
     }
     if (
       g.candidates.some((k) => {
+        if (g.series && g.matches.some(m => m.sensorKey === k)) return false;
         const v = g.baseline[k].map((s) => s.v);
         return Math.max(...v) - Math.min(...v) > .5;
       })
@@ -719,22 +767,27 @@ async function scan(r: Run, i: Inventory) {
     // Last check before water: every eligible board must be read or explicitly ruled out.
     const ready = covered(g);
     if (ready.blind.length) throw blindBoards(g, ready);
+    if (g.series && (short.length || coverageGap(ready))) {
+      throw Error("Baseline incomplete. " + (coverageGap(ready) || short.join(", ")));
+    }
     g.phase = "pulse";
     g.command = crypto.randomUUID();
     g.message = "Baseline ready for pot " + r.setup.pots[g.potIndex].pot;
     return;
   }
   // Complete means every eligible identity is accounted for, not only the ones that answered.
-  const cov = g.coverage = covered(g, passes);
+  const needed = early ? 2 : passes;
+  const cov = g.coverage = covered(g, needed);
   const gap = coverageGap(cov);
   const complete = !gap &&
-    g.candidates.every((k) => (g.after[k]?.length ?? 0) >= passes);
+    g.candidates.every((k) => (g.after[k]?.length ?? 0) >= needed);
   // Single-pot trials show the immediate response and score three subsequent readings.
   const forMatching = g.singlePot
     ? Object.fromEntries(g.candidates.map(k => [k, (g.after[k] ?? []).slice(-3)]))
     : g.after;
   const rises = rankResponses(g.baseline, forMatching, g.candidates);
-  const best = clearResponse(rises, complete);
+  const winner = clearResponse(rises, complete);
+  const best = g.series && winner && winner.delta < .3 ? null : winner;
   const evidence = (g.evidence ??= {})[pot] = {
     rises,
     complete,
@@ -753,10 +806,10 @@ async function scan(r: Run, i: Inventory) {
     ? g.matches.find((m) => m.sensorKey === best.key)
     : undefined;
   if (prior) {
-    g.matches = g.matches.filter((m) => m !== prior);
+    if (!g.series) g.matches = g.matches.filter((m) => m !== prior);
     g.missing.push(prior.pot, pot);
     evidence.reason = "More than one outlet produced this response";
-    if (g.evidence?.[prior.pot]) g.evidence[prior.pot].reason = evidence.reason;
+    if (!g.series && g.evidence?.[prior.pot]) g.evidence[prior.pot].reason = evidence.reason;
   } else if (best && i.pairs.some((p) => sensorId(p) === best.key)) {
     g.missing.push(pot);
     evidence.reason = "Responding probe already has a controller route";
@@ -773,6 +826,19 @@ async function scan(r: Run, i: Inventory) {
   g.lastPot = pot;
   g.archive = liveTrace(r)!;
   g.baselineRetries = 0;
+  if (g.series) {
+    g.missing = r.setup.pots.filter(p => !g.matches.some(m => m.pot === p.pot)).map(p => p.pot);
+    const next = nextSeriesPot(r);
+    if (g.matches.some(m => m.pot === pot) && next !== undefined) {
+      prepareSeriesPot(r, next, g.after);
+    } else {
+      r.status = "review";
+      g.phase = "review";
+      g.message = next === undefined ? "All remaining pots matched. Review the field and automatic results."
+        : "Paused at pot " + pot + ": " + evidence.reason + ". Review its trace before watering again.";
+    }
+    return;
+  }
   if (g.singlePot === pot) {
     r.status = "review";
     g.phase = "review";
@@ -815,6 +881,86 @@ async function scan(r: Run, i: Inventory) {
 }
 const vwc = (g: Progress, raw: number) =>
   g.coefficients.reduceRight((value, c) => value * raw + c, 0);
+function nextSeriesPot(r: Run) {
+  return r.field_continuation?.pots.find(pot => !r.progress.matches.some(m => m.pot === pot));
+}
+// Each pot is an individually fenced 10-second trial. The SQL pulse guard only accepts its
+// current singlePot with an empty queue. A verdict advances the saved cursor transactionally.
+function prepareSeriesPot(r: Run, pot: number, previous: Record<string, Sample[]>) {
+  const g = r.progress;
+  g.potIndex = r.setup.pots.findIndex(p => p.pot === pot);
+  if (g.potIndex < 0) throw Error("Pot is missing from the saved setup.");
+  g.singlePot = pot;
+  g.queue = [];
+  g.phase = "baseline";
+  g.command = "";
+  g.pulseAt = 0;
+  delete g.openedAt;
+  delete g.acknowledgedAt;
+  delete g.fill;
+  delete g.unsure;
+  delete g.coverage;
+  g.baselineRetries = 0;
+  g.holds = g.tries = g.streak = g.holdUntil = 0;
+  resetScans(g);
+  g.baseline = {};
+  g.after = {};
+  // Reuse two recent actual captures only after surveying the current inventory. Always
+  // capture one new baseline per probe for this pot. An older sweep falls back to new passes.
+  if (g.candidates.length && g.candidates.every(k => {
+    const a = previous[k]?.slice(-2);
+    return a?.length === 2 && a[0].c && a[1].c && a[0].c < a[1].c && Date.now() - a[0].c < 15 * 60000;
+  })) {
+    g.baseline = Object.fromEntries(g.candidates.map(k => [k, previous[k].slice(-2)]));
+    g.pass = 2;
+  }
+  g.message = "Collecting the baseline for pot " + pot + ".";
+}
+async function startSeries(r: Run) {
+  const plan = r.field_continuation, g = r.progress;
+  if (!plan || (g.series && (g.pulseAt || g.unconfirmed?.length))) {
+    throw Error("Review the previous pulse before continuing.");
+  }
+  const i = await inventory();
+  checkController(i);
+  const coeff = checkSelection(i, r.setup, g.matches);
+  if (JSON.stringify(coeff) !== JSON.stringify(g.coefficients)) throw Error("The soil curve changed.");
+  const paired = new Set(i.pairs.map(sensorId));
+  const free = probes(i).filter(p => !paired.has(p.key));
+  const ids = new Set(free.map(p => p.key));
+  for (const field of plan.field) {
+    if (!ids.has(field.key) || !r.setup.pots.some(p => p.pot === field.pot)) throw Error("A field-verified probe or pot is unavailable.");
+    const existing = g.matches.find(m => m.pot === field.pot || m.sensorKey === field.key);
+    if (existing && (existing.pot !== field.pot || existing.sensorKey !== field.key)) throw Error("A field result conflicts with a saved match.");
+    if (!existing) {
+      const v = route(field.pot);
+      g.matches.push({pot:field.pot, name:v.name, valveKey:v.key, sensorKey:field.key, delta:vwc(g,field.after)-vwc(g,field.before)});
+    }
+  }
+  const pot = nextSeriesPot(r);
+  if (!pot || plan.pots.some(p => !r.setup.pots.some(c => c.pot === p) || g.unconfirmed?.some(u => u.pot === p))) {
+    throw Error("These pots are complete or need review of an earlier pulse.");
+  }
+  if (!g.series) {
+    for (const p of [...plan.pots, ...plan.field.map(f => f.pot)]) {
+      if (g.evidence) delete g.evidence[p];
+    }
+  }
+  g.series ??= {startedAt:Date.now(), known:Object.keys(g.watch?.samples ?? {}).filter(k => ids.has(k))};
+  g.series.known = [...new Set([...g.series.known,...g.matches.map(m=>m.sensorKey)])];
+  g.probes = free;
+  g.candidates = [];
+  g.reads = {};
+  g.decisions = [];
+  g.repulse = [];
+  delete g.archive;
+  g.missing = r.setup.pots.filter(p => !g.matches.some(m => m.pot === p.pot)).map(p => p.pot);
+  prepareSeriesPot(r, pot, {});
+  const now = new Date().toISOString();
+  requireData(await table().update({status:"running", progress:g, revision:r.revision+1,
+    dispatch_after:now, updated_at:now, lease_until:null, dispatch_token:null})
+    .eq("id",r.id).eq("status","review").eq("revision",r.revision).select("id").single());
+}
 function keep(w: Watch, key: string, sample: Sample) {
   const list = w.samples[key] ??= [];
   list.push(sample);
@@ -969,6 +1115,16 @@ async function pulse(r: Run, i: Inventory) {
         " has an unconfirmed pulse. Choose it explicitly to pulse this outlet again.",
     );
   }
+  if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
+    throw Error("The outlet is outside the current continuation step.");
+  }
+  if (g.series) {
+    const paired = new Set(i.pairs.map(sensorId));
+    const free = probes(i).filter(p => !paired.has(p.key));
+    if (free.length !== g.probes.length || free.some(p => !g.probes.some(prev => prev.key === p.key && prev.id === p.id))) {
+      throw Error("Available probes changed. Refresh the baseline before continuing.");
+    }
+  }
   const liveRoute = requireData(
     await db.from("manual_valve_routes").select("status,relay_address,channel")
       .eq("project_id", project).eq("device_id", device).eq("pot_number", pot)
@@ -1062,7 +1218,7 @@ async function receipt(r: Run) {
   const g = r.progress, pot = r.setup.pots[g.potIndex].pot;
   const c = requireData(
     await db.from("project_control_commands").select(
-      "status,result,error,started_at,completed_at,expires_at",
+      "id,status,result,error,started_at,completed_at,expires_at",
     ).eq("project_id", project).eq("client_request_id", g.command).single(),
   );
   // Never claimed and no longer claimable: the controller cannot have opened the valve.
@@ -1079,7 +1235,16 @@ async function receipt(r: Run) {
         "). The valve did not open.",
     );
   }
-  const clean = c.status === "succeeded" && c.result &&
+  const timed = c.result?.pulses?.[0];
+  const opened = Date.parse(timed?.startedAt);
+  const routeKey = route(pot).key;
+  const recordedRoute = String(timed?.pulseId ?? "").split(":").slice(1).join(":");
+  const verifiedTimer = !g.series || (timed?.commandId === c.id && c.id &&
+    String(timed?.pulseId ?? "").startsWith(c.id + ":") && c.result?.failSafe === "controller_timed_pulse" &&
+    normalizedValveKey(recordedRoute) === normalizedValveKey(routeKey) &&
+    c.result?.durationSeconds === 10 && Number.isFinite(opened) &&
+    Date.parse(c.completed_at) - opened >= 9500);
+  const clean = verifiedTimer && c.status === "succeeded" && c.result &&
     c.result.dryRun === false && Array.isArray(c.result.pulses) &&
     c.result.pulses.length === 1 && !c.result?.interruptions?.length &&
     !c.result?.interrupted && !c.result?.interruptedBy;
@@ -1090,7 +1255,7 @@ async function receipt(r: Run) {
     if (!settled && Date.now() - g.pulseAt <= 180000) return;
     // Claimed by the controller without a clean receipt: the valve may have opened.
     const why = c.status === "succeeded"
-      ? "the controller reported an interrupted or simulated pulse"
+      ? !verifiedTimer ? "the timed receipt did not verify the expected outlet, duration and opening" : "the controller reported an interrupted or simulated pulse"
       : settled
       ? "the controller reported " + c.status +
         (c.error ? " · " + c.error : "")
@@ -1234,6 +1399,12 @@ async function step(r: Run, action: string) {
   }
   if (r.status !== "running") return;
   if (g.phase === "monitor") return await watchProbes(r, i);
+  if (g.series && g.phase === "observe") {
+    const otherWater = requireData(await db.from("manual_hold_sessions").select("id")
+      .eq("project_id", project).eq("device_id", device)
+      .gte("started_at", new Date(g.pulseAt).toISOString()).limit(1));
+    if (otherWater.length) throw Error("Manual watering overlapped this trial. Review the response before advancing.");
+  }
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
   else if (g.phase === "receipt") await receipt(r);
@@ -1345,7 +1516,7 @@ Deno.serve(async (req) => {
       const cov = trace?.eligible
         ? coverage(trace.eligible, trace.before, trace.after, trace.reads, {
           baseline: 3,
-          post: trace.seconds === 10 ? 4 : 3,
+          post: trace.comparisonPasses ?? (trace.seconds === 10 ? 4 : 3),
         }, trace.decisions)
         : trace && trace.command === r.progress.command && r.status !== "running"
         ? shownCoverage(r)
@@ -1442,6 +1613,11 @@ Deno.serve(async (req) => {
           }).eq("id", after.id).eq("revision", after.revision);
         }
       }
+    } else if (action === "series" && r.status === "review" && r.worker_version === 2) {
+      await startSeries(r);
+    } else if ((action === "retry" || action === "single") && r.field_continuation &&
+      (r.progress.series || action === "retry" || r.field_continuation.field.some(f => f.pot === body.pot))) {
+      throw Error("Use the remaining-pot sequence for this field-verified setup.");
     } else if (action === "monitor" && r.status === "review" && r.worker_version === 2) {
       // Follow every sensor that is not in an experiment. Nothing here can queue a valve command.
       const i = await inventory();
