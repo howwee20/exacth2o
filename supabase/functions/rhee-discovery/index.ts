@@ -1045,7 +1045,7 @@ async function watchProbes(r: Run, i: Inventory) {
   while (Date.now() - started < READ_BUDGET_MS) {
     if (w.cursor >= w.probes.length) {
       // One pass finished: bring in what the controller recorded on its own schedule meanwhile.
-      await copyScheduled(g, w);
+      await copyScheduled(r, w);
       w.sweepMs = Date.now() - w.sweepStarted;
       w.sweepStarted = Date.now();
       w.sweeps++;
@@ -1119,19 +1119,14 @@ async function watchProbes(r: Run, i: Inventory) {
   }
   g.message = label();
 }
-async function copyScheduled(g: Progress, w: Watch) {
+async function copyScheduled(r: Run, w: Watch) {
   if (!w.scheduled.length) return;
-  const rows = await db.from("sensor_readings").select(
-    "sensor_key,raw_value,device_recorded_at,server_received_at",
-  ).eq("project_id", project).eq("device_id", device).in(
-    "sensor_key",
-    w.scheduled,
-  ).gt("device_recorded_at", new Date(w.syncedAt).toISOString()).order(
-    "device_recorded_at",
-  ).limit(1000);
+  const g = r.progress, eligible = new Set(w.scheduled);
+  const rows = await db.rpc("rhee_watch_scheduled", {rid:r.id, since_time:new Date(w.syncedAt).toISOString()});
   // A failed copy is retried at the next pass; the probed sensors are unaffected.
   if (rows.error) return;
   for (const row of rows.data ?? []) {
+    if (!eligible.has(row.sensor_key)) continue;
     const c = Date.parse(row.device_recorded_at), raw = Number(row.raw_value);
     if (!Number.isFinite(c)) continue;
     w.syncedAt = Math.max(w.syncedAt, c);

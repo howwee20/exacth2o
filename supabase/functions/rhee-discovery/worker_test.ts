@@ -162,6 +162,10 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return reader(key, ++asked[key]);
   }
   if (url.pathname === "/auth/v1/user") return json({ id: "owner" });
+  if (url.pathname === "/rest/v1/rpc/rhee_watch_scheduled") {
+    const b=await req.json();
+    return json(scheduledRows.filter(row => run.progress.watch?.scheduled.includes(row.sensor_key) && Date.parse(row.device_recorded_at)>Date.parse(b.since_time)));
+  }
   if (url.pathname === "/rest/v1/rpc/rhee_calibration_history") {
     graphHistoryKeys=(await req.json()).eligible;
     return json(Object.fromEntries(graphHistoryKeys.map(k=>[k, [[Date.now(),1850,1]]])));
