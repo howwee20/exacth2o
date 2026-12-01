@@ -7,10 +7,16 @@ import {
 import {
   type Choice,
   clearResponse,
+  type Coverage,
+  coverage,
+  type CoverageDecision,
+  coverageGap,
   type Match,
   type Pair,
   type Probe,
   rankResponses,
+  type ReadNote,
+  type ReadState,
   type Rise,
   route,
   type Sample,
@@ -18,12 +24,40 @@ import {
   type Setup,
   validateSetup,
   valveId,
+  withDecision,
 } from "./model.ts";
-type Phase = "baseline" | "pulse" | "receipt" | "observe" | "review" | "apply";
+type Phase =
+  | "baseline"
+  | "pulse"
+  | "receipt"
+  | "observe"
+  | "review"
+  | "apply"
+  | "monitor";
+// Live readings of every sensor outside an experiment. This mode has no path to a valve command.
+type Watch = {
+  startedAt: number;
+  until: number; // stops itself; a forgotten phone must not keep the reader busy
+  by: string;
+  probes: Probe[]; // no controller pairing: read one at a time through the bench reader
+  scheduled: string[]; // paired but idle: the controller already records these on its schedule
+  cursor: number;
+  sweeps: number;
+  sweepStarted: number;
+  sweepMs?: number;
+  syncedAt: number; // newest scheduled reading already copied in
+  samples: Record<string, Sample[]>;
+  reads: Record<string, ReadNote>;
+};
+const WATCH_KEEP = 40; // readings kept per sensor
+// Leave the reader free between probes so scheduled measurements keep their cadence.
+const WATCH_YIELD_MS = Number(Deno.env.get("RHEE_WATCH_YIELD_MS") ?? 1500);
 type Trace = {
   pot: number; seconds: number; command: string;
   before: Record<string, Sample[]>; after: Record<string, Sample[]>;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
+  // Every identity that was eligible, with the outcome of its last read. Absent on older traces.
+  eligible?: string[]; reads?: Record<string, ReadNote>; decisions?: CoverageDecision[];
 };
 type Progress = {
   singlePot?: number;
@@ -33,8 +67,12 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { rises: Rise[]; complete: boolean; reason: string }
+    { rises: Rise[]; complete: boolean; reason: string; coverage?: Coverage }
   >;
+  watch?: Watch;
+  reads?: Record<string, ReadNote>; // last outcome for every eligible probe
+  coverage?: Coverage; // snapshot at the last hold or verdict
+  decisions?: CoverageDecision[];
   queue?: number[];
   baselineRetries?: number;
   potIndex: number;
@@ -72,8 +110,9 @@ type Issue = {
   pot?: number;
   reason: string;
 };
-type Read = { raw: number } | { silent: true } | {
+type Read = { raw: number; capturedAt?: number } | { silent: true } | {
   fault: string;
+  state: ReadState;
   fatal?: boolean;
 };
 const READ_BUDGET_MS = 40_000;
@@ -130,7 +169,76 @@ function liveTrace(r: Run): Trace | null {
     pot, seconds: g.singlePot === pot ? 10 : 3, command: g.command,
     before: g.baseline, after: g.after, queuedAt: g.pulseAt || 0,
     openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
+    eligible: g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
   };
+}
+const postPasses = (g: Progress) => g.singlePot ? 4 : 3;
+function covered(g: Progress, post = 0): Coverage {
+  return coverage(
+    g.probes.map((p) => p.key),
+    g.baseline,
+    g.after,
+    g.reads,
+    { baseline: 3, post },
+    g.decisions,
+  );
+}
+// While running, coverage is live. Afterwards it is the snapshot taken at the hold or verdict;
+// runs saved before snapshots existed still hold their last readings.
+function shownCoverage(r: Run): Coverage | null {
+  const g = r.progress;
+  if (r.status === "running") {
+    return covered(g, g.phase === "observe" ? postPasses(g) : 0);
+  }
+  if (g.coverage) return g.coverage;
+  if (!Object.keys(g.baseline ?? {}).length && !g.reads) return null;
+  return covered(g, Object.keys(g.after ?? {}).length ? postPasses(g) : 0);
+}
+// Compact for a phone that polls every few seconds: [time, raw] pairs, capture time when known.
+function shownWatch(r: Run, detail: boolean) {
+  const w = r.progress.watch;
+  if (!w) return undefined;
+  const live = r.status === "running" && r.progress.phase === "monitor";
+  const keys = [...w.probes.map((p) => p.key), ...w.scheduled];
+  return {
+    live,
+    startedAt: w.startedAt,
+    until: w.until,
+    sweeps: w.sweeps,
+    sweepMs: w.sweepMs,
+    cursor: w.cursor,
+    probing: w.probes.length,
+    scheduled: w.scheduled.length,
+    reporting: keys.filter((k) => w.samples[k]?.length).length,
+    keys: detail ? keys : undefined,
+    coefficients: detail ? r.progress.coefficients : undefined,
+    samples: detail
+      ? Object.fromEntries(
+        Object.entries(w.samples).map((
+          [k, list],
+        ) => [k, list.map((s) => [s.c ?? s.t, s.raw, s.c ? 1 : 0])]),
+      )
+      : undefined,
+    quiet: detail
+      ? Object.fromEntries(
+        Object.entries(w.reads).filter(([k, n]) =>
+          n.state !== "ok" && !w.samples[k]?.length
+        ).map(([k, n]) => [k, n.state]),
+      )
+      : undefined,
+  };
+}
+function blindBoards(g: Progress, c: Coverage) {
+  g.coverage = c;
+  const list = c.boards.filter((b) => c.blind.includes(b.board));
+  return Error(
+    list.map((b) =>
+      "Board " + b.board + " did not answer: 0 of " + b.eligible +
+      " eligible probes returned a reading."
+    ).join(" ") +
+      " Autopair cannot tell an unused board from an unreadable one, so it stopped before watering." +
+      " Check that the board is connected and its other sensors are reporting, then retry, or confirm the board is unused.",
+  );
 }
 const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
   r
@@ -144,6 +252,9 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
       lastPot: r.progress.lastPot,
       trace: detail ? liveTrace(r) : undefined,
       evidence: r.progress.evidence ?? {},
+      coverage: shownCoverage(r),
+      decisions: r.progress.decisions ?? [],
+      watch: shownWatch(r, detail),
       preview: r.progress.phase === "observe"
         ? rankResponses(
           r.progress.baseline,
@@ -346,13 +457,20 @@ async function rawProbe(probe: Probe): Promise<Read> {
     status = resp.status;
     text = await resp.text();
   } catch (e) {
+    const timedOut = (e as Error)?.name === "TimeoutError";
     return {
-      fault: (e as Error)?.name === "TimeoutError"
+      state: timedOut ? "timeout" : "unreachable",
+      fault: timedOut
         ? "no answer from the controller within " + PROBE_TIMEOUT_MS / 1000 + " s"
         : "could not reach the controller (" + msg(e) + ")",
     };
   }
-  let data: { error?: string; sensorKey?: string; rawValue?: unknown } = {};
+  let data: {
+    error?: string;
+    sensorKey?: string;
+    rawValue?: unknown;
+    capturedAt?: unknown;
+  } = {};
   try {
     data = JSON.parse(text) ?? {};
   } catch { /* a proxy error page; reported below */ }
@@ -360,10 +478,15 @@ async function rawProbe(probe: Probe): Promise<Read> {
     return { silent: true };
   }
   if (status === 409 && /identity changed/i.test(data.error || "")) {
-    return { fault: data.error!, fatal: true };
+    return { state: "identity", fault: data.error!, fatal: true };
   }
   if (status < 200 || status > 299) {
     return {
+      state: status === 409 && /being read/.test(data.error || "")
+        ? "busy"
+        : status === 504 || status === 408
+        ? "timeout"
+        : "fault",
       fault: "HTTP " + status + " · " +
         (data.error ||
           text.replace(/<[^>]*>|\s+/g, " ").trim().slice(0, 90) ||
@@ -372,14 +495,32 @@ async function rawProbe(probe: Probe): Promise<Read> {
   }
   if (data.sensorKey !== probe.key) {
     return {
+      state: "identity",
       fault: "the reader answered for " + (data.sensorKey || "no probe"),
       fatal: true,
     };
   }
   if (!Number.isFinite(data.rawValue)) {
-    return { fault: "the reader returned a non-numeric value" };
+    return { state: "invalid", fault: "the reader returned a non-numeric value" };
   }
-  return { raw: data.rawValue as number };
+  // The controller's own capture time. The worker's receipt time is kept beside it.
+  const captured = typeof data.capturedAt === "string" ||
+      typeof data.capturedAt === "number"
+    ? new Date(data.capturedAt).getTime()
+    : NaN;
+  return {
+    raw: data.rawValue as number,
+    capturedAt: Number.isFinite(captured) ? captured : undefined,
+  };
+}
+function remember(g: Progress, key: string, state: ReadState, detail?: string) {
+  const prior = (g.reads ??= {})[key], t = Date.now();
+  g.reads[key] = {
+    state,
+    t,
+    ...(detail ? { detail } : {}),
+    ...(state === "ok" ? { last: t } : prior?.last ? { last: prior.last } : {}),
+  };
 }
 function note(r: Run, probe: string, reason: string) {
   const g = r.progress, issues = g.issues ??= [];
@@ -438,6 +579,7 @@ async function scan(r: Run, i: Inventory) {
     const asked = Date.now();
     const read = await rawProbe(probe);
     if ("fault" in read) {
+      remember(g, key, read.state, read.fault);
       if (read.fatal) {
         throw Error(
           "Probe " + key + ": " + read.fault +
@@ -483,8 +625,18 @@ async function scan(r: Run, i: Inventory) {
       const raw = "raw" in read ? read.raw : NaN;
       const v = g.coefficients.reduceRight((value, c) => value * raw + c, 0);
       if (Number.isFinite(raw) && raw > 0 && Number.isFinite(v)) {
-        (readings[key] ??= []).push({ v, raw, t: Date.now() });
-      }
+        const c = "raw" in read ? read.capturedAt : undefined;
+        (readings[key] ??= []).push({
+          v,
+          raw,
+          t: Date.now(),
+          ...(c ? { c } : {}),
+        });
+        remember(g, key, "ok");
+      } else if ("raw" in read) {
+        // An acknowledgement or zero frame is not moisture and not a reading.
+        remember(g, key, "invalid", "raw value " + raw);
+      } else remember(g, key, "silent");
     }
     g.tries = 0;
     g.cursor++;
@@ -509,6 +661,9 @@ async function scan(r: Run, i: Inventory) {
           minimum + " pots. Check that the probes are plugged in.",
       );
     }
+    // A whole board with nothing answering is a coverage hole, not an empty bench.
+    const found = covered(g);
+    if (found.blind.length) throw blindBoards(g, found);
   }
   g.cursor = 0;
   g.pass++;
@@ -561,12 +716,19 @@ async function scan(r: Run, i: Inventory) {
       g.message = "Waiting for stable moisture before the next pulse.";
       return;
     }
+    // Last check before water: every eligible board must be read or explicitly ruled out.
+    const ready = covered(g);
+    if (ready.blind.length) throw blindBoards(g, ready);
     g.phase = "pulse";
     g.command = crypto.randomUUID();
     g.message = "Baseline ready for pot " + r.setup.pots[g.potIndex].pot;
     return;
   }
-  const complete = g.candidates.every((k) => (g.after[k]?.length ?? 0) >= passes);
+  // Complete means every eligible identity is accounted for, not only the ones that answered.
+  const cov = g.coverage = covered(g, passes);
+  const gap = coverageGap(cov);
+  const complete = !gap &&
+    g.candidates.every((k) => (g.after[k]?.length ?? 0) >= passes);
   // Single-pot trials show the immediate response and score three subsequent readings.
   const forMatching = g.singlePot
     ? Object.fromEntries(g.candidates.map(k => [k, (g.after[k] ?? []).slice(-3)]))
@@ -576,8 +738,11 @@ async function scan(r: Run, i: Inventory) {
   const evidence = (g.evidence ??= {})[pot] = {
     rises,
     complete,
+    coverage: cov,
     reason: best
       ? "Clear response"
+      : gap
+      ? gap
       : !complete
       ? "Incomplete readings"
       : rises.length
@@ -646,6 +811,152 @@ async function scan(r: Run, i: Inventory) {
     g.phase = "baseline";
     g.message = "Collecting a fresh baseline for pot " +
       r.setup.pots[g.potIndex].pot;
+  }
+}
+const vwc = (g: Progress, raw: number) =>
+  g.coefficients.reduceRight((value, c) => value * raw + c, 0);
+function keep(w: Watch, key: string, sample: Sample) {
+  const list = w.samples[key] ??= [];
+  list.push(sample);
+  if (list.length > WATCH_KEEP) list.splice(0, list.length - WATCH_KEEP);
+}
+function endWatch(r: Run, why: string) {
+  r.status = "review";
+  r.progress.phase = "review";
+  r.progress.message = why + " No valve was opened.";
+}
+// Read-only by construction: this function reads probes and copies scheduled readings. It never
+// queues a command, never touches the pulse phase, and ends by returning the run to review.
+async function watchProbes(r: Run, i: Inventory) {
+  const g = r.progress, w = g.watch!;
+  if (Date.now() >= w.until) {
+    return endWatch(
+      r,
+      "Live readings ended after " +
+        Math.round((w.until - w.startedAt) / 60000) + " minutes.",
+    );
+  }
+  if (Date.now() < (g.holdUntil ?? 0)) return;
+  const eligible = new Set(probes(i).map((s) => s.key));
+  // A sensor that joined an experiment since the start is no longer ours to read.
+  w.probes = w.probes.filter((p) => eligible.has(p.key));
+  w.scheduled = w.scheduled.filter((k) => eligible.has(k));
+  if (!w.probes.length && !w.scheduled.length) {
+    return endWatch(r, "Every followed sensor is now in an experiment.");
+  }
+  const label = () =>
+    "Reading " + (w.probes.length + w.scheduled.length) +
+    " sensors that are not in an experiment · pass " + (w.sweeps + 1) + " · " +
+    Math.min(w.cursor, w.probes.length) + "/" + w.probes.length +
+    " probed. No valve opens.";
+  const started = Date.now();
+  let saved = started;
+  while (Date.now() - started < READ_BUDGET_MS) {
+    if (w.cursor >= w.probes.length) {
+      // One pass finished: bring in what the controller recorded on its own schedule meanwhile.
+      await copyScheduled(g, w);
+      w.sweepMs = Date.now() - w.sweepStarted;
+      w.sweepStarted = Date.now();
+      w.sweeps++;
+      w.cursor = 0;
+      // Save each finished pass before starting the next one.
+      break;
+    }
+    const probe = w.probes[w.cursor], asked = Date.now();
+    let read = await rawProbe(probe);
+    if ("fault" in read && read.state === "busy") {
+      await sleep(1500); // the reader was serving a scheduled measurement
+      read = await rawProbe(probe);
+    }
+    const prior = w.reads[probe.key];
+    const noteAs = (state: ReadState, detail?: string) => {
+      w.reads[probe.key] = {
+        state,
+        t: Date.now(),
+        ...(detail ? { detail } : {}),
+        ...(state === "ok"
+          ? { last: Date.now() }
+          : prior?.last
+          ? { last: prior.last }
+          : {}),
+      };
+    };
+    if ("fault" in read) {
+      if (read.fatal) {
+        throw Error(
+          "Probe " + probe.key + ": " + read.fault + ". Live readings stopped.",
+        );
+      }
+      noteAs(read.state, read.fault);
+      g.streak = (g.streak ?? 0) + 1;
+      if (g.streak >= 4) {
+        g.holds = (g.holds ?? 0) + 1;
+        g.streak = 0;
+        if (g.holds > 5) {
+          throw Error(
+            "The probe reader stopped answering (last: probe " + probe.key +
+              " · " + read.fault + "). Live readings stopped.",
+          );
+        }
+        g.holdUntil = Date.now() + Math.min(120000, 15000 * 2 ** (g.holds - 1));
+        g.message = "Probe reader is not answering (probe " + probe.key + " · " +
+          read.fault + "). Retry " + g.holds + "/5 at " + clock(g.holdUntil) +
+          ".";
+        return;
+      }
+    } else {
+      g.streak = 0;
+      g.holds = 0;
+      g.readMs = Math.round(
+        g.readMs ? .8 * g.readMs + .2 * (Date.now() - asked) : Date.now() - asked,
+      );
+      const raw = "raw" in read ? read.raw : NaN, v = vwc(g, raw);
+      if (Number.isFinite(raw) && raw > 0 && Number.isFinite(v)) {
+        const c = "raw" in read ? read.capturedAt : undefined;
+        keep(w, probe.key, { v, raw, t: Date.now(), ...(c ? { c } : {}) });
+        noteAs("ok");
+      } else if ("raw" in read) noteAs("invalid", "raw value " + raw);
+      else noteAs("silent");
+    }
+    w.cursor++;
+    if (Date.now() - saved > 10000) {
+      g.message = label();
+      if (!await checkpoint(r)) return;
+      saved = Date.now();
+    }
+    await sleep(WATCH_YIELD_MS);
+  }
+  g.message = label();
+}
+async function copyScheduled(g: Progress, w: Watch) {
+  if (!w.scheduled.length) return;
+  const rows = await db.from("sensor_readings").select(
+    "sensor_key,raw_value,device_recorded_at,server_received_at",
+  ).eq("project_id", project).eq("device_id", device).in(
+    "sensor_key",
+    w.scheduled,
+  ).gt("device_recorded_at", new Date(w.syncedAt).toISOString()).order(
+    "device_recorded_at",
+  ).limit(1000);
+  // A failed copy is retried at the next pass; the probed sensors are unaffected.
+  if (rows.error) return;
+  for (const row of rows.data ?? []) {
+    const c = Date.parse(row.device_recorded_at), raw = Number(row.raw_value);
+    if (!Number.isFinite(c)) continue;
+    w.syncedAt = Math.max(w.syncedAt, c);
+    const v = vwc(g, raw);
+    // An acknowledgement or zero frame is not moisture.
+    if (!Number.isFinite(raw) || raw <= 0 || !Number.isFinite(v)) {
+      w.reads[row.sensor_key] = { state: "invalid", t: c, detail: "raw value " + raw };
+      continue;
+    }
+    keep(w, row.sensor_key, {
+      v,
+      raw,
+      t: Date.parse(row.server_received_at) || c,
+      c,
+    });
+    w.reads[row.sensor_key] = { state: "ok", t: c, last: c };
   }
 }
 async function pulse(r: Run, i: Inventory) {
@@ -922,6 +1233,7 @@ async function step(r: Run, action: string) {
     return;
   }
   if (r.status !== "running") return;
+  if (g.phase === "monitor") return await watchProbes(r, i);
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
   else if (g.phase === "receipt") await receipt(r);
@@ -1028,7 +1340,17 @@ Deno.serve(async (req) => {
       }
       const record = requireData(await db.from("rhee_discovery_traces").select("trace")
         .eq("run_id", r.id).eq("pot", body.pot).order("saved_at", {ascending:false}).limit(1));
-      return reply({ trace: record[0]?.trace ?? null });
+      const trace: Trace | null = record[0]?.trace ?? null;
+      // Older traces kept no eligible list. The run's own last readings still cover its last pulse.
+      const cov = trace?.eligible
+        ? coverage(trace.eligible, trace.before, trace.after, trace.reads, {
+          baseline: 3,
+          post: trace.seconds === 10 ? 4 : 3,
+        }, trace.decisions)
+        : trace && trace.command === r.progress.command && r.status !== "running"
+        ? shownCoverage(r)
+        : null;
+      return reply({ trace, coverage: cov });
     }
     if (action === "status" || action === "tick") {
       return reply({ run: visible(r, user.id, access.role === "admin", body.detail === true) });
@@ -1101,11 +1423,110 @@ Deno.serve(async (req) => {
       }, 403);
     }
     if (action === "close" || action === "stop") {
+      const watching = r.status === "running" && r.progress.phase === "monitor";
       const stopped = await db.rpc("stop_rhee_discovery", {
         run_id: r.id,
         keep_setup: action === "stop",
       });
       if (stopped.error) throw Error(stopped.error.message);
+      if (watching && action === "stop") {
+        // The shared stop message talks about pulses. Live readings never had one.
+        const after = await current();
+        if (after && after.id === r.id && after.status === "review") {
+          await table().update({
+            progress: {
+              ...after.progress,
+              message: "Live readings stopped. No valve was opened. Your setup is saved.",
+            },
+            revision: after.revision + 1,
+          }).eq("id", after.id).eq("revision", after.revision);
+        }
+      }
+    } else if (action === "monitor" && r.status === "review" && r.worker_version === 2) {
+      // Follow every sensor that is not in an experiment. Nothing here can queue a valve command.
+      const i = await inventory();
+      checkController(i);
+      const free = probes(i);
+      const paired = new Set(i.pairs.map(sensorId));
+      const unpaired = free.filter((p) => !paired.has(p.key));
+      const scheduled = free.filter((p) => paired.has(p.key)).map((p) => p.key);
+      if (!free.length) throw Error("Every sensor is in an experiment.");
+      const minutes = Math.min(180, Math.max(5, Number(body.minutes) || 60));
+      const now = Date.now();
+      const watch: Watch = {
+        startedAt: now,
+        until: now + minutes * 60000,
+        by: user.id,
+        probes: unpaired,
+        scheduled,
+        cursor: 0,
+        sweeps: 0,
+        sweepStarted: now,
+        syncedAt: now - 30 * 60000, // start the scheduled sensors with their last half hour
+        samples: {},
+        reads: {},
+      };
+      const begun = await table().update({
+        status: "running",
+        progress: {
+          ...r.progress,
+          phase: "monitor",
+          watch,
+          streak: 0,
+          holds: 0,
+          holdUntil: 0,
+          message: "Reading " + free.length +
+            " sensors that are not in an experiment. No valve opens.",
+        },
+        revision: r.revision + 1,
+        updated_at: new Date().toISOString(),
+        dispatch_after: new Date().toISOString(),
+        lease_until: null,
+        dispatch_token: null,
+      }).eq("id", r.id).eq("revision", r.revision).eq("status", "review")
+        .select("id").single();
+      if (begun.error) throw Error(begun.error.message);
+    } else if (action === "mark" && r.worker_version === 2) {
+      // A timestamped operator observation ("poured water on pot 1"). Kept with the setup, which
+      // the worker never rewrites, so a note is not lost to a reading in flight.
+      const text = String(body.text ?? "").trim().slice(0, 140);
+      if (!text) throw Error("Write what you observed.");
+      const notes = [
+        ...((r.setup as Setup & { observations?: unknown[] }).observations ?? []),
+        { t: Date.now(), by: user.id, text },
+      ].slice(-50);
+      const noted = await table().update({
+        setup: { ...r.setup, observations: notes },
+      }).eq("id", r.id).select("id").single();
+      if (noted.error) throw Error(noted.error.message);
+    } else if (action === "coverage" && r.status === "review" && r.worker_version === 2) {
+      // The operator rules a silent board out. Recorded with who and when; it is never inferred.
+      const now = shownCoverage(r);
+      const board = now?.boards.find((b) =>
+        b.board === body.board && !b.responding && !b.accepted
+      );
+      if (!now || !board) {
+        throw Error("That board is not waiting for a coverage decision.");
+      }
+      const decision: CoverageDecision = {
+        board: board.board,
+        by: user.id,
+        at: Date.now(),
+        silent: board.eligible,
+      };
+      const decided = await table().update({
+        progress: {
+          ...r.progress,
+          decisions: [...(r.progress.decisions ?? []), decision],
+          coverage: withDecision(now, decision),
+          message: "Board " + board.board + " recorded as unused (" +
+            board.eligible + " silent addresses). Retry to continue without it.",
+        },
+        revision: r.revision + 1,
+        updated_at: new Date().toISOString(),
+      }).eq("id", r.id).eq("revision", r.revision).eq("status", "review")
+        .select("id").single();
+      if (decided.error) throw Error(decided.error.message);
     } else if (action === "single" && r.status === "review" && r.worker_version === 2) {
       const i = await inventory();
       checkController(i);
@@ -1148,6 +1569,7 @@ Deno.serve(async (req) => {
         candidates: [],
         baseline: {},
         after: {},
+        reads: {},
         baselineRetries: 0,
         pass: 0,
         cursor: 0,
@@ -1167,6 +1589,7 @@ Deno.serve(async (req) => {
       };
       delete g.fill;
       delete g.unsure;
+      delete g.coverage;
       delete g.singlePot;
       delete g.openedAt;
       delete g.acknowledgedAt;

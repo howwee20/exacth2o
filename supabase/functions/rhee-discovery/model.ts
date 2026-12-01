@@ -11,7 +11,56 @@ export type Match = {
   valveKey: string;
   delta: number;
 };
-export type Sample = { v: number; raw?: number; t: number };
+// t is when the worker received the reading; c is when the controller captured it.
+// Samples saved before capture time was kept have no c.
+export type Sample = { v: number; raw?: number; t: number; c?: number };
+// Why a probe has no usable measurement. "silent" means the reader asked and nothing valid came
+// back. An empty address and a dead board give the same answer, so occupancy stays unknown.
+export type ReadState =
+  | "ok"
+  | "silent"
+  | "busy"
+  | "timeout"
+  | "identity"
+  | "invalid"
+  | "unreachable"
+  | "fault";
+// last is when this probe most recently gave a valid reading in this run.
+export type ReadNote = {
+  state: ReadState;
+  t: number;
+  detail?: string;
+  last?: number;
+};
+// The operator's recorded decision that a board with no answering probe is unused.
+export type CoverageDecision = {
+  board: string;
+  by: string;
+  at: number;
+  silent: number;
+};
+export type BoardCoverage = {
+  board: string;
+  eligible: number;
+  attempted: number;
+  responding: number;
+  baseline: number;
+  post: number;
+  reasons: Record<string, number>;
+  accepted?: CoverageDecision;
+};
+export type Coverage = {
+  recorded: boolean; // false: saved before per-probe outcomes were kept
+  eligible: number;
+  attempted: number;
+  responding: number;
+  baseline: number;
+  post: number;
+  boards: BoardCoverage[];
+  blind: string[]; // boards with eligible probes, no reading at all and no decision
+  short: string[]; // probes that exist or may exist but lack a full series
+  summary: string;
+};
 export type Rise = {
   key: string;
   delta: number;
@@ -123,4 +172,112 @@ export function clearResponse(rises: Rise[], complete: boolean): Rise | null {
     rises.slice(1).some((other) => other.delta >= .7 * best.delta)
   ) return null;
   return best;
+}
+
+const boardOf = (key: string) => key.slice(0, key.lastIndexOf(":"));
+
+// Coverage is counted over every eligible identity, never over the probes that happened to answer.
+export function coverage(
+  eligible: string[],
+  baseline: Record<string, Sample[]>,
+  after: Record<string, Sample[]>,
+  reads: Record<string, ReadNote> | undefined,
+  need: { baseline: number; post: number },
+  decisions: CoverageDecision[] = [],
+): Coverage {
+  const boards = new Map<string, BoardCoverage>();
+  const short: string[] = [];
+  for (const key of eligible) {
+    const name = boardOf(key);
+    let b = boards.get(name);
+    if (!b) {
+      b = {
+        board: name,
+        eligible: 0,
+        attempted: 0,
+        responding: 0,
+        baseline: 0,
+        post: 0,
+        reasons: {},
+      };
+      boards.set(name, b);
+    }
+    const pre = baseline[key]?.length ?? 0, post = after[key]?.length ?? 0;
+    const note = reads?.[key];
+    const answered = pre > 0 || post > 0;
+    b.eligible++;
+    // Before outcomes were kept, the first pass still asked every eligible probe.
+    if (answered || note || !reads) b.attempted++;
+    if (answered) b.responding++;
+    if (pre >= need.baseline) b.baseline++;
+    if (need.post ? post >= need.post : post > 0) b.post++;
+    if (!answered) {
+      const why = note?.state ?? (reads ? "not read" : "not recorded");
+      b.reasons[why] = (b.reasons[why] ?? 0) + 1;
+    }
+    // A silent address may be empty. Anything else points at a probe that could not be read.
+    const exists = answered ||
+      (!!note && (note.state !== "silent" || note.last != null));
+    if (exists && (pre < need.baseline || post < need.post)) short.push(key);
+  }
+  return decide([...boards.values()], !!reads, short, decisions);
+}
+
+function decide(
+  list: BoardCoverage[],
+  recorded: boolean,
+  short: string[],
+  decisions: CoverageDecision[],
+): Coverage {
+  for (const b of list) {
+    const accepted = decisions.findLast((d) => d.board === b.board);
+    if (accepted && !b.responding) b.accepted = accepted;
+  }
+  const total = (pick: (b: BoardCoverage) => number) =>
+    list.reduce((sum, b) => sum + pick(b), 0);
+  const responding = total((b) => b.responding), eligible = total((b) =>
+    b.eligible
+  );
+  return {
+    recorded,
+    eligible,
+    attempted: total((b) => b.attempted),
+    responding,
+    baseline: total((b) => b.baseline),
+    post: total((b) => b.post),
+    boards: list,
+    blind: list.filter((b) => !b.responding && !b.accepted).map((b) => b.board),
+    short,
+    summary: [
+      responding + " of " + eligible + " responded",
+      ...list.filter((b) => !b.responding).map((b) =>
+        b.board + " 0/" + b.eligible + (b.accepted ? " (confirmed unused)" : "")
+      ),
+    ].join(" · "),
+  };
+}
+
+// Apply a recorded decision to a saved coverage snapshot.
+export function withDecision(c: Coverage, d: CoverageDecision): Coverage {
+  return decide(
+    c.boards.map((b) => ({ ...b })),
+    c.recorded,
+    c.short,
+    [d],
+  );
+}
+
+// A match needs the whole eligible inventory accounted for, not only the probes that answered.
+export function coverageGap(c: Coverage): string {
+  if (c.blind.length) {
+    return "Coverage gap · " + c.blind.map((name) => {
+      const b = c.boards.find((x) => x.board === name)!;
+      return name + " 0/" + b.eligible;
+    }).join(" · ");
+  }
+  if (c.short.length) {
+    return "Incomplete readings · " + c.short.slice(0, 3).join(", ") +
+      (c.short.length > 3 ? " and " + (c.short.length - 3) + " more" : "");
+  }
+  return "";
 }

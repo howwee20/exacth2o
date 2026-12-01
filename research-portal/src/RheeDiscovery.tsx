@@ -1,4 +1,5 @@
-import { DiscoveryTraces, type DiscoveryTrace } from "./DiscoveryTraces";
+import { DiscoveryTraces, type DiscoveryCoverage, type DiscoveryTrace } from "./DiscoveryTraces";
+import { LiveSensorTraces, type LiveWatch, type Observation } from "./LiveSensorTraces";
 import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import { supabase } from "./supabase";
@@ -7,12 +8,12 @@ import { scheduleVisiblePolling } from "./visiblePolling";
 import { PortalLink } from "./product/PortalLink";
 
 export type DiscoveryChoice = { pot: number; group: string; target: number | null };
-export type DiscoverySetup = {name: string; mode: "calibration" | "controlled"; curve: string; pots: DiscoveryChoice[]; existing?: DiscoveryChoice[]};
+export type DiscoverySetup = {name: string; mode: "calibration" | "controlled"; curve: string; pots: DiscoveryChoice[]; existing?: DiscoveryChoice[]; observations?: Observation[]};
 type Rise = {key:string; delta:number; rawDelta:number; score?:number};
 type Scan = {pass:number; done:number; total:number; answering:number; readMs?:number; holdUntil?:number};
 type Issue = {t:number; probe:string; phase:string; pass:number; pot?:number; reason:string};
 type Unconfirmed = {pot:number; at:number; why:string};
-export type DiscoveryRun = {singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
+export type DiscoveryRun = {watch?:LiveWatch;coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
 export async function discoveryRequest(action:string,body:Record<string,unknown>={}) {
   const {data,error}=await supabase.functions.invoke<{run:DiscoveryRun|null}>("rhee-discovery",{body:{action,...body}});
   if(error)throw Error(await functionErrorMessage(error));
@@ -25,7 +26,7 @@ function stateLabel(run:DiscoveryRun) {
   if(run.status==='applying')return 'Installing pairings';
   if(run.scan?.holdUntil && run.scan.holdUntil>Date.now())return 'Reader not answering · retrying';
   if(run.phase==='baseline' && run.scan && !run.finished && run.scan.total>run.scan.answering && run.scan.pass===1)return 'Finding probes';
-  return ({baseline:'Reading baseline',pulse:'Opening valve',receipt:'Waiting for valve receipt',soak:'Water soaking in',observe:'Watching moisture'} as Record<string,string>)[run.phase]??'Autopair';
+  return ({monitor:'Reading sensors live',baseline:'Reading baseline',pulse:'Opening valve',receipt:'Waiting for valve receipt',soak:'Water soaking in',observe:'Watching moisture'} as Record<string,string>)[run.phase]??'Autopair';
 }
 const clock=(t:number)=>new Date(t).toLocaleTimeString();
 function scanLine(run:DiscoveryRun) {
@@ -45,7 +46,7 @@ export function DiscoveryTile({projectId}:{projectId?:string}) {
     return ()=>{mounted=false;stop()};
   },[]);
   if(!run)return null;
-  const progress=`${stateLabel(run)} · ${run.singlePot?`Pot ${run.singlePot} · 10 s test`:`${run.finished}/${run.setup.pots.length} pots`}`;
+  const progress=run.phase==='monitor'?`${stateLabel(run)} · ${run.watch?.reporting??0} reporting`:`${stateLabel(run)} · ${run.singlePot?`Pot ${run.singlePot} · 10 s test`:`${run.finished}/${run.setup.pots.length} pots`}`;
   return <PortalLink className="px-study-row is-setup" aria-label={`Autopair setup: ${run.setup.name}, ${progress}`} to={{view:'new-experiment'}} extra={{discovery:run.id,...(projectId?{project:projectId}:{})}} reloadDocument={Boolean(projectId)}>
     <span className="px-study-text"><strong>{run.setup.name}</strong><span className="px-study-note">Autopair · {['running','applying'].includes(run.status)?progress:stateLabel(run)}</span></span>
     <ArrowRight size={15} aria-hidden="true"/>
@@ -62,8 +63,9 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
       {working?<span className="dt-live">{stateLabel(run)}</span>:<strong>{stateLabel(run)}</strong>}</div>
     <p role="status" className="dt-status">{run.message}{run.status==='running'&&run.phase==='soak'?' '+scanLine(run):''}
       {run.updatedAt&&<> · Updated {new Date(run.updatedAt).toLocaleTimeString()}</>}</p>
-    {onAction&&(run.owner||run.canClose)&&run.status==='running'&&<button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction('stop')}>Stop Autopair</button>}
-    <DiscoveryTraces run={run} busy={busy} onSingle={onAction&&run.owner?(pot=>onAction('single',{pot})):undefined}/>
+    {onAction&&(run.owner||run.canClose)&&run.status==='running'&&<button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction('stop')}>{run.phase==='monitor'?'Stop live readings':'Stop Autopair'}</button>}
+    <LiveSensorTraces run={run} busy={busy} onAction={onAction}/>
+    <DiscoveryTraces run={run} busy={busy} onSingle={onAction&&run.owner?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
     {!!run.issues?.length&&<details><summary>{run.issues.length} probe read{run.issues.length>1?'s':''} skipped</summary><ul>{run.issues.map(i=><li key={i.t+i.probe}>{clock(i.t)} · {i.probe} · {i.phase} pass {i.pass}{i.pot?` · pot ${i.pot}`:''} · {i.reason}</li>)}</ul></details>}
     {run.missing.length>0&&<p>Awaiting a match · {run.missing.join(', ')}</p>}
     {run.unconfirmed?.map(u=><p key={u.pot} role="alert">Pot {u.pot} · pulse sent {clock(u.at)} was not confirmed ({u.why}). The valve may have opened, so Autopair will not pulse it again on its own.</p>)}

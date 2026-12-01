@@ -22,12 +22,15 @@ for (
     OWNER_HEALTH_PASSWORD: "p",
     RHEE_DISCOVERY_PULSES_ENABLED: "1",
     CONTROL_COMMAND_INTAKE_ENABLED: "1",
+    RHEE_WATCH_YIELD_MS: "0",
   })
 ) Deno.env.set(k, v);
 
 const RUN = "11111111-1111-4111-8111-111111111111";
 const curve = [100.68, -.1289, .00004];
 const keys = ["B1:A", "B1:B", "B1:C", "B1:D", "B1:E", "B1:F"];
+let inventoryKeys = keys;
+let pairingRows: any[] = [], scheduledRows: any[] = [], experimentRows: any[] = [], assignmentRows: any[] = [];
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 type Cmd = Record<string, any>;
 let run: Record<string, any>, commands: Cmd[], rpcCalls: number;
@@ -37,14 +40,19 @@ let level: Record<string, number>;
 const asked: Record<string, number> = {};
 const normal = (key: string) => json({ sensorKey: key, rawValue: level[key] });
 
-function reset(pots: number[]) {
+function reset(pots: number[], probes = keys) {
+  inventoryKeys = probes;
+  pairingRows = [];
+  scheduledRows = [];
+  experimentRows = [];
+  assignmentRows = [];
   skew = 0;
   commands = [];
   rpcCalls = 0;
   rpcMode = "ok";
   reader = normal;
-  level = Object.fromEntries(keys.map((k, i) => [k, 1810 + 4 * i]));
-  for (const k of keys) asked[k] = 0;
+  level = Object.fromEntries(probes.map((k, i) => [k, 1810 + 4 * i]));
+  for (const k of probes) asked[k] = 0;
   run = {
     id: RUN,
     project_id: "22222222-2222-4222-8222-222222222222",
@@ -68,7 +76,7 @@ function reset(pots: number[]) {
       potIndex: 0,
       pass: 0,
       cursor: 0,
-      probes: keys.map((key, i) => ({ id: i + 1, key })),
+      probes: probes.map((key, i) => ({ id: i + 1, key })),
       candidates: [],
       baseline: {},
       after: {},
@@ -84,14 +92,17 @@ function reset(pots: number[]) {
 const tables: Record<string, () => unknown[]> = {
   rhee_discovery_runs: () => [run],
   project_control_commands: () => commands,
+  sensor_readings: () => scheduledRows,
+  experiments: () => experimentRows,
+  experiment_assignments: () => assignmentRows,
   device_config_state: () => [{
-    pairings: [],
-    sensors: keys.map((k, i) => ({
+    pairings: pairingRows,
+    sensors: inventoryKeys.map((k, i) => ({
       id: i + 1,
-      boardSerialId: "B1",
-      address: k.slice(3),
+      boardSerialId: k.split(":")[0],
+      address: k.split(":")[1],
     })),
-    valves: [1, 2, 3].map((n) => ({
+    valves: [1, 2, 3, 4].map((n) => ({
       relayAddress: "0x24",
       address: String(n),
     })),
@@ -112,7 +123,7 @@ const tables: Record<string, () => unknown[]> = {
     observed_at: new Date().toISOString(),
   }],
   manual_valve_routes: () =>
-    [1, 2, 3].map((n) => ({
+    [1, 2, 3, 4].map((n) => ({
       pot_number: n,
       status: "confirmed",
       relay_address: 36,
@@ -130,6 +141,7 @@ function matches(row: any, q: URLSearchParams) {
     if (!(col in row) && !col.includes("->>")) continue; // fixture rows omit scope columns
     const [op, ...rest] = cond.split("."), value = rest.join(".");
     if (op === "eq" && String(cell(row, col)) !== value) return false;
+    if (op === "gt" && !(Date.parse(cell(row, col)) > Date.parse(value))) return false;
     if (
       op === "in" &&
       !value.slice(1, -1).split(",").includes(String(cell(row, col)))
@@ -172,6 +184,31 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return rpcMode === "committed-then-502"
       ? new Response("<html>502 Bad Gateway</html>", { status: 502 })
       : new Response(null, { status: 204 });
+  }
+  if (url.pathname === "/rest/v1/rpc/stop_rhee_discovery") {
+    const b = await req.json();
+    if (b.keep_setup && run.status !== "running") {
+      return json({ code: "P0001", message: "Only a running Autopair can be stopped" }, 400);
+    }
+    run.status = b.keep_setup ? "review" : "closed";
+    run.revision++;
+    run.lease_until = null;
+    if (b.keep_setup) Object.assign(run.progress, { phase: "review", message: "Autopair stopped. Any pulse already in progress closes on its timer. Your setup is saved." });
+    return new Response(null, { status: 204 });
+  }
+  if (url.pathname === "/rest/v1/rpc/start_rhee_single_pot") {
+    // Mirrors the SQL: only a reviewed run restarts, fenced to the chosen pot.
+    const b = await req.json();
+    if (run.status !== "review" || run.revision !== b.expected_revision) {
+      return json({ code: "P0001", message: "Refresh this setup before starting" }, 400);
+    }
+    const pos = run.setup.pots.findIndex((p: any) => p.pot === b.target_pot);
+    const { openedAt: _o, acknowledgedAt: _a, archive: _r, fill: _f, ...kept } = run.progress;
+    run.status = "running";
+    run.revision++;
+    run.updated_at = new Date().toISOString();
+    run.progress = { ...kept, singlePot: b.target_pot, potIndex: pos, phase: "baseline", queue: [], command: "", pulseAt: 0, probes: b.eligible_probes, candidates: [], baseline: {}, after: {}, cursor: 0, pass: 0, tries: 0, streak: 0, holds: 0, holdUntil: 0, unsure: [], baselineRetries: 0, issues: [], repulse: [] };
+    return json(true);
   }
   const name = url.pathname.split("/").pop()!;
   const rows = (tables[name]?.() ?? []).filter((row) =>
@@ -419,4 +456,212 @@ Deno.test("single-pot trial records the early watch and finishes without advanci
   check(run.progress.archive?.after["B1:B"].length === 4, "all four observed points are saved");
   check(run.progress.matches[0]?.pot === 2 && run.progress.matches[0].sensorKey === "B1:B", "three later readings confirm the rise");
   check(rpcCalls === 1 && commands[0].pot === 2, "only the chosen valve was pulsed");
+});
+
+// ---- Coverage: a match needs the whole eligible inventory accounted for ----
+const silent = () => json({ error: "The probe returned no valid reading." }, 503);
+const twoBoards = [...keys, "B2:A", "B2:B", "B2:C", "B2:D"];
+const act = async (body: Record<string, unknown>) =>
+  await (await handler(
+    new Request("http://fn/rhee-discovery", {
+      method: "POST",
+      headers: { Authorization: "Bearer user" },
+      body: JSON.stringify({ id: RUN, ...body }),
+    }),
+  )).json();
+
+Deno.test("a board with no answering probe holds discovery before any pulse", options, async () => {
+  reset([1, 2], twoBoards);
+  reader = (key) => key.startsWith("B2:") ? silent() : normal(key);
+  await until(() => run.status === "review", 12);
+  check(rpcCalls === 0 && !commands.length, "no valve command while a board is invisible");
+  check(/B2/.test(run.progress.message) && /0 of 4/.test(run.progress.message), "the silent board and its count are named");
+  check(/did not open the valve for pot 1/.test(run.progress.message), "the operator is told no water moved");
+  const seen = (await act({ action: "status", detail: true })).run;
+  check(seen.coverage?.summary === "6 of 10 responded · B2 0/4", "the phone gets the coverage line: " + seen.coverage?.summary);
+  const b2 = seen.coverage.boards.find((b: any) => b.board === "B2");
+  check(b2.eligible === 4 && b2.attempted === 4 && b2.responding === 0 && b2.reasons.silent === 4, "per-board counts keep the reason for each missing probe");
+  // A retry without a decision stops at the same place.
+  await act({ action: "retry" });
+  await until(() => run.status === "review", 12);
+  check(rpcCalls === 0, "retrying does not get past a silent board");
+  // The operator records that the board is unused; the decision is kept with the run.
+  const decided = await act({ action: "coverage", board: "B2" });
+  check(!decided.error, "decision accepted: " + decided.error);
+  check(run.progress.decisions?.[0]?.board === "B2" && run.progress.decisions[0].by === "owner" && run.progress.decisions[0].silent === 4, "who decided, when, and how many probes it covers");
+  await act({ action: "retry" });
+  await until(() => run.progress.phase === "receipt");
+  check(rpcCalls === 1 && commands[0].pot === 1, "with the board accounted for, pot 1 is pulsed once");
+  confirm();
+  await tick();
+  level["B1:B"] += 13;
+  skew += 61000;
+  await until(() => run.progress.potIndex === 1 || run.status === "review");
+  check(run.progress.matches[0]?.sensorKey === "B1:B", "the documented decision lets a clear response match");
+  check(/B2 0\/4 \(confirmed unused\)/.test(run.progress.evidence[1].coverage.summary), "the evidence carries the decision");
+});
+
+Deno.test("a strong survivor is not endorsed while a board was never read", options, async () => {
+  // A run already past its baseline when coverage accounting arrived: B2 never answered.
+  reset([1], twoBoards);
+  const before = Object.fromEntries(keys.map((k) => [k, [0, 1, 2].map((n) => {
+    const raw = level[k] + n * .1;
+    return { raw, v: curve[0] + curve[1] * raw + curve[2] * raw * raw, t: Date.now() - 60000 + n };
+  })]));
+  Object.assign(run.progress, { phase: "observe", candidates: [...keys], baseline: before, command: crypto.randomUUID(), pulseAt: Date.now() - 70000, acknowledgedAt: Date.now() - 65000 });
+  reader = (key) => key.startsWith("B2:") ? silent() : normal(key);
+  level["B1:B"] += 40;
+  await until(() => run.status === "review");
+  check(!run.progress.matches.length && run.progress.missing.includes(1), "the survivor must not become a pairing");
+  const e = run.progress.evidence[1];
+  check(e.rises[0]?.key === "B1:B" && e.rises[0].strong, "the rise itself stays visible as a candidate");
+  check(e.complete === false && /Coverage gap · B2 0\/4/.test(e.reason), "the reason names the unread board: " + e.reason);
+});
+
+Deno.test("a probe that exists but lost its baseline keeps the pot unresolved", options, async () => {
+  reset([1]);
+  // B1:E answers once, so it exists, then returns nothing valid for the rest of the baseline.
+  reader = (key, n) => key === "B1:E" && n > 1 ? silent() : normal(key);
+  await until(() => run.progress.phase === "receipt");
+  confirm();
+  await tick();
+  level["B1:B"] += 13;
+  skew += 61000;
+  await until(() => run.status === "review");
+  const e = run.progress.evidence[1];
+  check(!run.progress.matches.length, "no pairing while a known probe was left out");
+  check(e.complete === false && /Incomplete readings · B1:E/.test(e.reason), "the reason names the probe: " + e.reason);
+});
+
+Deno.test("capture time and worker receipt time are kept separately", options, async () => {
+  reset([1]);
+  const captured = new Date(Date.now() - 4000).toISOString();
+  reader = (key) => json({ sensorKey: key, rawValue: level[key], capturedAt: captured });
+  await until(() => run.progress.phase === "pulse");
+  const s = run.progress.baseline["B1:A"][0];
+  check(s.c === Date.parse(captured) && s.t > s.c, "c is the controller capture time, t the worker receipt");
+});
+
+// ---- The saved pot 4 run, replayed from the attached ten-second readings ----
+const fixture = Deno.readTextFileSync(new URL("./fixtures/pot4-ten-second-readings.csv", import.meta.url)).trim().split(/\r?\n/).slice(1).map((line) => line.split(","));
+const pot4Keys = [...new Set(fixture.map((row) => row[0]))];
+const pot4 = (stage: string) => {
+  const out: Record<string, number[]> = {};
+  for (const row of fixture) if (row[1] === stage) (out[row[0]] ??= []).push(Number(row[5]));
+  return out;
+};
+
+Deno.test("pot 4 replay: the silent board stops the trial before the valve and is shown", options, async () => {
+  check(pot4Keys.length === 34, "all 34 checked addresses are in the fixture");
+  reset([1, 2, 3, 4], pot4Keys);
+  Object.assign(run.progress, { singlePot: 4, potIndex: 3, queue: [] });
+  const pre = pot4("baseline"), post = pot4("after pulse");
+  let watering = false;
+  const taken: Record<string, number> = {};
+  reader = (key) => {
+    const series = (watering ? post : pre)[key];
+    if (!series) return silent(); // every D30GQN2D address
+    const n = taken[key + watering] = (taken[key + watering] ?? 0) + 1;
+    return json({ sensorKey: key, rawValue: series[Math.min(n, series.length) - 1] });
+  };
+  await until(() => run.status === "review", 60);
+  check(rpcCalls === 0, "the 10-second pulse is not sent while D30GQN2D is invisible");
+  const seen = (await act({ action: "status", detail: true })).run;
+  check(seen.coverage.summary === "14 of 34 responded · D30GQN2D 0/20", "phone line: " + seen.coverage.summary);
+  check(/D30GQN2D/.test(seen.message) && /0 of 20/.test(seen.message), "the message names the board: " + seen.message);
+  // With the board explicitly accepted as unused the same readings still leave pot 4 unresolved.
+  await act({ action: "coverage", board: "D30GQN2D" });
+  await act({ action: "single", pot: 4 });
+  for (const k of Object.keys(taken)) delete taken[k];
+  await until(() => run.progress.phase === "receipt", 60);
+  confirm({ result: { dryRun: false, pulses: [{ startedAt: new Date().toISOString() }] } });
+  watering = true;
+  await until(() => run.status === "review", 60);
+  check(rpcCalls === 1 && commands[0].pot === 4, "one pulse, on pot 4 only");
+  check(!run.progress.matches.length && run.progress.missing.includes(4), "the real pot 4 trace stays unresolved");
+  check(run.progress.evidence[4].reason === "No distinct, sustained rise", "matcher verdict unchanged: " + run.progress.evidence[4].reason);
+});
+
+Deno.test("pot 4 replay: the saved run reports its coverage without a new reading", options, async () => {
+  // The run exactly as it was saved on November 25: no per-probe outcomes, 14 series, 34 eligible.
+  reset([1, 2, 3, 4], pot4Keys);
+  const t0 = Date.parse("2026-11-26T00:36:57Z");
+  const series = (stage: string) => Object.fromEntries(Object.entries(pot4(stage)).map(([k, raws]) => [k, raws.map((raw, n) => ({ raw, v: curve[0] + curve[1] * raw + curve[2] * raw * raw, t: t0 + n * 80000 }))]));
+  const before = series("baseline"), after = series("after pulse");
+  Object.assign(run, { status: "review" });
+  Object.assign(run.progress, { singlePot: 4, lastPot: 4, potIndex: 3, phase: "review", candidates: Object.keys(before), baseline: before, after, missing: [1, 2, 3, 4], command: "4a6fffa5-8f39-4625-bbf0-a6b6c5db261a", evidence: { 4: { rises: [], complete: true, reason: "No distinct, sustained rise" } } });
+  const seen = (await act({ action: "status", detail: true })).run;
+  check(seen.coverage.summary === "14 of 34 responded · D30GQN2D 0/20", "phone line: " + seen.coverage?.summary);
+  check(seen.coverage.recorded === false, "historic runs say their per-probe reasons were not recorded");
+  check(seen.trace.eligible.length === 34, "the graph gets every eligible identity, silent ones included");
+  check(asked["D30GQN2E:A"] === 0, "reporting coverage reads nothing");
+});
+
+// ---- Live sensor readings: every sensor outside an experiment, and no way to a valve ----
+Deno.test("live readings follow every sensor outside an experiment and never send a valve command", options, async () => {
+  reset([1, 2], twoBoards);
+  // The state the operator starts from: a reviewed run that keeps an earlier trial's readings.
+  const earlier = { "B1:A": [{ raw: 1810, v: -1.5, t: 1 }] };
+  Object.assign(run, { status: "review" });
+  Object.assign(run.progress, { phase: "review", missing: [1, 2], baseline: structuredClone(earlier), evidence: { 1: { rises: [], complete: true, reason: "No rise recorded" } } });
+  // B1:F belongs to another researcher's active experiment. B2:D has a pairing but no experiment.
+  experimentRows = [{ id: "e1", current_revision_id: "r1" }];
+  assignmentRows = [{ experiment_id: "e1", revision_id: "r1", pairing_name: "Other-Pot65", sensor_key_snapshot: "B1:F", valve_key_snapshot: "0x20:17", pot_number: 65 }];
+  pairingRows = [
+    { name: "Other-Pot65", Sensor: { boardSerialId: "B1", address: "F" }, Valve: { relayAddress: "0x20", address: "17" } },
+    { name: "Zone1-Pot30", Sensor: { boardSerialId: "B2", address: "D" }, Valve: { relayAddress: "0x24", address: "30" } },
+  ];
+  const recorded = new Date(Date.now() - 120000).toISOString();
+  scheduledRows = [
+    { sensor_key: "B2:D", raw_value: 1850.5, device_recorded_at: recorded, server_received_at: new Date().toISOString() },
+    { sensor_key: "B2:D", raw_value: 0, device_recorded_at: new Date(Date.now() - 60000).toISOString(), server_received_at: new Date().toISOString() },
+  ];
+  reader = (key) => key === "B2:A" ? silent() : normal(key);
+  const started = await act({ action: "monitor" });
+  check(!started.error && run.status === "running" && run.progress.phase === "monitor", "live readings start from review: " + started.error);
+  const w = () => run.progress.watch;
+  check(w().probes.map((p: any) => p.key).join() === "B1:A,B1:B,B1:C,B1:D,B1:E,B2:A,B2:B,B2:C" && w().scheduled.join() === "B2:D", "unpaired sensors are probed, the idle paired one is followed, the experiment's sensor is left alone");
+  await until(() => w().sweeps >= 2, 20);
+  check(asked["B1:F"] === 0, "a sensor in an active experiment is never read");
+  check(["B1:A", "B1:E", "B2:B", "B2:C"].every((k) => w().samples[k]?.length >= 2), "each free probe gets a reading per pass");
+  check(w().samples["B2:D"]?.length === 1 && w().samples["B2:D"][0].raw === 1850.5 && w().samples["B2:D"][0].c === Date.parse(recorded), "scheduled readings are copied once with their capture time; a zero frame is not moisture");
+  check(!w().samples["B2:A"] && w().reads["B2:A"].state === "silent", "a silent address is kept as silent, never as zero");
+  // The operator timestamps what they did. A reading in flight cannot lose it.
+  const noted = await act({ action: "mark", text: "Poured 200 mL on pot 1" });
+  check(!noted.error, "note saved: " + noted.error);
+  level["B1:B"] += 150;
+  await until(() => w().sweeps >= 4, 20);
+  check(run.setup.observations?.[0]?.text === "Poured 200 mL on pot 1" && run.setup.observations[0].by === "owner", "the observation survives later passes");
+  const seen = (await act({ action: "status", detail: true })).run;
+  check(seen.phase === "monitor" && seen.watch.live && seen.watch.reporting === 8 && seen.watch.quiet["B2:A"] === "silent", "the phone sees what is reporting and what is quiet");
+  const trace = seen.watch.samples["B1:B"];
+  check(trace.at(-1)[1] - trace[0][1] === 150, "the rise is in the trace");
+  check(rpcCalls === 0 && !commands.length, "no valve command at any point");
+  // Stop returns to the same reviewed setup with the earlier trial untouched.
+  await act({ action: "stop" });
+  check(run.status === "review" && /Live readings stopped\. No valve was opened/.test(run.progress.message), "stop says no valve opened: " + run.progress.message);
+  check(JSON.stringify(run.progress.baseline) === JSON.stringify(earlier) && run.progress.evidence[1].reason === "No rise recorded" && run.progress.missing.join() === "1,2", "the stopped setup is preserved");
+  check(run.progress.watch.samples["B1:B"].length >= 4, "the readings stay with the run after stopping");
+  check(rpcCalls === 0 && !commands.length, "still no valve command");
+});
+
+Deno.test("live readings stop themselves and survive a reader outage without touching a valve", options, async () => {
+  reset([1]);
+  Object.assign(run, { status: "review" });
+  Object.assign(run.progress, { phase: "review", missing: [1] });
+  await act({ action: "monitor", minutes: 10 });
+  let down = true;
+  reader = (key) => down ? new Response("tunnel closed", { status: 504 }) : normal(key);
+  await until(() => run.progress.holdUntil > Date.now(), 5);
+  check(run.status === "running" && /not answering.*Retry 1\/5/.test(run.progress.message), "an outage pauses and says so");
+  down = false;
+  skew += 16000;
+  run.updated_at = new Date().toISOString();
+  await until(() => run.progress.watch.sweeps >= 1, 10);
+  check(run.status === "running", "readings resume after the outage");
+  skew += 11 * 60000;
+  run.updated_at = new Date().toISOString();
+  await tick();
+  check(run.status === "review" && /ended after 10 minutes\. No valve was opened/.test(run.progress.message), "it stops itself: " + run.progress.message);
+  check(rpcCalls === 0 && !commands.length, "no valve command");
 });

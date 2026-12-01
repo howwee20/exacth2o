@@ -5,12 +5,22 @@ import { functionErrorMessage } from "./portalFormat";
 import type { DiscoveryRun } from "./RheeDiscovery";
 import "./discovery-traces.css";
 
-type Sample = { t: number; raw?: number; v: number };
+// t is when the server received the reading; c is the controller's capture time (newer runs only).
+type Sample = { t: number; c?: number; raw?: number; v: number };
 type Series = Record<string, Sample[]>;
+type ReadNote = { state: string; t: number; detail?: string; last?: number };
 export type DiscoveryTrace = {
   pot: number; seconds: number; command: string; before: Series; after: Series;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
+  eligible?: string[]; reads?: Record<string, ReadNote>;
 };
+type BoardCoverage = { board: string; eligible: number; attempted: number; responding: number; baseline: number; post: number;
+  reasons: Record<string, number>; accepted?: { board: string; by: string; at: number; silent: number } };
+export type DiscoveryCoverage = { recorded: boolean; eligible: number; attempted: number; responding: number; baseline: number; post: number;
+  boards: BoardCoverage[]; blind: string[]; short: string[]; summary: string };
+const reasonText: Record<string, string> = { silent: "no answer", busy: "reader busy", timeout: "timed out", identity: "identity mismatch",
+  invalid: "invalid frame", unreachable: "controller unreachable", fault: "read error", "not read": "not read", "not recorded": "reason not recorded" };
+const boardOf = (key: string) => key.slice(0, key.lastIndexOf(":"));
 type Unit = "raw" | "v";
 const palette = ["#087451", "#3669ae", "#aa6415", "#855aaa", "#487680", "#a74868"];
 const fmt = (v: number, unit: Unit) => v.toLocaleString(undefined, { maximumFractionDigits: unit === "raw" ? 2 : 4 });
@@ -24,8 +34,21 @@ function median(values: number[]) {
 function points(samples: Sample[], unit: Unit) {
   return samples.flatMap(s => {
     const value = s[unit];
-    return typeof value === "number" && Number.isFinite(value) ? [{timestampMs:s.t, value}] : [];
+    return typeof value === "number" && Number.isFinite(value) ? [{timestampMs:s.c??s.t, value}] : [];
   });
+}
+// What was actually measured after the valve opened: how many readings, how soon, how often.
+function sampling(trace: DiscoveryTrace, marker: number) {
+  const firsts: number[] = [], gaps: number[] = []; let most = 0, captured = 0, total = 0;
+  for (const list of [...Object.values(trace.before), ...Object.values(trace.after)]) for (const s of list) { total++; if (s.c) captured++; }
+  for (const list of Object.values(trace.after)) {
+    if (!list.length) continue;
+    most = Math.max(most, list.length);
+    if (marker) firsts.push((list[0].t - marker) / 1000);
+    for (let i = 1; i < list.length; i++) gaps.push((list[i].t - list[i-1].t) / 1000);
+  }
+  const every = median(gaps);
+  return { most, total, captured, first: firsts.length ? [Math.min(...firsts), Math.max(...firsts)] : null, every };
 }
 function Spark({values, extent}:{values:number[]; extent:number}) {
   const x = (i:number) => 4 + 72*i/Math.max(1,values.length-1);
@@ -36,7 +59,7 @@ function Spark({values, extent}:{values:number[]; extent:number}) {
     {values.map((v,i)=><circle key={i} cx={x(i)} cy={y(v)} r="1.7" fill="currentColor"/>)}
   </svg>;
 }
-function ResponsePlot({trace,match,live}:{trace:DiscoveryTrace;match?:string;live:boolean}) {
+function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:string;live:boolean;coverage?:DiscoveryCoverage|null}) {
   const [unit,setUnit]=useState<Unit>("raw");
   const [focus,setFocus]=useState("");
   const rows=Array.from(new Set([...Object.keys(trace.before),...Object.keys(trace.after)])).flatMap(key=>{
@@ -61,6 +84,9 @@ function ResponsePlot({trace,match,live}:{trace:DiscoveryTrace;match?:string;liv
   const yPad=Math.max((high-low)*.12,unit==="raw"?.05:.001);
   const extent=Math.max(yPad,...rows.flatMap(r=>r.points.map(p=>Math.abs(p.value))));
   const hasPost=rows.some(r=>r.postCount>0);
+  const seen=sampling(trace,marker);
+  const answered=new Set(rows.map(r=>r.key));
+  const gaps=(coverage?.boards??[]).filter(b=>b.responding<b.eligible);
   return <>
     <section className="dt-card">
       <div className="dt-heading"><div><h4>Sensor response</h4><p>Change from each sensor’s median baseline</p></div>
@@ -79,9 +105,11 @@ function ResponsePlot({trace,match,live}:{trace:DiscoveryTrace;match?:string;liv
           return {label:r.key,value:signed(p.value,unit)+" · "+clock(p.timestampMs)};
         })})}/> : <p className="dt-empty">Waiting for the first baseline reading.</p>}
       <div className="dt-legend">{plotted.map((r,i)=><span key={r.key}><i style={{background:palette[i]}}/>{r.key}{r.key===match?" · Matched":""}</span>)}</div>
-      {!!marker&&<p className="dt-pulse">{trace.openedAt?"Valve opened":"Pulse requested"} at {clock(marker)} · {trace.seconds} seconds</p>}
+      {!!marker&&<p className="dt-pulse">{trace.openedAt?<>Valve opened {clock(trace.openedAt)} (controller){trace.queuedAt?<> · requested {clock(trace.queuedAt)}</>:null}</>:<>Pulse requested {clock(marker)} · opening not reported</>} · nominal {trace.seconds} s · close time not reported</p>}
+      {seen.most>0&&<p className="dt-pulse dt-sampling">{seen.most} reading{seen.most>1?"s":""} per probe after the pulse{seen.first?<> · first {Math.round(seen.first[0])}–{Math.round(seen.first[1])} s after opening</>:null}{seen.every?<> · about every {Math.round(seen.every)} s</>:null}. Lines between dots are not measurements.</p>}
+      {seen.total>0&&<p className="dt-pulse dt-sampling">{seen.captured===seen.total?"Times are controller capture times.":seen.captured?"Some times are server receipt times; capture time was not recorded for those readings.":"Times are when the server received each reading. Capture time was not recorded for this run."}</p>}
     </section>
-    <section className="dt-card"><div className="dt-heading"><div><h4>Probe readings</h4><p>{rows.length} responding · {unit==="raw"?"Raw counts":"VWC %"}</p></div>
+    <section className="dt-card"><div className="dt-heading"><div><h4>Probe readings</h4><p>{coverage?`${coverage.responding} of ${coverage.eligible} responding`:`${rows.length} responding`} · {unit==="raw"?"Raw counts":"VWC %"}</p></div>
       {live&&<span className="dt-live">Live</span>}</div>
       <div className="dt-readings">
         <div className="dt-row dt-columns"><span>Sensor</span><span>Baseline</span><span>Latest</span><span title="Median of the latest three post-pulse readings minus baseline">Median rise</span><span>Trace</span></div>
@@ -90,23 +118,33 @@ function ResponsePlot({trace,match,live}:{trace:DiscoveryTrace;match?:string;liv
           <span>{fmt(r.base,unit)}</span><span>{fmt(r.latest.value,unit)}</span><strong>{r.delta===undefined?"—":signed(r.delta,unit)}</strong>
           <Spark values={r.points.map(p=>p.value)} extent={extent}/></button>)}
       </div>
+      {gaps.map(b=>{
+        const missing=(trace.eligible??[]).filter(k=>boardOf(k)===b.board&&!answered.has(k)).map(address);
+        const why=Object.entries(b.reasons).map(([state,n])=>`${n} ${reasonText[state]??state}`).join(" · ");
+        return <div className="dt-silent" data-blind={b.responding===0} key={b.board}>
+          <b>{b.board} · {b.responding} of {b.eligible} answered{b.accepted?" · confirmed unused":""}</b>
+          <span>{b.responding===0?"No probe on this board returned a reading. ":""}{why}{b.responding===0&&!b.accepted?" · occupancy unknown":""}</span>
+          {missing.length>0&&<small>No reading from {missing.join(" ")}</small>}
+        </div>;
+      })}
     </section>
   </>;
 }
-export function DiscoveryTraces({run,busy,onSingle}:{run:DiscoveryRun;busy:boolean;onSingle?:(pot:number)=>void}) {
+export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun;busy:boolean;onSingle?:(pot:number)=>void;onCoverage?:(board:string)=>void}) {
   const [confirm,setConfirm]=useState<number|null>(null);
+  const [confirmBoard,setConfirmBoard]=useState("");
   const [picked,setPicked]=useState<number|null>(null);
   const pot=picked??run.pot??run.lastPot??run.setup.pots[0]?.pot;
   const current=run.trace?.pot===pot?run.trace:null;
-  const [saved,setSaved]=useState<{pot:number;trace:DiscoveryTrace|null;error?:string}|null>(null);
+  const [saved,setSaved]=useState<{pot:number;trace:DiscoveryTrace|null;coverage?:DiscoveryCoverage|null;error?:string}|null>(null);
   const hasCurrent=!!current;
   useEffect(()=>{
     if(!pot||hasCurrent)return;
     let active=true;
     void (async()=>{
-      const {data,error}=await supabase.functions.invoke<{trace:DiscoveryTrace|null}>("rhee-discovery",{body:{action:"trace",id:run.id,pot}});
+      const {data,error}=await supabase.functions.invoke<{trace:DiscoveryTrace|null;coverage?:DiscoveryCoverage|null}>("rhee-discovery",{body:{action:"trace",id:run.id,pot}});
       const problem=error?await functionErrorMessage(error):undefined;
-      if(active)setSaved({pot,trace:data?.trace??null,error:problem});
+      if(active)setSaved({pot,trace:data?.trace??null,coverage:data?.coverage??null,error:problem});
     })().catch(()=>{if(active)setSaved({pot,trace:null,error:"Could not load the saved readings."})});
     return ()=>{active=false};
   },[run.id,pot,hasCurrent,run.status]);
@@ -117,6 +155,9 @@ export function DiscoveryTraces({run,busy,onSingle}:{run:DiscoveryRun;busy:boole
   const phase=active?run.phase:"";
   const step=active?({baseline:0,pulse:1,receipt:1,soak:2,observe:2}[phase]??0):match||evidence?3:-1;
   const state=match?"Matched":active?"In progress":evidence?"Unresolved":trace?.queuedAt?"Stopped":"Pending";
+  // Coverage belongs to the readings on screen: the live run for its current pot, the saved trace otherwise.
+  const coverage=current?run.coverage??null:saved?.pot===pot?saved.coverage??null:null;
+  const blind=(coverage?.boards??[]).filter(b=>coverage!.blind.includes(b.board));
   return <div className="dt-workspace">
     {run.matches.length>0&&<div className="dt-matches"><strong>Matched probes</strong>{run.matches.map(m=><button type="button" key={m.pot} onClick={()=>setPicked(m.pot)}>Pot {m.pot} · {m.sensorKey} · {signed(m.delta,"v")} VWC points</button>)}</div>}
     <nav className="dt-pots" aria-label="Calibration pots">{run.setup.pots.map(p=>{
@@ -128,7 +169,17 @@ export function DiscoveryTraces({run,busy,onSingle}:{run:DiscoveryRun;busy:boole
     <div className="dt-pot-title"><h3>Pot {pot}</h3><span>{match?state+" · "+match.sensorKey:state}</span>
       {picked!==null&&run.status==="running"&&<button type="button" onClick={()=>setPicked(null)}>Follow active pot</button>}</div>
     <ol className="dt-pipeline" aria-label="Pairing stages">{["Baseline","Valve pulse","Watch rise","Match"].map((v,i)=><li key={v} data-state={i===step?"current":i<step?"done":"waiting"} aria-current={i===step?"step":undefined}><i/>{v}</li>)}</ol>
-    {trace?<ResponsePlot key={pot} trace={trace} match={match?.sensorKey} live={active}/>:<section className="dt-card"><h4>Sensor response</h4>
+    {coverage?<p className="dt-coverage" data-gap={blind.length>0} role={blind.length?"alert":undefined}>{coverage.summary} · pot {pot} {state.toLowerCase()}</p>
+      :(trace||evidence)&&<p className="dt-coverage">Coverage was not recorded for this earlier pass · pot {pot} {state.toLowerCase()}</p>}
+    {blind.map(b=><section className="dt-card dt-hold" key={b.board}><h4>{b.board} did not answer</h4>
+      <p>0 of {b.eligible} eligible probes on this board returned a reading, so Autopair cannot see any probe wired to it. No valve opens while a board is unread.</p>
+      <p>Check that the board is connected and its other sensors are reporting, then retry. Confirm it is unused only if none of the selected pots has a probe on it.</p>
+      {onCoverage&&run.status==="review"&&<div className="dt-test-action">
+        <button type="button" className="is-secondary" disabled={busy} onClick={()=>{if(confirmBoard===b.board){setConfirmBoard("");onCoverage(b.board)}else setConfirmBoard(b.board)}}>{confirmBoard===b.board?`Confirm: no selected pot uses ${b.board}`:`${b.board} is unused · continue without it`}</button>
+        {confirmBoard===b.board&&<button type="button" disabled={busy} onClick={()=>setConfirmBoard("")}>Cancel</button>}
+      </div>}
+    </section>)}
+    {trace?<ResponsePlot key={pot} trace={trace} match={match?.sensorKey} live={active} coverage={coverage}/>:<section className="dt-card"><h4>Sensor response</h4>
       {saved?.pot===pot&&saved.error?<p role="alert">{saved.error}</p>:evidence?<><p>{evidence.reason}. This earlier pass saved the rises below without their sample timestamps.</p>
         <ul className="dt-old-rises">{evidence.rises.map(r=><li key={r.key}><b>{r.key}</b><span>{signed(r.rawDelta,"raw")} counts</span></li>)}</ul></>:<p>{saved?.pot===pot?"Readings will appear here when this pot is sampled.":"Loading readings…"}</p>}
     </section>}
