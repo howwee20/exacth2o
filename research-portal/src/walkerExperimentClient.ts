@@ -2,6 +2,12 @@ import { supabase } from "./supabase";
 import { walkerDeviceId, walkerProjectId } from "./walkerObservation";
 import type { WalkerPlan, WalkerPortalExperiment, WalkerSensorOption } from "./walkerExperiments";
 
+export async function loadWalkerObservationTeam() {
+  const { data, error } = await supabase.rpc("walker_observation_team");
+  if (error) throw error;
+  return (data ?? []) as { email: string; role: "admin" | "researcher" }[];
+}
+
 const columns = "id,project_id,device_id,name,sensor_ids,started_at,created_at,created_by,plan,plan_version";
 
 const lifecycleColumns = ",status,ended_at,recording_state,recording_pauses,recording_stopped_at";

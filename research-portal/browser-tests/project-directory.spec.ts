@@ -90,6 +90,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         data = null;
       } else if (url.pathname === '/rest/v1/commissioning_sessions') {
         data = url.searchParams.has('active') ? null : [];
+      } else if (url.pathname === '/rest/v1/rpc/walker_observation_team') {
+        data = [{email:account.email, role:'admin'}, {email:'walker-researcher@example.invalid', role:'researcher'}];
       } else if (url.pathname === '/rest/v1/rpc/portal_team_snapshot') {
         const requested = route.request().postDataJSON()?.requested_project_id;
         data = {members:[{email:account.email,role:'admin',access_scope:'project'},
@@ -187,6 +189,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: 'Person walker-researcher@example.invalid, Researcher · 1 system' })).toBeVisible();
     await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system$/ })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
@@ -215,6 +218,10 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.screenshot({ path: test.info().outputPath('home-graph-zoomed-desktop.png') });
     await graph.getByRole('button', { name: 'Fit to view' }).click();
     await expect(graph.getByLabel('Zoom level')).toHaveText(`${fitted}%`);
+    await graph.getByRole('button', { name: /^System Walker Pi/ }).click();
+    const walkerFile = graph.getByRole('complementary', { name: 'System Walker Pi' });
+    await expect(walkerFile.getByRole('button', { name: 'walker-researcher@example.invalid', exact: true })).toBeVisible();
+    await expect(walkerFile.getByRole('button', { name: account.email, exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await expect(page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true })).toBeVisible();
     const rheeCreation = page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true });

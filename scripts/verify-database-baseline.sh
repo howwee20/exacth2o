@@ -667,6 +667,7 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/gas_mixer_resear
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_researcher_access.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_study_plans.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_recording_access.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_observation_team.sql" >/dev/null
 # Portal notes, bench layouts, comparisons, exclusions and experiment views: RLS matrix as the
 # authenticated role (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/portal_product_access.sql" >/dev/null

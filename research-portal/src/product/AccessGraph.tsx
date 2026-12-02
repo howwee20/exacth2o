@@ -3,7 +3,7 @@ import { Cpu, FlaskConical, Maximize, Minus, Plus } from "lucide-react";
 import { loadTeam } from "../accountClient";
 import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted } from "../experimentMeasurement";
-import { loadWalkerExperiments } from "../walkerExperimentClient";
+import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
 import { cardSize, columns, layoutAccessGraph, worldWidth, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
@@ -27,33 +27,31 @@ async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
   const people = new Map<string, { roles: string[]; systems: string[] }>();
   const perMachine = await Promise.all(machines.map(async machine => {
     const id = `m:${machine.id}`, experiments: GraphNode[] = [];
+    const teamRequest = machine.walker ? loadWalkerObservationTeam() : loadTeam(machine.id).then(team => team.members);
+    const studiesRequest = machine.walker
+      ? loadWalkerExperiments().then(studies => studies.filter(study => !study.status || study.status === "active")
+        .map(study => ({ id: study.id, name: study.name, count: study.sensor_ids.length })))
+      : loadPortalExperimentCatalog(machine.id).then(studies => studies.filter(study => study.status !== "archived" && !experimentIsCompleted(study, Date.now()))
+        .map(study => ({ id: study.id, name: study.name, count: study.pairingNames.length })));
+    const [team, studies] = await Promise.allSettled([teamRequest, studiesRequest]);
+    if (team.status === "rejected" || studies.status === "rejected") gaps.push(machine.name);
     let members = 0;
-    if (machine.walker) {
-      // Walker keeps its own experiment list and has no project team to read.
-      const studies = await loadWalkerExperiments().catch(() => { gaps.push(machine.name); return []; });
-      for (const study of studies) {
-        experiments.push({ id: `e:${machine.id}:${study.id}`, kind: "experiment", label: study.name, detail: pots(study.sensor_ids.length) });
-        edges.push({ from: `e:${machine.id}:${study.id}`, to: id, kind: "runs" });
-      }
-    } else {
-      const [team, catalog] = await Promise.allSettled([loadTeam(machine.id), loadPortalExperimentCatalog(machine.id)]);
-      if (team.status === "fulfilled") for (const member of team.value.members) {
-        const email = member.email.trim().toLowerCase();
-        if (!email) continue;
-        const person = people.get(email) ?? { roles: [], systems: [] };
-        person.roles.push(member.role); person.systems.push(machine.name);
-        people.set(email, person); members++;
-        edges.push({ from: `p:${email}`, to: id, kind: "access", label: member.role });
-      } else gaps.push(machine.name);
-      if (catalog.status === "fulfilled") for (const experiment of catalog.value) {
-        if (experiment.status === "archived" || experimentIsCompleted(experiment, Date.now())) continue;
-        const node = `e:${machine.id}:${experiment.id}`;
-        experiments.push({ id: node, kind: "experiment", label: experiment.name, detail: pots(experiment.pairingNames.length) });
-        edges.push({ from: node, to: id, kind: "runs" });
-      }
+    if (team.status === "fulfilled") for (const member of team.value) {
+      const email = member.email.trim().toLowerCase();
+      if (!email) continue;
+      const person = people.get(email) ?? { roles: [], systems: [] };
+      person.roles.push(member.role); person.systems.push(machine.name);
+      people.set(email, person); members++;
+      edges.push({ from: `p:${email}`, to: id, kind: "access", label: member.role });
+    }
+    if (studies.status === "fulfilled") for (const study of studies.value) {
+      const node = `e:${machine.id}:${study.id}`;
+      experiments.push({ id: node, kind: "experiment", label: study.name, detail: pots(study.count) });
+      edges.push({ from: node, to: id, kind: "runs" });
     }
     const system: GraphNode = { id, kind: "machine", label: machine.name,
-      detail: [experiments.length ? `${experiments.length} ${experiments.length === 1 ? "experiment" : "experiments"}` : "No experiment", machine.walker ? null : `${members} ${members === 1 ? "person" : "people"}`].filter(Boolean).join(" · ") };
+      detail: [experiments.length ? `${experiments.length} ${experiments.length === 1 ? "experiment" : "experiments"}` : "No experiment",
+        team.status === "fulfilled" ? `${members} ${members === 1 ? "person" : "people"}` : null].filter(Boolean).join(" · ") };
     return [system, ...experiments];
   }));
   const persons = [...people].sort(([a], [b]) => a.localeCompare(b)).map(([email, person]): GraphNode => {
