@@ -110,7 +110,7 @@ end $$;
 create function public.enqueue_experiment_curve_batch(
   command_project_id uuid, command_device_id text, command_requested_by uuid, command_batch_id uuid,
   command_expires_at timestamptz, expected_config_hash text, expected_controller_state text, batch_commands jsonb
-) returns setof public.project_control_commands language plpgsql security definer set search_path='' as $$
+) returns setof public.project_control_commands language plpgsql security definer set search_path='' set extra_float_digits=3 as $$
 declare
   config public.device_config_state;
   n integer := jsonb_array_length(batch_commands);
