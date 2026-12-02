@@ -104,7 +104,7 @@ begin
     or not exists(select from public.device_config_state c where c.project_id=project and c.device_id=device)
     or not exists(select from public.manual_valve_routes r where r.project_id=project and r.device_id=device and r.status='confirmed') then
     reason:='AutoPair requires a connected controller, a probe reader and confirmed valve routes.';
-  elsif not exists(select from public.portal_access p where p.project_id=project and p.user_id=auth.uid() and p.scope='project' and p.role in ('admin','researcher')) then
+  elsif not exists(select from public.portal_access p where p.project_id=project and p.user_id=auth.uid() and p.access_scope='project' and p.role in ('admin','researcher')) then
     reason:='AutoPair requires controller access to this installation.';
   end if;
   return jsonb_build_object('can_edit_any',public.has_system_admin_installation_access(project,device,'observe'),
