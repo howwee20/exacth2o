@@ -103,6 +103,12 @@
       "cadence": "walker live snapshot every 60 s",
       "edge": false
     },
+    "research-portal/src/walker/WalkerPotInspector.tsx": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "One pot's stored readings every 60 s while its active study is visible. Completed studies load once.",
+      "edge": false
+    },
     "research-portal/src/autocalibrate/AutocalibrateWorkspace.tsx": {
       "scheduleVisiblePolling": 0,
       "setInterval": 3,
@@ -136,7 +142,7 @@
     "research-portal/src/App.tsx": {
       "scheduleVisiblePolling": 1,
       "setInterval": 0,
-      "cadence": "Active project experiment catalog every 30 s on visible home.",
+      "cadence": "Project experiment catalog every 30 s on visible Home or AutoPair, every 5 s while a study is applying settings.",
       "edge": false
     },
     "research-portal/src/RheeDiscovery.tsx": {
