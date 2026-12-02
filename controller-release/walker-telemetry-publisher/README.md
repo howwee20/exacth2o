@@ -10,7 +10,7 @@ created database readings.
 The observer can:
 
 - check the existing cron service's in-memory state through `GET /v1/state`;
-- when and only when that state is exactly `STOPPED`, request one SDI-12
+- when the controller is `RUNNING` or `STOPPED`, request one SDI-12
   measurement through the fixed internal `GET /v1/sensors` route;
 - map the two verified 48-sensor boards to the immutable 96-sensor catalog;
 - apply the already-evidenced Walker calibration polynomial;
@@ -21,8 +21,7 @@ The observer has no database connection, controller token, Supabase
 service-role key, browser endpoint, inbound port, hardware device, Linux
 capability, target, schedule, pairing mutation, sensor initialization, board
 configuration, or irrigation route. It runs non-root with a read-only root
-filesystem and pauses before the next sensor request if Walker is not
-`STOPPED`.
+filesystem and pauses before the next sensor request while the controller is starting, resetting or reporting an error.
 
 ## Sampling and crash safety
 

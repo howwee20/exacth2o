@@ -4,7 +4,7 @@ import type { TimeBounds, TimeWindow } from '../portalTypes';
 import { captureTraceRange, readTraceViews, restoreTraceView, type TraceView } from './traceViewStorage';
 
 export function SavedTraceViews({ scope, experiment, names, visible, bounds, window, onApply }: {
-  scope: string; experiment: PortalExperiment; names: string[]; visible: string[];
+  scope: string; experiment: Pick<PortalExperiment, "assignments" | "comparisonPresets">; names: string[]; visible: string[];
   bounds: TimeBounds | null; window: TimeWindow; onApply: (names: string[], window: TimeWindow) => void;
 }) {
   const key = `exacth2o.traceViews.v1:${scope}`;

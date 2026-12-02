@@ -8,6 +8,7 @@ import {
   replayPendingBatch,
   retryBounded,
   walkerPublisherIdentity,
+  canSampleWalker,
   walkerSensorCatalog,
 } from "../src/publisher-core.mjs";
 
@@ -227,4 +228,9 @@ test("bounds retries and eventually returns the acknowledged response", async ()
   );
   assert.equal(result, "ok");
   assert.equal(calls, 3);
+});
+
+test("samples running and stopped controllers and waits through transitions", () => {
+  for (const state of ["RUNNING", "STOPPED"]) assert.equal(canSampleWalker(state), true);
+  for (const state of ["STARTUP", "RESET", "ERROR", "", null]) assert.equal(canSampleWalker(state), false);
 });

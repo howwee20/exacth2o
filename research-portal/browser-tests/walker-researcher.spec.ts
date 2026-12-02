@@ -34,10 +34,13 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await page.getByRole('link', { name: 'Open Walker Pi' }).click();
   await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   await page.reload();
+  await page.locator('.px-more-actions > summary').click();
   await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
-  await page.getByText('Calibration & AutoPair', {exact:true}).click();
-  await expect(page.getByText(/Walker is recording sensors in observation mode/)).toBeVisible();
-  await expect(page.getByRole('button', {name:'Start Autopair'})).toHaveCount(0);
+  await page.locator('.px-more-actions > summary').click();
+  await page.getByRole('button', {name:'Pots', exact:true}).click();
+  await expect(page.getByRole('button', {name:'Show all', exact:true})).toBeVisible();
+  await expect(page.getByText('Saved views', {exact:true})).toBeVisible();
+  await expect(page.getByText('Calibration & AutoPair', {exact:true})).toHaveCount(0);
   await page.goto('/portal?view=controller');
   await expect(page.locator('.px-system-tile-name')).toHaveText(['Walker Pi']);
 });

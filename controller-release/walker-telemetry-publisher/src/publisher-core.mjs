@@ -1,3 +1,5 @@
+export const canSampleWalker = state => state === "RUNNING" || state === "STOPPED";
+
 export const walkerPublisherIdentity = Object.freeze({
   projectId: "33333333-3333-4333-8333-333333333331",
   deviceId: "balena:a1c4ace2b367fbee8521f1aff6a6329b",

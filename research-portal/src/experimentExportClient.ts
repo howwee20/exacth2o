@@ -1,3 +1,4 @@
+import { walkerDeviceId, walkerProjectId } from "./walkerObservation";
 import type { PortalExperiment } from "./experimentRegistry";
 import { readRecordPages } from "./recordClient";
 import { supabase } from "./supabase";
@@ -28,7 +29,11 @@ export async function loadExportReadings(input: {projectId:string;deviceId:strin
     if(input.startMs !== null) query=query.gte("device_recorded_at",new Date(input.startMs).toISOString());
     if(input.receivedSince) query=query.gte("server_received_at",input.receivedSince);
     if(before) query=query.or(`${orderColumn}.lt.${before.at},and(${orderColumn}.eq.${before.at},id.lt.${before.id})`);
-    const result=await withSupabaseTimeout(query,supabaseQueryTimeoutMs,"Experiment export",input.signal);
+    const source = input.projectId === walkerProjectId && input.deviceId === walkerDeviceId
+      ? supabase.rpc("walker_export_readings", {labels: input.pairingNames, starts_at: input.startMs === null ? null : new Date(input.startMs).toISOString(),
+        ends_at: new Date(input.endMs).toISOString(), before_at: before?.at ?? null, before_id: before?.id ?? null})
+      : query;
+    const result=await withSupabaseTimeout(source,supabaseQueryTimeoutMs,"Experiment export",input.signal);
     if(result.error) throw result.error;
     input.signal?.throwIfAborted();
     const rows=(result.data??[]) as SensorReading[];

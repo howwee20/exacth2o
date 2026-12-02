@@ -1,11 +1,11 @@
-import { AlertTriangle, Maximize2, Minimize2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, LayoutGrid, Maximize2, Minimize2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SensorCanvasChart } from "../charts/SensorCanvasChart";
 import { TimeRangeControl } from "../charts/TimeRangeControl";
 import { filterSeriesByTime } from "../charts/chartGeometry";
 import { describeVwcReading, formatVwcReading, latestPoint } from "../charts/chartSeries";
 import { MeasurementStatusBar } from "../experiment/MeasurementStatus";
-import { formatAge, formatDuration, formatMeasurementTime, measurementFreshness } from "../measurementFreshness";
+import { formatAge, formatMeasurementTime, measurementFreshness } from "../measurementFreshness";
 import { prepareSeries } from "../seriesStatistics";
 import { scheduleVisiblePolling } from "../visiblePolling";
 import { usePageClock } from "../pageClock";
@@ -13,10 +13,18 @@ import { fullTimeWindow } from "../portalConstants";
 import { type ChartPoint, type ChartSeries, type TimeBounds } from "../portalTypes";
 import { colorForPotNumber } from "../potColors";
 import { type SensorReading } from "../types";
-import { isWalkerAccessDenied, toggleWalkerSensorSelection, walkerFreshness, type WalkerLiveSensor, type WalkerLiveSnapshot, walkerSensorsByBoard } from "../walkerObservation";
+import { isWalkerAccessDenied, walkerFreshness, type WalkerLiveSensor, type WalkerLiveSnapshot, walkerSensorsByBoard } from "../walkerObservation";
 import { loadWalkerTraceSnapshot } from "../walkerTraceCache";
 import { scopeWalkerSnapshot, type WalkerPortalExperiment } from "../walkerExperiments";
-import { PortalHomeButton } from "../product/PortalHomeButton";
+import { useExpandedGraph } from "../charts/useExpandedGraph";
+import { overlayTimeBounds } from "../wateringOverlay";
+import { TracePotsButton } from "../product/TracePotsButton";
+import { SavedTraceViews } from "../product/SavedTraceViews";
+import { ExperimentExport } from "../product/ExperimentExport";
+import type { PortalExperiment } from "../experimentRegistry";
+import type { PairingRow } from "../types";
+import { walkerProjectId, walkerDeviceId } from "../walkerObservation";
+import { SplitTraceGraphs } from "../product/SplitTraceGraphs";
 
 export const walkerLivePollMs = 60_000;
 
@@ -68,7 +76,10 @@ export function walkerChartSeries(snapshot: WalkerLiveSnapshot): ChartSeries[] {
   });
 }
 
-export function WalkerExperimentView({ onBack, userId, experiment, tools }: { onBack: () => void; userId?: string; experiment?: WalkerPortalExperiment | null; tools?: ReactNode }) {
+const emptyPairings: PairingRow[] = [];
+const emptyReadings: SensorReading[] = [];
+
+export function WalkerExperimentView({ userId, experiment, exporting, closeExport }: { userId?: string; experiment?: WalkerPortalExperiment | null; exporting: boolean; closeExport: () => void }) {
   const [lastRecorded, setLastRecorded] = useState(false);
   const [sourceSnapshot, setSnapshot] = useState<WalkerLiveSnapshot | null>(null);
   const snapshot = useMemo(() => sourceSnapshot && experiment ? scopeWalkerSnapshot(sourceSnapshot, experiment) : sourceSnapshot, [sourceSnapshot, experiment]);
@@ -77,7 +88,9 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
   const [selectedSensorIds, setSelectedSensorIds] = useState<Set<number>>(new Set());
   const [selectedSeriesName, setSelectedSeriesName] = useState<string | null>(null);
   const [timeWindow, setTimeWindow] = useState(fullTimeWindow);
-  const [graphExpanded, setGraphExpanded] = useState(false);
+  const { graphExpanded, setGraphExpanded, dashboardMainRef } = useExpandedGraph();
+  const [potsOpen, setPotsOpen] = useState<boolean | null>(null);
+  const [split, setSplit] = useState(false);
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
   // Ages keep advancing while requests fail, so a failed check never leaves "Current" on screen.
   const nowMs = usePageClock();
@@ -103,7 +116,7 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
       setCheckedAt(new Date().toISOString());
       if (!initializedSelection.current) {
         setSelectedSensorIds(new Set(
-          nextSnapshot.sensors.map((sensor) => sensor.source_sensor_id),
+          nextSnapshot.sensors.filter(sensor => !experiment || experiment.sensor_ids.includes(sensor.source_sensor_id)).map(sensor => sensor.source_sensor_id),
         ));
         initializedSelection.current = true;
       }
@@ -114,13 +127,13 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
       );
       setError(
         accessDenied
-          ? "Walker system-administrator observation access is required."
+          ? "Access to Walker is required."
           : "Walker live telemetry is temporarily unavailable.",
       );
     } finally {
       if (mountedRef.current && request === requestRef.current) setLoading(false);
     }
-  }, [lastRecorded, userId]);
+  }, [lastRecorded, userId, experiment]);
 
   useEffect(() => {
     setLoading(true);
@@ -137,6 +150,12 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
   );
 
   const sensors = useMemo(() => snapshot?.sensors ?? [], [snapshot]);
+  const report = useMemo<PortalExperiment | null>(() => experiment ? ({
+    id: experiment.id, name: experiment.name, startedAt: experiment.started_at, shortDescription: "", mode: "observation", groupNames: [],
+    pairingNames: sensors.map(s => s.source_pairing_name),
+    assignments: sensors.map(s => ({pairing_name: s.source_pairing_name, zone: 0, pot_number: s.position_number ?? s.source_sensor_id,
+      sensor_key_snapshot: s.sensor_key, crop: null, treatment: null, block: null, substrate: null, target_vwc_percent: null, measurement_interval_minutes: null})),
+  }) : null, [experiment, sensors]);
   const allSensorIds = useMemo(
     () => sensors.map((sensor) => sensor.source_sensor_id),
     [sensors],
@@ -153,15 +172,6 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
       ]),
     ),
     [series],
-  );
-  const sensorBySeriesName = useMemo(
-    () => new Map(
-      sensors.map((sensor) => [
-        `walker-sensor-${sensor.source_sensor_id}`,
-        sensor,
-      ]),
-    ),
-    [sensors],
   );
   const visibleNames = useMemo(
     () => new Set(
@@ -183,21 +193,19 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
   );
   const boardGroups = useMemo(() => walkerSensorsByBoard(sensors), [sensors]);
 
-  const toggleSensor = useCallback((sensorId: number) => {
-    setSelectedSensorIds((current) =>
-      toggleWalkerSensorSelection(current, sensorId, allSensorIds),
-    );
-    setSelectedSeriesName(`walker-sensor-${sensorId}`);
-  }, [allSensorIds]);
-  const selectSeries = useCallback((name: string) => {
-    const sensor = sensorBySeriesName.get(name);
-    if (sensor) toggleSensor(sensor.source_sensor_id);
-  }, [sensorBySeriesName, toggleSensor]);
-
-  return (
-    <section className="dashboard-shell experiment-shell walker-experiment-shell">
-      <PortalHomeButton onClick={onBack} />
-
+  const panelOpen = potsOpen ?? (sensors.length > 0 && sensors.length <= 24 && window.matchMedia("(min-width: 761px)").matches);
+  const domain = overlayTimeBounds(timeBounds, timeWindow);
+  const panels = boardGroups.map(([board, group]) => ({id: board, label: board, targetLines: [],
+    names: new Set(group.filter(p => selectedSensorIds.has(p.source_sensor_id)).map(p => `walker-sensor-${p.source_sensor_id}`))}));
+  function toggleSensor(id: number) {
+    setSelectedSensorIds(current => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    setSelectedSeriesName(`walker-sensor-${id}`);
+  }
+  return <>
       {error ? (
         <div className="banner error" role="alert">
           <AlertTriangle size={18} />
@@ -208,8 +216,6 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
         </div>
       ) : null}
 
-      <h1 className="experiment-view-title">{experiment?.name ?? "Walker Pi"}</h1>
-      {tools}
       {snapshot && freshness ? (
         <MeasurementStatusBar
           freshness={freshness}
@@ -220,71 +226,32 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
           fetchError={error}
         />
       ) : null}
-      {snapshot && snapshot.bucket_seconds > 0 ? (
-        <p className="measurement-status-note">
-          Sensing only. Each point is the average of the readings in a {formatDuration(snapshot.bucket_seconds * 1000)} interval.
-        </p>
-      ) : null}
-
       {snapshot && (lastRecorded || !series.some((item) => item.points.length > 0)) ? (
         <div className="px-notice px-toolbar" role="status">
           <span>{lastRecorded ? `Recorded window · ${formatMeasurementTime(snapshot.range_start)} to ${formatMeasurementTime(snapshot.range_end)}` : "No readings in the current window."}</span>
           <button className="px-button" onClick={() => setLastRecorded((current) => !current)}>{lastRecorded ? "Back to current window" : "View last recorded data"}</button>
         </div>
       ) : null}
-      <section className={`dashboard-main ${graphExpanded ? "is-expanded" : ""}`}>
+      <section ref={dashboardMainRef} className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}>
         <section className="chart-card">
-          <div className="chart-tools">
-            <div className="chart-view-toggle" aria-label="Graph view">
-              <button type="button" className="is-selected">VWC</button>
-            </div>
-            <button
-              className="expand-button"
-              type="button"
-              aria-label={graphExpanded ? "Close expanded graph" : "Expand graph"}
-              title={graphExpanded ? "Close" : "Expand"}
-              onClick={() => setGraphExpanded((current) => !current)}
-            >
-              {graphExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-            </button>
-          </div>
-          <section className="chart-panel-main" aria-label="Walker VWC observation chart">
-            <SensorCanvasChart
-              series={visibleSeries}
-              visibleNames={visibleNames}
-              selectedName={selectedSeriesName}
-              viewMode="traces"
-              onSelectSeries={selectSeries}
-              loading={loading && !snapshot}
-              xDomain={timeBounds}
-            />
-          </section>
-          <div className="chart-bottom-controls">
-            <TimeRangeControl
-              bounds={timeBounds}
-              value={timeWindow}
-              onChange={setTimeWindow}
-            />
-          </div>
-        </section>
-
-        <aside className="control-panel" aria-label="Walker sensor selector">
-          <section>
-            <div className="preset-buttons research-presets">
-              <button
-                type="button"
-                className={`preset-filter preset-all ${
-                  selectedSensorIds.size === allSensorIds.length ? "is-selected" : ""
-                }`}
-                onClick={() => {
-                  setSelectedSensorIds(new Set(allSensorIds));
-                  setSelectedSeriesName(null);
-                }}
-              >
-                Select all · {selectedSensorIds.size}/{sensors.length} selected
+          <div className="chart-tools px-experiment-tools">
+            <TracePotsButton open={panelOpen} count={visibleNames.size} onClick={() => setPotsOpen(!panelOpen)} />
+            <div className="px-chart-actions">
+              <div className="chart-view-toggle" aria-label="Graph view"><button type="button" className="is-selected" aria-pressed>VWC</button></div>
+              {panels.length > 1 && <button type="button" className={`px-split-toggle ${split ? "is-selected" : ""}`} aria-pressed={split} onClick={() => setSplit(!split)}><LayoutGrid size={15} />By group</button>}
+              <button className="expand-button" type="button" aria-label={graphExpanded ? "Close expanded graph" : "Expand graph"} onClick={() => setGraphExpanded(!graphExpanded)}>
+                {graphExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               </button>
             </div>
-          </section>
+          </div>
+          <aside id="experiment-pots" aria-label="Pots" hidden={!panelOpen} className={`control-panel px-pots-panel ${panelOpen ? "is-open" : ""}`}>
+            <div className="px-pots-body">
+              <section className="px-trace-controls"><div className="px-trace-actions">
+                <button className="px-button is-small" onClick={() => setSelectedSensorIds(new Set(allSensorIds))}>Show all</button>
+                <button className="px-button is-small" onClick={() => setSelectedSensorIds(new Set())}>Hide all</button>
+                <SavedTraceViews scope={JSON.stringify([userId, "walker", experiment?.id ?? "all"])} experiment={{}} names={series.map(p => p.name)} visible={[...visibleNames]} bounds={timeBounds} window={timeWindow}
+                  onApply={(names, window) => {setSelectedSensorIds(new Set(names.map(name => Number(name.slice("walker-sensor-".length))))); setTimeWindow(window); setSelectedSeriesName(null);}} />
+              </div></section>
           {boardGroups.map(([board, boardSensors]) => {
             const allVisible = boardSensors.every((sensor) =>
               selectedSensorIds.has(sensor.source_sensor_id),
@@ -327,6 +294,7 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
                         className={`pot-toggle ${visible ? "is-on" : ""} ${
                           selectedSeriesName === chartItem?.name ? "is-selected-pot" : ""
                         }`}
+                        aria-pressed={visible}
                         onClick={() => toggleSensor(sensor.source_sensor_id)}
                         aria-label={`${sensor.display_label}, ${describeVwcReading(latestValue)}, ${sensorFreshness.detail}`}
                         title={sensor.latest_reading_at ? `${formatMeasurementTime(sensor.latest_reading_at)} · ${sensorFreshness.detail}` : "No live reading"}
@@ -347,8 +315,22 @@ export function WalkerExperimentView({ onBack, userId, experiment, tools }: { on
               </section>
             );
           })}
-        </aside>
+            </div>
+          </aside>
+          <section className="chart-panel-main" aria-label="Walker VWC observation chart">
+            {split && panels.length > 1
+              ? <SplitTraceGraphs panels={panels} series={visibleSeries} selectedName={selectedSeriesName} onSelectSeries={setSelectedSeriesName} loading={loading && !snapshot} xDomain={domain} describeTarget={() => null} />
+              : <SensorCanvasChart series={visibleSeries} visibleNames={visibleNames} selectedName={selectedSeriesName}
+                viewMode="traces" onSelectSeries={setSelectedSeriesName} loading={loading && !snapshot} xDomain={domain} />}
+          </section>
+          <div className="chart-bottom-controls">
+            <TimeRangeControl bounds={timeBounds} value={timeWindow} onChange={setTimeWindow} />
+          </div>
+        </section>
       </section>
-    </section>
-  );
+      {exporting && report && snapshot && <ExperimentExport experiment={report} pairings={emptyPairings} readings={emptyReadings}
+        projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3600000}
+        initialNames={sensors.filter(sensor => selectedSensorIds.has(sensor.source_sensor_id)).map(sensor => sensor.source_pairing_name)}
+        initialWindow={domain ?? undefined} onClose={closeExport} />}
+    </>;
 }

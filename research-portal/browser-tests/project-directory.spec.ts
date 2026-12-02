@@ -250,7 +250,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.reload();
     await expect(page.getByRole('dialog', { name: 'New experiment', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('link', { name: /Home/ }).click();
 
     await rhee.click();
     await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
@@ -288,12 +288,13 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
 
     await walker.click();
     await expect(page).toHaveURL(/view=walker/);
-    await expect(page.getByRole('combobox', { name: 'Walker experiment', exact: true })).toHaveValue('walker-current');
+    await expect(page.getByRole('combobox', { name: 'Experiment', exact: true })).toHaveValue('walker-current');
     await expect(page.getByLabel('Walker VWC observation chart')).toBeVisible();
+    await page.locator('.px-more-actions > summary').click();
     await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel('Walker VWC observation chart')).toBeVisible();
-    await page.getByRole('button', { name: 'Home', exact: true }).click();
+    await page.getByRole('link', { name: /Home/ }).click();
     await page.getByRole('link', { name: /^Walker Pi system health/ }).click();
     await expect(page.getByRole('heading', { name: 'Walker Pi system health', exact: true })).toBeVisible();
     await expect(page.getByText('98 / 100', { exact: true })).toBeVisible();

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  canSampleWalker,
   initializeObserverState,
   normalizeSensorResponse,
   publishObservationBatch,
@@ -222,7 +223,7 @@ while (!stopping) {
     state = await replayPendingBatch({ sink, store, state });
     for (let index = 0; index < 48 && !stopping; index += 1) {
       const currentControllerState = await controllerState();
-      if (currentControllerState !== "STOPPED") {
+      if (!canSampleWalker(currentControllerState)) {
         throw new Error(
           `Sensing-only observer paused because controller is ${currentControllerState}`,
         );

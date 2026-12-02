@@ -49,8 +49,8 @@ if (
 ) {
   failures.push("publisher source is missing the fixed internal sensing route");
 }
-if (!/currentControllerState !== "STOPPED"/.test(publisher)) {
-  failures.push("publisher source is missing the STOPPED-state sensing guard");
+if (!publisher.includes("if (!canSampleWalker(currentControllerState))")) {
+  failures.push("publisher source is missing the controller state check");
 }
 if (!/method: "GET"/.test(publisher)) {
   failures.push("publisher source is missing explicit read-only sensor requests");
@@ -78,5 +78,5 @@ if (failures.length) {
 }
 
 process.stdout.write(
-  "Walker live path is fixed-identity, STOPPED-state sensing-only, append-only, and contains no irrigation command surface.\n",
+  "Walker live path is fixed-identity, sensing-only, append-only, and contains no irrigation command surface.\n",
 );

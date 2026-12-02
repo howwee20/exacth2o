@@ -1,6 +1,7 @@
+import { TracePotsButton } from "./product/TracePotsButton";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { DiscoveryStatus, DiscoveryTile } from "./RheeDiscovery";
-import { AlertTriangle,ArrowRight,ChevronDown,LayoutGrid,Loader2,Mail,Maximize2,Minimize2,ShieldCheck } from "lucide-react";
+import { AlertTriangle,ArrowRight,LayoutGrid,Loader2,Mail,Maximize2,Minimize2,ShieldCheck } from "lucide-react";
 import { type ReactNode,useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { ChamberControlView,ChamberHealthView,GasMixerResearcherHome,GasMixerResearcherView } from "./ChamberControlView";
 import { WalkerHealthView,WalkerMachineTile } from "./WalkerObservationView";
@@ -968,9 +969,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       >
           <section className={`chart-card ${experimentGraphMode === "watering" ? "is-watering" : ""}`}>
             <div className="chart-tools px-experiment-tools">
-              <button className="px-pots-disclosure" type="button" aria-label="Pots" aria-describedby="experiment-visible-pots" aria-expanded={potsPanelOpen} aria-controls="experiment-pots" onClick={() => setPotsPanelOpen(!potsPanelOpen)}>
-                Pots <span id="experiment-visible-pots" role="status">{visibleWateringPairings.length}<span className="px-pots-count-label"> shown</span></span><ChevronDown size={15} aria-hidden="true" />
-              </button>
+              <TracePotsButton open={potsPanelOpen} count={visibleWateringPairings.length} onClick={() => setPotsPanelOpen(!potsPanelOpen)} />
               <div className="px-chart-actions">
               <div className="chart-view-toggle" aria-label="Graph view">
                 <button

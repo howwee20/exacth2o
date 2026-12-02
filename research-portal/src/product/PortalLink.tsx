@@ -29,8 +29,8 @@ export function PortalLink({
 /** Copy the absolute URL of a route; returns a small status for the caller to show. */
 export function useCopyRoute() {
   const [copied, setCopied] = useState<string | null>(null);
-  const copy = async (route: PortalRoute, label = "Link copied") => {
-    const url = portalRouteUrl(route);
+  const copy = async (route: PortalRoute, label = "Link copied", extra?: Record<string, string | null>) => {
+    const url = portalRouteUrl(route, extra);
     try {
       await navigator.clipboard.writeText(url);
       setCopied(label);

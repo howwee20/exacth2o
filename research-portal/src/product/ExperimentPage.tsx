@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import type { PortalExperiment } from "../experimentRegistry";
 import type { HomeException } from "../homeExceptions";
-import type { ExperimentTab } from "../portalRoute";
+import type { ExperimentTab, PortalRoute } from "../portalRoute";
 import { PortalLink, useCopyRoute } from "./PortalLink";
 import "./product.css";
 
@@ -34,17 +34,19 @@ export function ExperimentPage({
   recordAvailable,
   actions,
   secondaryActions,
+  shareRoute,
   children,
 }: {
-  experiment: PortalExperiment;
+  experiment: Pick<PortalExperiment, "id" | "name">;
   tab: ExperimentTab;
-  experiments?: readonly PortalExperiment[];
+  experiments?: readonly Pick<PortalExperiment, "id" | "name">[];
   onExperimentChange?: (id: string) => void;
   onExport?: () => void;
   exceptions: readonly HomeException[];
   recordAvailable: boolean;
   actions?: ReactNode;
   secondaryActions?: ReactNode;
+  shareRoute?: { route: PortalRoute; extra: Record<string, string | null> };
   children: ReactNode;
 }) {
   const { copied, copy } = useCopyRoute();
@@ -87,7 +89,7 @@ export function ExperimentPage({
               {tab === "record" ? <PortalLink to={{ view: "experiment", experiment: experiment.id, tab: "pots", pot: null }}>Back to traces</PortalLink>
                 : recordAvailable ? <PortalLink to={{ view: "experiment", experiment: experiment.id, tab: "record", pot: null }}>Experiment history</PortalLink> : null}
               {secondaryActions}
-              <button type="button" onClick={() => void copy({ view: "experiment", experiment: experiment.id, tab, pot: null })}>{copied ?? "Copy link"}</button>
+              <button type="button" onClick={() => void copy(shareRoute?.route ?? { view: "experiment", experiment: experiment.id, tab, pot: null }, "Link copied", shareRoute?.extra)}>{copied ?? "Copy link"}</button>
               </div>
             </DisclosureMenu>
           </div>

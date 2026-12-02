@@ -62,6 +62,7 @@ declare
     'save_commissioning_session(uuid, text, text, jsonb, uuid)',
     'save_experiment_moisture_alerts(uuid, text, boolean, boolean, numeric, numeric, timestamp with time zone, boolean)', -- Shared changes also require a project researcher.
     'set_notification_preference(uuid, text, boolean, text, text[])',
+    'walker_export_readings(text[], timestamp with time zone, timestamp with time zone, timestamp with time zone, bigint)', -- Checks the Walker observe grant.
     'walker_latest_recorded_snapshot(uuid, text, integer, integer)',
     'walker_live_observation_snapshot(uuid, text, integer, integer)',
     'walker_live_observation_status(uuid, text)',
