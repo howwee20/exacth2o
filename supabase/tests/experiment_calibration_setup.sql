@@ -25,6 +25,8 @@ begin
   perform public.set_autopair_review_aside(project,dev,run,true);
   if not exists(select from public.parked_autopair_reviews(project,dev) r where r.id=run) then raise exception 'Missing parked review'; end if;
   perform public.set_autopair_review_aside(project,dev,run,false);
+  insert into public.soil_bench_calibrations(project_id,device_id,name,coefficients,worksheet)
+    values(project,dev,'Researcher curve',array[1,2.1234567890123456]::float8[],'{}');
   perform set_config('request.jwt.claim.sub',outsider::text,true);
   begin
     perform public.set_autopair_review_aside(project,dev,run,true);
@@ -44,6 +46,16 @@ begin
   exception when no_data_found then null; end;
   select count(*) into n from public.enqueue_experiment_curve_batch(project,dev,actor,gen_random_uuid(),now()+interval '5 minutes',h,'stopped',batch);
   if n<>3 then raise exception 'Researcher could not assign installed curve'; end if;
+  batch:=jsonb_build_array(
+    jsonb_build_object('client_request_id',gen_random_uuid(),'command_type','update_system_state','payload','{"state":"stopped"}'::jsonb),
+    jsonb_build_object('client_request_id',gen_random_uuid(),'command_type','create_calibration','payload','{"name":"Researcher curve","mode":"manual","function_text":"1,2.12345678901235"}'::jsonb),
+    jsonb_build_object('client_request_id',gen_random_uuid(),'command_type','apply_calibration','payload','{"calibration_name":"Researcher curve","pairing_names":["Test pot"]}'::jsonb),
+    jsonb_build_object('client_request_id',gen_random_uuid(),'command_type','update_system_state','payload','{"state":"stopped"}'::jsonb));
+  select count(*) into n from public.enqueue_experiment_curve_batch(project,dev,actor,gen_random_uuid(),now()+interval '5 minutes',h,'stopped',batch);
+  if n<>4 then raise exception 'Researcher could not install the reviewed worksheet'; end if;
+  if not exists(select from public.project_control_commands where device_id=dev and command_type='create_calibration'
+    and string_to_array(payload->>'function_text',',')::float8[]=array[1,2.1234567890123456]::float8[]) then
+    raise exception 'Installed coefficients differ from worksheet'; end if;
   if exists(select from public.project_control_commands c where device_id=dev and command_type='manual_water') then raise exception 'Unexpected watering'; end if;
 end $$;
 rollback;

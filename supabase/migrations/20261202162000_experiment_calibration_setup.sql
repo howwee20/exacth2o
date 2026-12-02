@@ -123,6 +123,7 @@ declare
   valve text;
   holder text;
   fitted float8[];
+  reviewed float8[];
 begin
   if auth.role() is distinct from 'service_role' then raise exception 'Service role required'; end if;
   if not exists(select from public.machine_installations m where m.project_id=command_project_id
@@ -134,12 +135,18 @@ begin
   if n=4 then
     select coefficients into strict fitted from public.soil_bench_calibrations c where c.project_id=command_project_id
       and c.device_id=command_device_id and c.name=curve;
+    reviewed := string_to_array(batch_commands#>>'{1,payload,function_text}',',')::float8[];
     if batch_commands#>>'{1,command_type}' is distinct from 'create_calibration' or batch_commands#>>'{1,payload,name}' is distinct from curve
       or batch_commands#>>'{1,payload,mode}' is distinct from 'manual'
       or batch_commands#>'{1,payload}' ? 'points'
-      or string_to_array(batch_commands#>>'{1,payload,function_text}',',')::float8[] is distinct from fitted
+      or cardinality(reviewed) is distinct from cardinality(fitted)
+      or exists(select from generate_subscripts(fitted,1) i where not (
+        reviewed[i] > '-Infinity'::float8 and reviewed[i] < 'Infinity'::float8 and
+        abs(reviewed[i]-fitted[i]) <= 1e-12 * greatest(1,abs(fitted[i]))))
       or exists(select from jsonb_array_elements(config.calibrations) x where lower(x->>'name')=lower(curve))
       then raise exception 'Review the saved soil curve before installing it'; end if;
+    -- The worksheet is immutable. Install its original coefficients even if JSON rounded the displayed values.
+    batch_commands := jsonb_set(batch_commands,'{1,payload,function_text}',to_jsonb(array_to_string(fitted,',')));
   elsif not exists(select from jsonb_array_elements(config.calibrations) x where x->>'name'=curve) then
     raise exception 'This controller does not have the selected curve';
   end if;
