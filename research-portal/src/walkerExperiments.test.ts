@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { scopeWalkerSnapshot, type WalkerPortalExperiment } from "./walkerExperiments";
-import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
+import { walkerConnection, walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
 
 const experiment: WalkerPortalExperiment = { id: "study", name: "New study", project_id: walkerProjectId, device_id: walkerDeviceId, sensor_ids: [65], started_at: "2026-11-04T04:00:00Z", created_at: "2026-11-04T04:00:00Z" };
 const source = {
@@ -31,4 +31,12 @@ describe("Walker experiment isolation", () => {
     expect(result.sensors[0].latest_reading_at).toBeNull();
     expect(result.current_sensor_count).toBe(0);
   });
+});
+
+it("shows the Pi online from a recent heartbeat across a partial or empty sensor scan", () => {
+  const now = Date.parse("2026-12-02T03:40:00Z");
+  const status = { current_sensor_count: 0, publisher: { last_success_at: new Date(now - 30000).toISOString() } } as WalkerLiveSnapshot;
+  expect(walkerConnection(status, now).label).toBe("Online");
+  expect(walkerConnection(status, now + 180000).label).toBe("Offline");
+  expect(walkerConnection(null, now).tone).toBe("unknown");
 });

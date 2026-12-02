@@ -26,8 +26,10 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
     if (sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start) return sensor;
     return { ...sensor, latest_reading_at: null, latest_calibrated_value: null, live_point_count: 0 };
   });
+  const latest = sensors.reduce<string | null>((at, sensor) =>
+    sensor.latest_reading_at && (!at || Date.parse(sensor.latest_reading_at) > Date.parse(at)) ? sensor.latest_reading_at : at, null);
   return {
-    ...snapshot,
+    ...snapshot, latest_live_reading_at: latest,
     range_start: new Date(Math.min(Date.parse(snapshot.range_end), Math.max(start, Date.parse(snapshot.range_start)))).toISOString(),
     sensors, series,
     expected_sensor_count: selected.size,

@@ -39,6 +39,16 @@ export type WalkerLiveStatus = {
   publisher: WalkerPublisherState;
 };
 
+/** The publisher sends a heartbeat every 30 seconds, including between sensor scans. */
+export function walkerConnection(status: WalkerLiveStatus | null, nowMs: number) {
+  const contact = Date.parse(status?.publisher?.last_success_at ?? "");
+  if (!Number.isFinite(contact)) return { label: "Status unavailable", tone: "unknown" } as const;
+  const age = nowMs - contact;
+  return age >= -30_000 && age <= 150_000
+    ? { label: "Online", tone: "online" } as const
+    : { label: "Offline", tone: "offline" } as const;
+}
+
 export type WalkerLiveSensor = {
   source_sensor_id: number;
   sensor_key: string;

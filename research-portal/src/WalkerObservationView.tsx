@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { scheduleVisiblePolling } from "./visiblePolling";
-import { isWalkerAccessDenied, type WalkerLiveStatus } from "./walkerObservation";
+import { isWalkerAccessDenied, walkerConnection, type WalkerLiveStatus } from "./walkerObservation";
 import { loadWalkerLiveStatus } from "./walkerObservationClient";
 import { loadWalkerExperiments } from "./walkerExperimentClient";
 import type { WalkerPortalExperiment } from "./walkerExperiments";
+import { usePageClock } from "./pageClock";
 import { formatSettingsTimestamp } from "./portalFormat";
 import { MachineTile } from "./product/MachineHome";
 import { PortalHomeButton } from "./product/PortalHomeButton";
@@ -43,6 +44,7 @@ export function useWalkerOverview() {
 
 export function WalkerMachineTile({ userId }: { userId?: string }) {
   const { status, experiments, loading, visible, failed, catalogFailed } = useWalkerOverview();
+  const connection = walkerConnection(status, usePageClock());
   const preparedUser = useRef<string | null>(null);
   useEffect(() => {
     if (loading || !visible) return;
@@ -53,16 +55,13 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
     void import("./walker/WalkerExperimentPage").catch(() => {});
   }, [experiments, loading, userId, visible]);
   if (!visible) return null;
-  const reporting = status ? status.current_sensor_count ?? status.evidenced_sensor_count : 0;
   return <MachineTile
     name="Walker Pi"
     experiments={experiments.map(study => ({ id: study.id, name: study.name, to: {view: "walker"},
       extra: {study: study.id}, meta: `${study.sensor_ids.length} ${study.sensor_ids.length === 1 ? "pot" : "pots"}` }))}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
-    status={failed ? "Status unavailable" : !status ? "Checking sensors…" : status.overall_status === "offline" ? "Offline"
-      : reporting === 0 ? "No sensors reporting" : status.overall_status === "operational" ? "Online" : `${reporting} / ${status.expected_sensor_count} sensors`}
-    statusTone={failed || !status ? "unknown" : status.overall_status === "offline" ? "offline"
-      : status.overall_status === "operational" && (status.current_sensor_count ?? status.evidenced_sensor_count) > 0 ? "online" : "warning"}
+    status={failed ? "Status unavailable" : !status ? "Checking connection…" : connection.label}
+    statusTone={failed || !status ? "unknown" : connection.tone}
     to={{ view: "walker" }}
     traceExtra={{ study: null }}
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
@@ -73,13 +72,14 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
 
 export function WalkerHealthView({ onBack }: { onBack: () => void }) {
   const { status, loading, visible, failed } = useWalkerOverview();
+  const connection = walkerConnection(status, usePageClock());
   return <section className="px-page" aria-label="Walker Pi system health">
     <PortalHomeButton onClick={onBack} />
     <h1 className="px-title">Walker Pi system health</h1>
     {loading ? <p role="status">Checking Walker…</p> : null}
     {!visible || failed ? <p className="px-notice" role="alert">Walker status is unavailable.</p> : null}
     {status ? <dl className="px-facts px-card px-account-section">
-      <div><dt>Status</dt><dd>{status.overall_status ?? "Unavailable"}</dd></div>
+      <div><dt>Status</dt><dd>{connection.label}</dd></div>
       <div><dt>Reporting sensors</dt><dd>{status.current_sensor_count ?? status.evidenced_sensor_count} / {status.expected_sensor_count}</dd></div>
       <div><dt>Last reading</dt><dd>{formatSettingsTimestamp(status.latest_live_reading_at)}</dd></div>
       <div><dt>Publisher</dt><dd>{status.publisher?.status ?? "Unavailable"}</dd></div>
