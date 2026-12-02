@@ -1,7 +1,7 @@
-import { TracePotsButton } from "./product/TracePotsButton";
+import { ExperimentGraphToolbar } from "./product/ExperimentGraphToolbar";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { DiscoveryStatus, DiscoveryTile } from "./RheeDiscovery";
-import { AlertTriangle,ArrowRight,LayoutGrid,Loader2,Mail,Maximize2,Minimize2,ShieldCheck } from "lucide-react";
+import { AlertTriangle,ArrowRight,Loader2,Mail,ShieldCheck } from "lucide-react";
 import { type ReactNode,useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { ChamberControlView,ChamberHealthView,GasMixerResearcherHome,GasMixerResearcherView } from "./ChamberControlView";
 import { WalkerHealthView,WalkerMachineTile } from "./WalkerObservationView";
@@ -26,7 +26,7 @@ import { loadPortalExperimentCatalog } from "./experimentClient";
 import { levelLabel } from "./experimentFactors";
 import { experimentIsCompleted,orderHomeExperiments,pairingTargetText,targetLinesForPairings } from "./experimentMeasurement";
 import { experimentGraphGroups,experimentSidebarGroups,experimentSplitGroups } from "./experimentPresentation";
-import { deduplicateExperimentCatalog,type ExperimentId,isObservationOnlyExperiment,pairingsForExperiment,type PortalExperiment,portalExperimentById,valveEventsForExperiment } from "./experimentRegistry";
+import { deduplicateExperimentCatalog,type ExperimentId,pairingsForExperiment,type PortalExperiment,portalExperimentById,valveEventsForExperiment } from "./experimentRegistry";
 import { isAcknowledgement } from "./readingQuality";
 import { experimentTraceReadings } from "./experimentTraceReadings";
 import { HealthSelectedDetailDrawer } from "./health/HealthPanels";
@@ -968,71 +968,16 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}
       >
           <section className={`chart-card ${experimentGraphMode === "watering" ? "is-watering" : ""}`}>
-            <div className="chart-tools px-experiment-tools">
-              <TracePotsButton open={potsPanelOpen} count={visibleWateringPairings.length} onClick={() => setPotsPanelOpen(!potsPanelOpen)} />
-              <div className="px-chart-actions">
-              <div className="chart-view-toggle" aria-label="Graph view">
-                <button
-                  type="button"
-                  className={experimentGraphMode === "vwc" ? "is-selected" : ""}
-                  aria-pressed={experimentGraphMode === "vwc"}
-                  onClick={() => {
-                    setSelectedWateringDetail(null);
-                    setExperimentGraphMode("vwc");
-                  }}
-                >
-                  VWC
-                </button>
-                {(selectedExperiment.mode === "calibration" || !isObservationOnlyExperiment(selectedExperiment) || experimentWateringEvents.length > 0 || visibleTargetLines.length > 0) ? (
-                  <>
-                    <button
-                      type="button"
-                      className={experimentGraphMode === "watering" ? "is-selected" : ""}
-                      aria-pressed={experimentGraphMode === "watering"}
-                      onClick={() => setExperimentGraphMode("watering")}
-                    >
-                      Watering
-                    </button>
-                    <button
-                      type="button"
-                      className={experimentGraphMode === "overlay" ? "is-selected" : ""}
-                      aria-pressed={experimentGraphMode === "overlay"}
-                      onClick={() => {
-                        setSelectedWateringDetail(null);
-                        setExperimentGraphMode("overlay");
-                      }}
-                    >
-                      Overlay
-                    </button>
-                  </>
-                ) : null}
-              </div>
-              {splitGroups.length > 1 && experimentGraphMode !== "watering" ? (
-                <button
-                  className={`px-split-toggle ${graphsByGroup ? "is-selected" : ""}`}
-                  type="button"
-                  aria-pressed={graphsByGroup}
-                  title={graphsByGroup ? "Show one graph" : "Show a graph for each group"}
-                  onClick={() => {
-                    const next = !graphsByGroup;
-                    setGraphsByGroup(next);
-                    try { localStorage.setItem("exacth2o.graphsByGroup", next ? "1" : "0"); } catch { /* The choice still applies to this visit. */ }
-                  }}
-                >
-                  <LayoutGrid size={15} aria-hidden="true" />By group
-                </button>
-              ) : null}
-              <button
-                className="expand-button"
-                type="button"
-                aria-label={graphExpanded ? "Close expanded graph" : "Expand graph"}
-                title={graphExpanded ? "Close" : "Expand"}
-                onClick={toggleExpandedGraph}
-              >
-                {graphExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
-              </button>
-              </div>
-            </div>
+            <ExperimentGraphToolbar mode={experimentGraphMode} onMode={mode => {
+              if (mode !== "watering") setSelectedWateringDetail(null);
+              setExperimentGraphMode(mode);
+            }} potsOpen={potsPanelOpen} potCount={visibleWateringPairings.length} onPots={() => setPotsPanelOpen(!potsPanelOpen)}
+              expanded={graphExpanded} onExpand={toggleExpandedGraph}
+              groupCount={splitGroups.length} split={graphsByGroup} onSplit={() => {
+                const next = !graphsByGroup;
+                setGraphsByGroup(next);
+                try { localStorage.setItem("exacth2o.graphsByGroup", next ? "1" : "0"); } catch { /* This visit still updates. */ }
+              }} />
           {rejectedSamples > 0 && experimentGraphMode !== "watering" && (
             <small className="px-muted" style={{ display: "block", margin: "6px 16px" }}>
               {rejectedSamples} sensor {rejectedSamples === 1 ? "reply excluded" : "replies excluded"} from traces. Original records are flagged in the readings export.

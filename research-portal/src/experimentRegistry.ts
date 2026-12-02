@@ -39,6 +39,8 @@ export type PortalExperiment = {
     | "activation_failed"
     | "completed"
     | "archived";
+  /** Targets saved by a sensor-only study are graph references. */
+  referenceTargets?: boolean;
   wateringState?: "off" | "controller_managed";
   groupNames: readonly string[];
   pairingNames: readonly string[];

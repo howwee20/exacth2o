@@ -53,13 +53,24 @@ test('a second system runs Autopair from its own record at 390 px', async ({ pag
   // Its map has four pots. Rhee's hundred are not offered.
   await expect(page.getByRole('button',{name:/^Pot 4,/})).toBeVisible();
   await expect(page.getByRole('button',{name:/^Pot 5,/})).toHaveCount(0);
+  // The map retains each pot’s own group, including pots waiting for AutoPair.
+  const first = page.locator('.ac-map-pot[data-pot="1"]');
+  await first.click();
+  await expect(first).toHaveCSS('border-top-color','rgb(26, 107, 74)');
+  await page.getByRole('radio',{name:'Drought',exact:true}).check();
+  await first.click();
+  await expect(first).toHaveAttribute('data-group','Drought');
+  await expect(first).toHaveCSS('border-top-color','rgb(183, 121, 31)');
+  await first.click();
+  await expect(first).not.toHaveAttribute('data-group',/.+/);
+  await page.getByRole('radio',{name:'Control',exact:true}).check();
   for(let n=1;n<=4;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await page.getByRole('button',{name:'Review Autopair'}).click();
   await expect(page.getByText('Each of the 4 selected outlets opens for 3 seconds, one at a time.',{exact:false})).toBeVisible();
   expect(seen.some(s=>s.action==='start')).toBe(false);
   await page.getByRole('button',{name:'Start Autopair'}).click();
   // The run opens on its Traces chart; the pairing status sits behind its own control.
-  await page.getByRole('button',{name:'Pairing controls'}).click();
+  await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();
   await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
   const start=run()!.setup as {curve:string;pots:{pot:number}[]};
   expect(start.curve).toBe(curve);

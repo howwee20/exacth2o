@@ -89,11 +89,11 @@ function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:s
   const gaps=(coverage?.boards??[]).filter(b=>b.responding<b.eligible);
   return <>
     <section className="dt-card">
-      <div className="dt-heading"><div><h4>Sensor response</h4><p>Change from each sensor’s median baseline</p></div>
+      <div className="dt-heading"><div><h4>Sensor response</h4><p>Change from baseline</p></div>
         <div className="dt-units" aria-label="Graph units">{(["raw","v"] as const).map(u=><button type="button" key={u} aria-pressed={unit===u} onClick={()=>setUnit(u)}>{u==="raw"?"Raw counts":"VWC points"}</button>)}</div>
       </div>
       <label className="dt-picker">Show <select value={selected?.key??""} onChange={e=>setFocus(e.target.value)}>
-        <option value="">{hasPost?"Leading responses":"Baseline traces"} (up to 4)</option>
+        <option value="">{hasPost?"Top 4 responses":"First 4 sensors"}</option>
         {rows.map(r=><option key={r.key} value={r.key}>{r.key}{r.key===match?" · Matched":""}</option>)}
       </select></label>
       {rows.length ? <TimeSeriesChart showSamples lines={lines} domain={{startMs:lo-pad,endMs:hi+pad}} yDomain={[low-yPad,high+yPad]} height={216}
@@ -103,11 +103,10 @@ function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:s
         readout={t=>({title:clock(t),rows:plotted.map(r=>{
           const p=r.points.reduce((a,b)=>Math.abs(a.timestampMs-t)<=Math.abs(b.timestampMs-t)?a:b);
           return {label:r.key,value:signed(p.value,unit)+" · "+clock(p.timestampMs)};
-        })})}/> : <p className="dt-empty">Waiting for the first baseline reading.</p>}
+        })})}/> : <p className="dt-empty">No baseline yet.</p>}
       <div className="dt-legend">{plotted.map((r,i)=><span key={r.key}><i style={{background:palette[i]}}/>{r.key}{r.key===match?" · Matched":""}</span>)}</div>
-      {!!marker&&<p className="dt-pulse">{trace.openedAt?<>Valve opened {clock(trace.openedAt)} (controller){trace.queuedAt?<> · requested {clock(trace.queuedAt)}</>:null}</>:<>Pulse requested {clock(marker)} · opening not reported</>} · nominal {trace.seconds} s · close time not reported</p>}
-      {seen.most>0&&<p className="dt-pulse dt-sampling">{seen.most} reading{seen.most>1?"s":""} per probe after the pulse{seen.first?<> · first {Math.round(seen.first[0])}–{Math.round(seen.first[1])} s after opening</>:null}{seen.every?<> · about every {Math.round(seen.every)} s</>:null}. Lines between dots are not measurements.</p>}
-      {seen.total>0&&<p className="dt-pulse dt-sampling">{seen.captured===seen.total?"Times are controller capture times.":seen.captured?"Some times are server receipt times; capture time was not recorded for those readings.":"Times are when the server received each reading. Capture time was not recorded for this run."}</p>}
+      {!!marker&&<p className="dt-pulse">{trace.openedAt?<>Valve opened {clock(trace.openedAt)}</>:<>Pulse requested {clock(marker)} · opening not reported</>} · nominal {trace.seconds} s</p>}
+      {seen.most>0&&<p className="dt-pulse dt-sampling">{seen.most} reading{seen.most>1?"s":""} per probe{seen.first?<> · first {Math.round(seen.first[0])}–{Math.round(seen.first[1])} s after opening</>:null}{seen.every?<> · every ~{Math.round(seen.every)} s</>:null} · {seen.captured===seen.total?"controller capture times":seen.captured?"some server receipt times":"server receipt times"}</p>}
     </section>
     <section className="dt-card"><div className="dt-heading"><div><h4>Probe readings</h4><p>{coverage?`${coverage.responding} of ${coverage.eligible} responding`:`${rows.length} responding`} · {unit==="raw"?"Raw counts":"VWC %"}</p></div>
       {live&&<span className="dt-live">Live</span>}</div>
@@ -123,7 +122,7 @@ function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:s
         const why=Object.entries(b.reasons).map(([state,n])=>`${n} ${reasonText[state]??state}`).join(" · ");
         return <div className="dt-silent" data-blind={b.responding===0} key={b.board}>
           <b>{b.board} · {b.responding} of {b.eligible} answered{b.accepted?" · confirmed unused":""}</b>
-          <span>{b.responding===0?"No probe on this board returned a reading. ":""}{why}{b.responding===0&&!b.accepted?" · occupancy unknown":""}</span>
+          <span>{why}{b.responding===0&&!b.accepted?" · occupancy unknown":""}</span>
           {missing.length>0&&<small>No reading from {missing.join(" ")}</small>}
         </div>;
       })}
@@ -170,18 +169,17 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
       {picked!==null&&run.status==="running"&&<button type="button" onClick={()=>setPicked(null)}>Follow active pot</button>}</div>
     <ol className="dt-pipeline" aria-label="Pairing stages">{["Baseline","Valve pulse","Watch rise","Match"].map((v,i)=><li key={v} data-state={i===step?"current":i<step?"done":"waiting"} aria-current={i===step?"step":undefined}><i/>{v}</li>)}</ol>
     {coverage?<p className="dt-coverage" data-gap={blind.length>0} role={blind.length?"alert":undefined}>{coverage.summary} · pot {pot} {state.toLowerCase()}</p>
-      :(trace||evidence)&&<p className="dt-coverage">Coverage was not recorded for this earlier pass · pot {pot} {state.toLowerCase()}</p>}
+      :(trace||evidence)&&<p className="dt-coverage">Coverage not recorded · pot {pot} {state.toLowerCase()}</p>}
     {blind.map(b=><section className="dt-card dt-hold" key={b.board}><h4>{b.board} did not answer</h4>
-      <p>0 of {b.eligible} eligible probes on this board returned a reading, so Autopair cannot see any probe wired to it. No valve opens while a board is unread.</p>
-      <p>Check that the board is connected and its other sensors are reporting, then retry. Confirm it is unused only if none of the selected pots has a probe on it.</p>
+      <p>0 of {b.eligible} probes read · no valve opens while this board is unread</p>
       {onCoverage&&run.status==="review"&&<div className="dt-test-action">
         <button type="button" className="is-secondary" disabled={busy} onClick={()=>{if(confirmBoard===b.board){setConfirmBoard("");onCoverage(b.board)}else setConfirmBoard(b.board)}}>{confirmBoard===b.board?`Confirm: no selected pot uses ${b.board}`:`${b.board} is unused · continue without it`}</button>
         {confirmBoard===b.board&&<button type="button" disabled={busy} onClick={()=>setConfirmBoard("")}>Cancel</button>}
       </div>}
     </section>)}
     {trace?<ResponsePlot key={pot+"-"+(trace.comparisonPasses?"series":"trial")} trace={trace} match={match?.sensorKey} live={active} coverage={coverage}/>:<section className="dt-card"><h4>Sensor response</h4>
-      {saved?.pot===pot&&saved.error?<p role="alert">{saved.error}</p>:evidence?<><p>{evidence.reason}. This earlier pass saved the rises below without their sample timestamps.</p>
-        <ul className="dt-old-rises">{evidence.rises.map(r=><li key={r.key}><b>{r.key}</b><span>{signed(r.rawDelta,"raw")} counts</span></li>)}</ul></>:<p>{saved?.pot===pot?"Readings will appear here when this pot is sampled.":"Loading readings…"}</p>}
+      {saved?.pot===pot&&saved.error?<p role="alert">{saved.error}</p>:evidence?<><p>{evidence.reason} · sample times not saved</p>
+        <ul className="dt-old-rises">{evidence.rises.map(r=><li key={r.key}><b>{r.key}</b><span>{signed(r.rawDelta,"raw")} counts</span></li>)}</ul></>:<p>{saved?.pot===pot?"No readings yet.":"Loading readings…"}</p>}
     </section>}
     {match&&<p className="dt-result"><b>Matched {match.sensorKey}</b> · {signed(match.delta,"v")} VWC points</p>}
     {!match&&evidence&&trace&&!active&&<p className="dt-result">{evidence.reason}</p>}

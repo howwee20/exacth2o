@@ -4,7 +4,7 @@ import type { ChartSeries, ChartTargetLine, HealthWateringEvent, TimeBounds } fr
 export type SplitGraphPanel = { id: string; label: string; names: Set<string>; targetLines: ChartTargetLine[] };
 
 /** The traces chart, once per group. Every graph shares the time range; each fits its own readings. */
-export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries, loading, xDomain, wateringEvents, describeTarget, affectedNames }: {
+export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries, loading, xDomain, wateringEvents, describeTarget, affectedNames, measurement, timeline, onSelectMoment }: {
   panels: readonly SplitGraphPanel[];
   series: ChartSeries[];
   selectedName: string | null;
@@ -14,6 +14,9 @@ export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries,
   wateringEvents?: HealthWateringEvent[];
   describeTarget: (series: ChartSeries) => string | null;
   affectedNames?: Set<string>;
+  measurement?: { axis: string; unit: string };
+  timeline?: { id: string; at: number; end?: number; label: string; note?: boolean }[];
+  onSelectMoment?: (id: string) => void;
 }) {
   return (
     <div className="px-split-graphs">
@@ -36,6 +39,9 @@ export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries,
             describeTarget={describeTarget}
             affectedNames={affectedNames}
             minHeight={220}
+            measurement={measurement}
+            timeline={timeline}
+            onSelectMoment={onSelectMoment}
           />
         </section>
       ))}

@@ -51,6 +51,7 @@ export function normalizeExperimentDraft(draft: ExperimentDraft): ExperimentDraf
 export function validateExperimentDraft(
   draft: ExperimentDraft,
   inventory: PairingRow[],
+  recordingOnly = false,
 ): ExperimentValidationIssue[] {
   const issues: ExperimentValidationIssue[] = [];
   const normalized = normalizeExperimentDraft(draft);
@@ -100,7 +101,7 @@ export function validateExperimentDraft(
     }
     selectedSensorKeys.add(pairing.sensor_key);
 
-    if (selectedValveKeys.has(pairing.valve_key)) {
+    if (!recordingOnly && selectedValveKeys.has(pairing.valve_key)) {
       issues.push({ path, message: `${pairing.name} shares a valve with another selected pot.` });
     }
     selectedValveKeys.add(pairing.valve_key);
@@ -165,7 +166,7 @@ export function validateExperimentDraft(
       });
     }
 
-    if (assignment.measurement_interval_minutes === null) {
+    if (!recordingOnly && assignment.measurement_interval_minutes === null) {
       issues.push({
         path: `${path}.measurement_interval_minutes`,
         message: `${pairing.name} needs a measurement interval.`,

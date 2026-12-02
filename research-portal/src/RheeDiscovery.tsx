@@ -92,8 +92,8 @@ export function DiscoveryTile({projectId,system,deviceId}:{projectId?:string;sys
 }
 export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;onEdit?:()=>void}) {
   const [confirmClose,setConfirmClose]=useState(false);
-  const [controls,setControls]=useState(false);
   const calibration=run.setup.mode==="calibration";
+  const [controls,setControls]=useState(!calibration);
   const plan=run.continuation;
   const seriesLive=Boolean(plan?.startedAt && run.status==="running" && run.phase!=="monitor");
   const leader=run.preview?.[0];
@@ -102,32 +102,29 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
   const retryable=run.missing.filter(p=>!held.has(p));
   const working=run.status==='running'||run.status==='applying';
   return <section className="settings-card xb-discovery dt-board" aria-label="Experiment Autopair">
-    {calibration && <LiveSensorTraces key={run.id} run={run} busy={busy} onAction={onAction}/>}
+    <LiveSensorTraces key={run.id} run={run} busy={busy} onAction={onAction}
+      menu={<button type="button" aria-expanded={controls} onClick={()=>setControls(!controls)}>{controls?"Hide pairing":"Pairing"}</button>}/>
     {calibration && working && run.phase!=="monitor" && onAction && (run.owner||run.canClose) &&
       <button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction("stop")}>Stop Autopair</button>}
-    {calibration && <button type="button" className="dt-controls-toggle" aria-expanded={controls} onClick={()=>setControls(!controls)}>Pairing controls</button>}
-    {(!calibration || controls) && <><div className="dt-top"><div><h3>Autopair</h3><p>{run.setup.curve} · {run.setup.pots.length} pots · {run.matches.length} matched</p></div>
+    {controls && <><div className="dt-top"><div><h3>Autopair</h3><p>{run.setup.curve} · {run.setup.pots.length} pots · {run.matches.length} matched</p></div>
       {working?<span className="dt-live">{stateLabel(run)}</span>:<strong>{stateLabel(run)}</strong>}</div>
-    <p role="status" className="dt-status">{run.message}{run.status==='running'&&run.phase==='soak'?' '+scanLine(run):''}
-      {run.updatedAt&&<> · Updated {new Date(run.updatedAt).toLocaleTimeString()}</>}</p>
+    <p role="status" className="dt-status">{run.message}{run.status==='running'&&run.phase==='soak'?' '+scanLine(run):''}</p>
     {onAction&&(run.owner||run.canClose)&&run.status==='running'&&!calibration&&<button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction('stop')}>{run.phase==='monitor'?'Stop live readings':'Stop Autopair'}</button>}
     {plan&&<section className="dt-card" aria-label="Remaining pot sequence">
       <div className="dt-heading"><div><h4>Automatic calibration · pots {plan.pots[0]}–{plan.pots.at(-1)}</h4>
         <p>{plan.field.map(f=>"Pot "+f.pot+" = "+f.key).join(" · ")} (field confirmed)</p></div></div>
-      <p>One {run.pulse?.single??10}-second pulse per pot. The next pot starts when a unique probe shows a sustained moisture rise.</p>
       {plan.startedAt&&<p>{run.matches.filter(m=>plan.pots.includes(m.pot)).length} of {plan.pots.length} automatic matches{seriesLive&&<>{' · Pot '+run.pot+' · '+stateLabel(run)}</>}</p>}
       {seriesLive&&run.scan&&<p>{scanLine(run)}</p>}
       {seriesLive&&leader&&<p>Leading response · <strong>{leader.key}</strong> · {leader.delta.toFixed(2)} VWC points · {leader.rawDelta.toFixed(1)} raw counts</p>}
       {onAction&&run.owner&&plan.canStart&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction("series")}>{plan.startedAt?"Resume remaining pots":"Start pots "+plan.pots[0]+"–"+plan.pots.at(-1)+" · "+(run.pulse?.single??10)+" seconds each"}</button>}
     </section>}
-    {!calibration && <LiveSensorTraces run={run} busy={busy} onAction={onAction}/>}
     <DiscoveryTraces key={run.id} run={run} busy={busy} onSingle={onAction&&run.owner&&!plan?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
     {!!run.issues?.length&&<details><summary>{run.issues.length} probe read{run.issues.length>1?'s':''} skipped</summary><ul>{run.issues.map(i=><li key={i.t+i.probe}>{clock(i.t)} · {i.probe} · {i.phase} pass {i.pass}{i.pot?` · pot ${i.pot}`:''} · {i.reason}</li>)}</ul></details>}
-    {run.missing.length>0&&<p>Awaiting a match · {run.missing.join(', ')}</p>}
-    {run.unconfirmed?.map(u=><p key={u.pot} role="alert">Pot {u.pot} · pulse sent {clock(u.at)} was not confirmed ({u.why}). The valve may have opened, so Autopair will not pulse it again on its own.</p>)}
+    {run.missing.length>0&&<p>Unmatched · {run.missing.join(', ')}</p>}
+    {run.unconfirmed?.map(u=><p key={u.pot} role="alert">Pot {u.pot} · pulse at {clock(u.at)} not confirmed ({u.why}) · valve may have opened</p>)}
     {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&!plan&&retryable.length>0&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('retry')}>Retry {retryable.length} unresolved pot{retryable.length>1?'s':''} · {pulseSeconds(run)} seconds per outlet</button>}
     {onAction&&run.owner&&run.status==='review'&&run.workerVersion===2&&!plan&&run.unconfirmed?.map(u=><button key={u.pot} type="button" disabled={busy} onClick={()=>{if(confirmPulse===u.pot)onAction('retry',{repulse:[u.pot]});else setConfirmPulse(u.pot)}}>{confirmPulse===u.pot?`Confirm a second ${pulseSeconds(run)}-second pulse on pot ${u.pot}`:`Pulse pot ${u.pot} again`}</button>)}
-    {onAction&&run.owner&&run.status==='review'&&run.matches.length===run.setup.pots.length&&!run.missing.length&&<><p>Saving briefly pauses the controller to install the pairings and soil curve.</p><button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('apply')}>Save matches and apply curve</button></>}
+    {onAction&&run.owner&&run.status==='review'&&run.matches.length===run.setup.pots.length&&!run.missing.length&&<><p>Pauses the controller briefly.</p><button type="button" className="is-primary" disabled={busy} onClick={()=>onAction('apply')}>Save matches and apply curve</button></>}
     {onUse&&run.owner&&run.status==='ready'&&<button type="button" className="is-primary" disabled={busy} onClick={onUse}>Continue to create experiment</button>}
     {onEdit&&(run.owner||run.canClose)&&run.status==='review'&&<button type="button" disabled={busy} onClick={onEdit}>Return to saved setup</button>}
     {onAction&&(run.owner||run.canClose)&&['review','ready'].includes(run.status)&&<button type="button" disabled={busy} onClick={()=>{if(confirmClose)onAction('close');else setConfirmClose(true)}}>{confirmClose?'Confirm close setup':'Close setup'}</button>}</>}

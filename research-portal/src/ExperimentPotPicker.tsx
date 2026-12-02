@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { Check } from "lucide-react";
+import { groupTones, type ExperimentGroup } from "./experimentGroups";
 import { PhysicalPotMap } from "./autocalibrate/PhysicalPotMap";
 import { physicalPairings, physicalPotRows, type FieldMapRow } from "./autocalibrate/fieldMap";
 import type { PotAvailability } from "./autocalibrate/selection";
@@ -45,16 +46,23 @@ type PickerProps = {
   unpairedPots: ReadonlySet<number>;
   onToggle: (pot: number) => void;
   onRemovePairing: (name: string) => void;
-  pendingLabel?: (pot:number)=>string|undefined;
+  groupFor: (name: string | null, pot: number | null) => ExperimentGroup | undefined;
   onRemovePending?: (pot:number)=>void;
-  groupLabel?: (name: string) => string | undefined;
 };
 
-export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, onRemovePairing, groupLabel, pendingLabel, onRemovePending }: PickerProps) {
+export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, onRemovePairing, groupFor, onRemovePending }: PickerProps) {
   const selectedInOrder = [
     ...[...selected].map(name => ({ name, number: model.potNumbers.get(name) ?? null })),
     ...[...unpairedPots].map(number => ({ name: null, number })),
   ].sort((left, right) => (left.number ?? 101) - (right.number ?? 101));
+  const groupStyle = (name: string | null, number: number | null) => {
+    const group = groupFor(name, number);
+    return group && { name: group.name.trim() || "Unnamed group", color: groupTones[group.tone] };
+  };
+  const selectedGroups = new Map(selectedInOrder.flatMap(({name, number}) => {
+    const group = groupStyle(name, number);
+    return number != null && group ? [[number, group] as const] : [];
+  }));
   const selectedNumbers = new Set(selectedInOrder.flatMap(pot => pot.number == null ? [] : [pot.number]));
   const available = [...model.available.keys()].filter(pot => !selectedNumbers.has(pot));
   return (
@@ -67,6 +75,7 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
         map={model.fieldMap}
         experimentPicker={{
           selected: selectedNumbers,
+          groups: selectedGroups,
           isAvailable: pot => model.available.has(pot),
           occupancy: model.occupancy,
           onToggle,
@@ -79,14 +88,15 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
           <div className="experiment-builder-pot-grid">
             {selectedInOrder.map(({ name, number }) => {
               const label = number == null ? name : "Pot " + number;
-              return <button type="button" key={name ?? number} className="is-selected" aria-label={"Remove " + label} onClick={() => {
+              const group = groupStyle(name, number);
+              return <button style={group ? {"--group-color": group.color} as CSSProperties : undefined} type="button" key={name ?? number} className="is-selected xb-assigned-pot" aria-label={"Remove " + label + (group ? ", " + group.name : "")} onClick={() => {
                 if (name !== null) onRemovePairing(name);
                 else if (number !== null) (onRemovePending ?? onToggle)(number);
               }}>
                 <span>{label}</span>
-                {name === null ? <small>{number!==null && pendingLabel?.(number)} · Autopair needed</small>
+                {name === null ? <small>{group?.name} · Autopair needed</small>
                   : !model.assignable.has(name) ? <small>Unavailable</small>
-                    : <><small>{groupLabel?.(name)}</small><Check size={14} aria-hidden="true" /></>}
+                    : <><small>{group?.name}</small><Check size={14} aria-hidden="true" /></>}
               </button>;
             })}
           </div>

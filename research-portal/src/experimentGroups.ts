@@ -21,12 +21,12 @@ export function defaultGroups(): ExperimentGroup[] {
 }
 
 /** The groups already in a set of assignments: pots that share a treatment and a target form one group. */
-export function groupsFromAssignments(assignments: readonly ExperimentDraftAssignment[]) {
+export function groupsFromAssignments(assignments: readonly ExperimentDraftAssignment[], references = false) {
   const groups: ExperimentGroup[] = [];
   const groupByPot: Record<string, string> = {};
   const idByKey = new Map<string, string>();
   for (const assignment of assignments) {
-    const target = assignment.watering_enabled ? assignment.target_vwc_percent : null;
+    const target = references || assignment.watering_enabled ? assignment.target_vwc_percent : null;
     const key = JSON.stringify([assignment.treatment ?? "", target]);
     let id = idByKey.get(key);
     if (!id) {
@@ -54,13 +54,15 @@ export function assignmentInGroup(
   group: ExperimentGroup,
   mode: ExperimentBuilderMode,
   fallbackValveSeconds: number,
+  references = false,
 ): ExperimentDraftAssignment {
   const observing = mode === "observation";
   return {
     ...assignment,
     treatment: group.name.trim() || null,
-    watering_enabled: !observing && group.target !== null,
-    target_vwc_percent: observing ? null : group.target,
-    valve_open_seconds: observing ? null : assignment.valve_open_seconds ?? fallbackValveSeconds,
+    watering_enabled: !references && !observing && group.target !== null,
+    target_vwc_percent: observing && !references ? null : group.target,
+    ...(references ? { measurement_interval_minutes: null } : {}),
+    valve_open_seconds: observing || references ? null : assignment.valve_open_seconds ?? fallbackValveSeconds,
   };
 }

@@ -82,6 +82,7 @@ type ExperimentBuilderProps = {
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
+  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairReason: string; autoPairHref?: string };
   /** The autocalibration of the draft's pots. It reports when its session ends and whether the test ran to the end. */
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
   renderCalibration?: (draft: ExperimentDraft, options: { onClosed: (outcome: { status: string; completed: boolean }) => void }) => ReactNode;
@@ -152,6 +153,7 @@ function ExperimentBuilderContent({
   presentation = "modal",
   systemName,
   renderCalibration,
+  recording,
   phoneAlerts,
   renderBenchCalibration,
   onClose,
@@ -161,7 +163,9 @@ function ExperimentBuilderContent({
   const alerts = useRef<AlertEditor>(null);
   const retryAlertSave = useRef<(() => Promise<void>) | null>(null);
   const editing = Boolean(experiment);
-  const calibrationRunning = Boolean(useAutocalRun().live);
+  const recordingOnly = Boolean(recording);
+  const autoPairSession = useAutocalRun();
+  const calibrationRunning = !recordingOnly && Boolean(autoPairSession.live);
   const [step, setStep] = useState<BuilderStep>("setup");
   const templateAssignments = useMemo(() => template ? experimentDraftFromPortalExperiment(template, pairings).assignments : [], [template, pairings]);
   const [draft, setDraft] = useState<ExperimentDraft>(() =>
@@ -169,13 +173,13 @@ function ExperimentBuilderContent({
       ? experimentDraftFromPortalExperiment(experiment, pairings)
       : template
       ? { ...experimentDraftFromPortalExperiment(template, pairings), name: `${template.name} copy`, start_date: null, assignments: [], questions: [] }
-      : manualExperimentDraft(pairings)
+      : { ...manualExperimentDraft(pairings), ...(recordingOnly ? { mode: "observation" as const } : {}) }
   );
   const [benchOpened, setBenchOpened] = useState(draft.mode === "calibration");
   const [offerObservation] = useState(draft.mode === "observation");
   // Pots are assigned to treatment groups. An experiment being edited brings its own groups and a copied one brings
   // the groups of the original; a new one starts with Control and Drought.
-  const [initialGrouping] = useState(() => groupsFromAssignments(experiment ? draft.assignments : templateAssignments));
+  const [initialGrouping] = useState(() => groupsFromAssignments(experiment ? draft.assignments : templateAssignments, recordingOnly));
   const [groups, setGroups] = useState<ExperimentGroup[]>(initialGrouping.groups);
   const [groupByPot, setGroupByPot] = useState<Record<string, string>>(experiment ? initialGrouping.groupByPot : {});
   const [activeGroupId, setActiveGroupId] = useState(initialGrouping.groups[0].id);
@@ -205,7 +209,7 @@ function ExperimentBuilderContent({
   const installedCurves=useMemo(()=>[...controllerLibrary(config?.calibrations??[]).keys()],[config?.calibrations]);
   // Each system has its own record: whether calibration is on, its valve map and its usual curve.
   const builtInMap = deviceId ? installationFieldMap(projectId, deviceId) : null;
-  const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId));
+  const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId) && !recordingOnly);
   const scope = useMemo<DiscoveryScope>(()=>({projectId,deviceId}),[projectId,deviceId]);
   const usualCurve=(machine?.defaultCurve??(builtInMap?"matts greenhouse pots":"")).toLowerCase();
   const selectedCurve=draft.bench_calibration_name||discoveryChoice||installedCurves.find(name=>name.toLowerCase()===usualCurve)||installedCurves[0]||"";
@@ -241,8 +245,8 @@ function ExperimentBuilderContent({
     [pairings],
   );
   const validationIssues = useMemo(
-    () => validateExperimentDraft(draft, pairings),
-    [draft, pairings],
+    () => validateExperimentDraft(draft, pairings, recordingOnly),
+    [draft, pairings, recordingOnly],
   );
   const selectedNames = useMemo(
     () => new Set(draft.assignments.map((assignment) => assignment.pairing_name)),
@@ -255,7 +259,7 @@ function ExperimentBuilderContent({
     ),
     [experiment?.databaseId, experiment?.id, experiments],
   );
-  const fieldMap = editing ? null : (machine ? (machine.calibration ? machine.map : null) : builtInMap);
+  const fieldMap = editing || recordingOnly ? null : (machine ? (machine.calibration ? machine.map : null) : builtInMap);
   const fieldPots = useExperimentFieldPots(fieldMap, pairings, occupiedByName);
   useEffect(()=>{
     if(!fieldMap)return;
@@ -289,7 +293,7 @@ function ExperimentBuilderContent({
     for (const pairing of pairings) (seen.has(pairing.pot_number) ? repeated : seen).add(pairing.pot_number);
     return repeated;
   }, [pairings]);
-  const shownModes = offerObservation ? [...modeOptions, observationOption] : modeOptions;
+  const shownModes = recordingOnly ? [observationOption, modeOptions[1]] : offerObservation ? [...modeOptions, observationOption] : modeOptions;
   const modeLabel = [...modeOptions, observationOption].find(([mode]) => mode === draft.mode)?.[1] ?? "Control";
   const confirming = Boolean(controlPlan);
   const potsKey = JSON.stringify([...selectedNames].sort().map(name => {
@@ -317,7 +321,7 @@ function ExperimentBuilderContent({
   const valveSeconds = (name: string) => Math.max(1, (pairingByName.get(name)?.valve_open_time_ms ?? 1_000) / 1_000);
   /** The pot's assignment once it belongs to the group: its own settings if it has any, the inventory's otherwise. */
   const inGroup = (pairing: PairingRow, group: ExperimentGroup, mode: ExperimentDraft["mode"], current?: ExperimentDraftAssignment) =>
-    assignmentInGroup(current ?? assignmentForMode(pairing, mode, group.base), group, mode, valveSeconds(pairing.name));
+    assignmentInGroup(current ?? assignmentForMode(pairing, mode, group.base), group, mode, valveSeconds(pairing.name), recordingOnly);
 
   const clearReview = () => {
     setControlPlan(null);
@@ -339,7 +343,7 @@ function ExperimentBuilderContent({
       mode,
       assignments: current.assignments.map((assignment) => {
         const group = groups.find((item) => item.id === groupByPot[assignment.pairing_name]);
-        return group ? assignmentInGroup(assignment, group, mode, valveSeconds(assignment.pairing_name)) : assignment;
+        return group ? assignmentInGroup(assignment, group, mode, valveSeconds(assignment.pairing_name), recordingOnly) : assignment;
       }),
     }));
     clearReview();
@@ -406,7 +410,7 @@ function ExperimentBuilderContent({
     setDraft((current) => ({
       ...current,
       assignments: current.assignments.map((assignment) => groupByPot[assignment.pairing_name] === id
-        ? assignmentInGroup(assignment, next, current.mode, valveSeconds(assignment.pairing_name))
+        ? assignmentInGroup(assignment, next, current.mode, valveSeconds(assignment.pairing_name), recordingOnly)
         : assignment),
     }));
     clearReview();
@@ -464,14 +468,19 @@ function ExperimentBuilderContent({
   // First press: the server checks the setup against the live inventory and works out what the controller would
   // change. Nothing is created yet; the screen shows those changes and asks for confirmation.
   const reviewExperiment = async () => {
-    if (busy || fieldSelectionBlocked || autocalRunStore.running) return;
+    if (busy || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
     setAttemptedReview(true);
     const alertIssue = alerts.current?.validate();
     if (alertIssue) { setError(alertIssue); return; }
     const normalized = normalizeExperimentDraft(draft);
-    const issues = validateExperimentDraft(normalized, pairings);
+    const issues = validateExperimentDraft(normalized, pairings, recordingOnly);
     if (issues.length) {
       setError(issues.map((issue) => issue.message).join(" "));
+      return;
+    }
+    if (recording) {
+      setError(null);
+      setControlPlan({ requires_controller_stop: false, final_controller_state: "running", change_count: 0, pairing_count: normalized.assignments.length, changes: [], commands: [] });
       return;
     }
     if (!inventoryUpdatedAt) {
@@ -502,14 +511,20 @@ function ExperimentBuilderContent({
 
   // Second press: create the experiment exactly as it was checked, then open it.
   const startExperiment = async () => {
-    if (busy || fieldSelectionBlocked || autocalRunStore.running) return;
-    if (!controlPlan || !reviewedConfigHash || !draftInventoryUpdatedAt) {
+    if (busy || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
+    if (!controlPlan || (!recording && (!reviewedConfigHash || !draftInventoryUpdatedAt))) {
       setError("Check the experiment first.");
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      if (recording) {
+        const id = await recording.save(normalizeExperimentDraft(draft));
+        onCreated(id);
+        return;
+      }
+      if (!reviewedConfigHash || !draftInventoryUpdatedAt) throw new Error("Review this setup again.");
       const result = await launchExperiment({
         projectId,
         draft: normalizeExperimentDraft(draft),
@@ -654,7 +669,7 @@ function ExperimentBuilderContent({
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}
       >
-        <header className="experiment-builder-header">
+        {discovery && requestedRun === discovery.id && !usingRun ? null : <header className="experiment-builder-header">
           <div>
             <h2 id="experiment-builder-title">
               {discovery && requestedRun===discovery.id && !usingRun ? discovery.setup.name : editing ? `Edit ${experiment?.name ?? "experiment"}` : template ? "Duplicate experiment" : "New experiment"}
@@ -664,7 +679,7 @@ function ExperimentBuilderContent({
           <button type="button" onClick={onClose} disabled={busy} aria-label="Close">
             <X size={18} />
           </button>
-        </header>
+        </header>}
 
         {discovery&&requestedRun===discovery.id&&!usingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={()=>void continueWithMatches()} />{error&&<p role="alert">{error}</p>}</div> : step === "setup" ? (
           <>
@@ -702,7 +717,8 @@ function ExperimentBuilderContent({
                   </fieldset>
                 </div>
 
-                {experiment && <ExperimentSoilCalibration
+                {recordingOnly && <p className="settings-muted">Group targets are VWC references. This study records sensor readings.</p>}
+                {experiment && !recordingOnly && <ExperimentSoilCalibration
                   experiment={experiment} projectId={projectId} deviceId={deviceId ?? undefined}
                   config={config} pairings={pairingsForExperiment(pairings, experiment)}
                 />}
@@ -748,8 +764,8 @@ function ExperimentBuilderContent({
                               max={80}
                               step={0.1}
                               placeholder="Off"
-                              disabled={draft.mode === "observation"}
-                              value={draft.mode === "observation" ? "" : group.target ?? ""}
+                              disabled={draft.mode === "observation" && !recordingOnly}
+                              value={draft.mode === "observation" && !recordingOnly ? "" : group.target ?? ""}
                               onChange={(event) => updateGroup(group.id, { target: event.target.value === "" ? null : Number(event.target.value) })}
                             />
                             % VWC
@@ -771,9 +787,8 @@ function ExperimentBuilderContent({
                   unpairedPots={unpairedPots}
                   onToggle={togglePhysicalPot}
                   onRemovePairing={removePairing}
-                  pendingLabel={pot=>groups.find(g=>g.id===pendingGroups[pot])?.name}
                   onRemovePending={pot=>setPendingGroups(current=>{const next={...current};delete next[pot];return next})}
-                  groupLabel={name => groups.find(group => group.id === groupByPot[name])?.name}
+                  groupFor={(name, pot) => groups.find(group => group.id === (name ? groupByPot[name] : pot != null ? pendingGroups[pot] : undefined))}
                 /> : <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Pots</h3>
@@ -839,13 +854,14 @@ function ExperimentBuilderContent({
                     <label>
                       Record start date
                       <input
+                        disabled={recordingOnly}
                         type="date"
                         value={draft.start_date?.slice(0, 10) ?? ""}
                         onChange={(event) => updateDraft("start_date", event.target.value || null)}
                       />
                     </label>
                     <label>Crop<input disabled={!draft.assignments.length} value={commonAssignmentValue(draft.assignments, "crop") ?? ""} onChange={(event) => updateAll("crop", optionalValue(event.target.value))} /></label>
-                    {([
+                    {!recordingOnly && ([
                       ["valve_open_seconds", "Pulse (seconds)", 1, 120, 0.5],
                       ["measurement_interval_minutes", "Measure every (min)", 0.5, 60, 0.5],
                     ] as const).map(([key, label, min, max, increment]) => <label key={key}>{label}<input type="number" min={min} max={max} step={increment} disabled={!draft.assignments.length || (key === "valve_open_seconds" && draft.mode === "observation")} value={commonAssignmentValue(draft.assignments, key) ?? ""} onChange={(event) => updateAll(key, event.target.value === "" ? null : Number(event.target.value))} /></label>)}
@@ -863,7 +879,7 @@ function ExperimentBuilderContent({
                           onChange={(event) => updateAssignment(assignment.pairing_name, key, optionalValue(event.target.value))}
                         />
                       ))}
-                      {([
+                      {!recordingOnly && ([
                         ["valve_open_seconds", "Pulse sec", 1, 120, 0.5],
                         ["measurement_interval_minutes", "Measure min", 0.5, 60, 0.5],
                       ] as const).map(([key, label, min, max, increment]) => (
@@ -885,6 +901,11 @@ function ExperimentBuilderContent({
                   </details> : null}
                 </details>
 
+                {recording && <div>
+                  <label className="xb-check xb-autocal"><input type="checkbox" disabled />Autopair these pots first</label>
+                  <p className="settings-muted">{recording.autoPairReason}</p>
+                  {recording.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open AutoPair setup</a>}
+                </div>}
                 {renderCalibration && !unpairedPots.size ? <label className="xb-check xb-autocal">
                   <input type="checkbox" checked={autocalibrate || calibrated} disabled={calibrated} onChange={(event) => setAutocalibrate(event.target.checked)} />
                   {calibrated ? "Autopair complete" : "Autopair these pots first"}
@@ -913,7 +934,7 @@ function ExperimentBuilderContent({
                   <p>
                     {draft.assignments.length} {draft.assignments.length === 1 ? "pot" : "pots"} · {modeLabel}{draft.start_date ? ` · Record starts ${draft.start_date.slice(0, 10)}` : " · Starts today"}
                     {" · "}
-                    {controlPlan.change_count
+                    {recordingOnly ? "Recording only · targets are VWC references" : controlPlan.change_count
                       ? `${controlPlan.change_count} pot setting${controlPlan.change_count === 1 ? "" : "s"} will change`
                       : "Current controller settings already match"}
                   </p>

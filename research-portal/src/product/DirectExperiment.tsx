@@ -26,8 +26,9 @@ type Edit = { anchor: string; scope: string; custom: string[]; value: number; ph
 
 const pillWidth = (label: string) => label.length * 7 + 24;
 
-export function DirectExperiment({experiment, pairings, projectId, inventoryUpdatedAt, canEdit, demo, onRefresh, children}: {
+export function DirectExperiment({experiment, pairings, projectId, inventoryUpdatedAt, canEdit, demo, onRefresh, saveReference, children}: {
   experiment: PortalExperiment; pairings: PairingRow[]; projectId: string; inventoryUpdatedAt: string | null;
+  saveReference?: (draft: ExperimentDraft) => Promise<void>;
   canEdit: boolean; demo: boolean; onRefresh: () => Promise<unknown>; children: (state: DirectChartState) => ReactNode;
 }) {
   const [demoTargets, setDemoTargets] = useState<Record<string, number>>({});
@@ -99,6 +100,11 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
   const closePopover = useCallback(() => { setPopover(false); setEdit(old => old && old.phase === 'idle' && !names.some(n => current(n) !== old.value) ? null : old); }, [current, names]);
 
   async function save(draft: ExperimentDraft, control: boolean, scope: Set<string>) {
+    if (saveReference) {
+      if (!canEdit || control || !reference) throw new Error('This study accepts reference edits only.');
+      await saveReference(draft);
+      return { command_ids: [] as string[] };
+    }
     if (!canEdit || !inventoryUpdatedAt || !experiment.databaseId || !experiment.currentRevisionId) throw new Error('Refresh this experiment before making changes.');
     const checked = await preflightExperiment({projectId, draft, inventoryUpdatedAt, experimentId: experiment.databaseId, expectedRevisionId: experiment.currentRevisionId});
     // An inline edit must never widen the reviewed scope or change other controls.

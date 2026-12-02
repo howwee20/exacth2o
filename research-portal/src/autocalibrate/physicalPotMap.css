@@ -42,3 +42,14 @@
   .ac-map-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .ac-physical-map .ac-map-pot { min-height: 44px; }
 }
+
+.is-experiment-picker .ac-map-pot.is-selected[data-group],
+.experiment-builder-pot-grid button.xb-assigned-pot.is-selected {
+  border-color: var(--group-color);
+  box-shadow: inset 0 0 0 1px var(--group-color);
+  background: color-mix(in srgb, var(--group-color) 14%, white);
+  color: #172326;
+}
+.is-experiment-picker .ac-map-pot.is-selected[data-group]:not(:focus-visible) {
+  outline: none;
+}

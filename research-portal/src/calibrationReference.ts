@@ -2,10 +2,11 @@ import type { PortalExperiment } from "./experimentRegistry";
 import { pairingWateringDisabled } from "./targetPresentation";
 import type { PairingRow } from "./types";
 
-type ReferencePlan = Pick<PortalExperiment, "mode" | "wateringState" | "assignments">;
+type ReferencePlan = Pick<PortalExperiment, "mode" | "wateringState" | "assignments" | "referenceTargets">;
 
 export function usesCalibrationReferences(experiment: ReferencePlan) {
-  return experiment.mode === "calibration" && experiment.wateringState === "off";
+  return experiment.wateringState === "off" && (experiment.mode === "calibration" ||
+    (experiment.mode === "observation" && experiment.referenceTargets === true));
 }
 
 /** A saved study target bound to the assigned sensor. It never supplies a watering threshold. */

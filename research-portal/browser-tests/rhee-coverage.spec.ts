@@ -46,7 +46,7 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto(`/portal?view=new-experiment&discovery=${run.id}`);
-  await page.getByRole('button',{name:'Pairing controls'}).click();
+  await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();
   return actions;
 }
 test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({ page }) => {
@@ -59,9 +59,9 @@ test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({
   await expect(page.getByText('No reading from A B C D E F G H I J K L M N O P Q S U W')).toBeVisible();
   // Historic fields that were never saved are named, not guessed.
   await expect(page.getByText('20 reason not recorded')).toBeVisible();
-  await expect(page.getByText(/Capture time was not recorded for this run/)).toBeVisible();
-  await expect(page.getByText(/nominal 10 s · close time not reported/)).toBeVisible();
-  await expect(page.getByText(/4 readings per probe after the pulse · first 2[0-9]–9[0-9] s after opening/)).toBeVisible();
+  await expect(page.getByText(/server receipt times/)).toBeVisible();
+  await expect(page.getByText(/nominal 10 s/)).toBeVisible();
+  await expect(page.getByText(/4 readings per probe · first 2[0-9]–9[0-9] s after opening/)).toBeVisible();
   await expect(page.getByRole('button',{name:'D30GQN2D is unused · continue without it'})).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:test.info().outputPath('rhee-pot4-silent-board-phone.png'),fullPage:true});
@@ -70,7 +70,7 @@ test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({
   await expect(page.getByText(/pot 1 unresolved/)).toBeVisible();
   // A reload returns to the same saved state, and nothing but reads was sent.
   await page.reload();
-  await page.getByRole('button',{name:'Pairing controls'}).click();
+  await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();
   await expect(page.getByText('14 of 34 responded · D30GQN2D 0/20 · pot 4 unresolved')).toBeVisible();
   expect(new Set(actions)).toEqual(new Set(['status','trace','graph']));
 });
@@ -83,7 +83,7 @@ test('field continuation starts once and follows the live VWC leader after a rel
   await expect(card.getByText(/0.77 VWC points/)).toBeVisible();
   await expect(page.getByRole('button',{name:'VWC points',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.reload();
-  await page.getByRole('button',{name:'Pairing controls'}).click();
+  await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();
   await expect(card.getByText(/0.77 VWC points/)).toBeVisible();
   await expect(page.getByRole('button',{name:'Stop Autopair'})).toBeVisible();
   expect(actions.filter(a=>a==='series')).toHaveLength(1);

@@ -9,6 +9,11 @@ test('Walker invite opens only the observation workspace after signup and on ref
   const session = { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + claims + '.test', refresh_token: 'fixture', expires_in: 3600, expires_at: expires, token_type: 'bearer', user };
   let accepted = false;
   const status = { project_id: '33333333-3333-4333-8333-333333333331', device_id: 'balena:a1c4ace2b367fbee8521f1aff6a6329b', observation_only: true, portal_control_available: false, expected_sensor_count: 100, current_sensor_count: 1, evidenced_sensor_count: 1, freshness: 'live', overall_status: 'operational', publisher: {} };
+  const sensors = [1,2].map(n => ({source_sensor_id:n, position_number:n, source_pairing_name:"P"+n,
+    display_label:"Pot "+n, sensor_key:"SIM:"+n, board_serial_id:"SIM", latest_reading_at:new Date().toISOString(),
+    latest_calibrated_value:18, live_point_count:1}));
+  let study: Record<string,unknown> | null = null;
+  const writes:string[] = [];
   await page.route('https://*.supabase.co/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = [];
@@ -19,7 +24,22 @@ test('Walker invite opens only the observation workspace after signup and on ref
     } else if (path === '/auth/v1/user') data = user;
     else if (path === '/rest/v1/walker_researcher_access') data = accepted ? [{ user_id: id }] : [];
     else if (path.endsWith('/walker_live_observation_status')) data = status;
-    else if (path.endsWith('/walker_live_observation_snapshot')) data = { ...status, sensors: [], series: [], bucket_seconds: 900 };
+    else if (path === '/rest/v1/walker_portal_experiments') data = new URL(route.request().url()).searchParams.has('id') ? study : study ? [study] : [];
+    else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_study_setup_access')) data = {can_edit_any:false,autopair_ready:false,reason:'Walker needs confirmed valve routes.'};
+    else if (path.endsWith('/save_walker_observation_plan')) {
+      const body = route.request().postDataJSON();
+      writes.push(path);
+      expect(body.expected_version).toBe(-1);
+      expect(body.design.mode).toBe('observation');
+      expect(body.design.assignments.map((a:{sensor_id:number;treatment:string; target_vwc_percent:number}) => [a.sensor_id,a.treatment,a.target_vwc_percent]))
+        .toEqual([[1,'Drought',10],[2,'Control',30]]);
+      data = study = {id:body.study_id,project_id:status.project_id,device_id:status.device_id,name:body.study_name,sensor_ids:[1,2],
+        started_at:new Date(Date.now()-120000).toISOString(),created_at:new Date().toISOString(),created_by:id,plan:body.design,plan_version:1};
+    } else if (path.endsWith('/walker_live_observation_snapshot')) data = { ...status, sensors,
+      series:sensors.map(s => ({source_sensor_id:s.source_sensor_id,points:[{at:new Date().toISOString(),average:18}]})),
+      range_start:new Date(Date.now()-3600000).toISOString(),range_end:new Date().toISOString(),bucket_seconds:900 };
+    else if (/rhee-discovery|experiment-builder|control-command|manual-hold/.test(path)) throw Error('Unexpected controller path '+path);
     else if (path.includes('/rpc/')) data = false;
     await route.fulfill({ json: data });
   });
@@ -37,10 +57,29 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await page.locator('.px-more-actions > summary').click();
   await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
   await page.locator('.px-more-actions > summary').click();
-  await page.getByRole('button', {name:'Pots', exact:true}).click();
+  const pots = page.getByRole('button', {name:'Pots', exact:true});
+  if (await pots.getAttribute('aria-expanded') !== 'true') await pots.click();
   await expect(page.getByRole('button', {name:'Show all', exact:true})).toBeVisible();
   await expect(page.getByText('Saved views', {exact:true})).toBeVisible();
   await expect(page.getByText('Calibration & AutoPair', {exact:true})).toHaveCount(0);
+  await page.goto('/portal?view=walker-new-experiment');
+  await page.getByLabel('Experiment name',{exact:true}).fill('Walker group references');
+  await page.getByRole('button',{name:'Pot 1',exact:true}).click();
+  await page.getByRole('button',{name:'Pot 2',exact:true}).click();
+  const first = page.locator('.xb-pots button').first();
+  const before = await first.evaluate(el => getComputedStyle(el).backgroundColor);
+  await page.getByRole('radio',{name:'Drought',exact:true}).check();
+  await first.click();
+  await expect(first).toHaveAccessibleName('Pot 1, Drought');
+  await expect.poll(() => first.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(before);
+  await expect(page.getByRole('checkbox',{name:'Autopair these pots first'})).toBeDisabled();
+  await page.getByRole('button',{name:'Create experiment',exact:true}).click();
+  await page.getByRole('button',{name:'Confirm and create'}).click();
+  await expect(page.getByRole('heading',{name:'Walker group references'})).toBeVisible();
+  await expect(page.getByRole('slider',{name:/^(Control|Drought) target$/})).toHaveCount(2);
+  await page.getByRole('button',{name:'Watering',exact:true}).click();
+  await expect(page.getByText(/Watering history is unavailable/)).toBeVisible();
+  expect(writes).toHaveLength(1);
   await page.goto('/portal?view=controller');
   await expect(page.locator('.px-system-tile-name')).toHaveText(['Walker Pi']);
 });

@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useState, type CSSProperties} from 'react';
 import type {PairingRow} from '../types';
 import type {PotAvailability} from './selection';
 import {physicalPotRows, type FieldMapRow} from './fieldMap';
@@ -6,6 +6,7 @@ import './physicalPotMap.css';
 
 type ExperimentMapSelection = {
   selected: ReadonlySet<number>;
+  groups?: ReadonlyMap<number, {name:string; color:string}>;
   isAvailable: (pot: number) => boolean;
   occupancy: ReadonlyMap<number, string>;
   onToggle: (pot: number) => void;
@@ -48,7 +49,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
     : current?.valve?.relayAddress != null ? `0x${current.valve.relayAddress.toString(16)}:${current.valve.channel}` : 'route unresolved';
   const reasonFor = (row: typeof rows[number]) => row.field?.status === 'unresolved' ? 'Route unresolved'
     : row.field?.status === 'protected' ? 'Pan’s live experiment · protected'
-    : experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? 'Available'
+    : experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? experimentPicker.groups?.get(row.pot)?.name ?? 'Available'
     : row.pairing ? availability.get(row.pairing.name)?.reason ?? (row.ready ? 'Ready' : 'Not ready')
     : 'Sensor not linked';
   const detail = current?.pairing && !experimentPicker && current.field?.status !== 'protected'
@@ -74,7 +75,8 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
             : experimentPicker ? reasonFor(row)
             : row.pairing ? availability.get(row.pairing.name)?.reason ?? 'ready' : 'sensor not linked';
           const output = row.field?.output != null ? `, output ${row.field.output}, 0x${row.field.relayAddress!.toString(16)}:${row.field.channel}` : '';
-          return <button key={row.pot} type="button" data-pot={row.pot} className={`ac-map-pot${unavailable ? ' is-excluded' : ''}${protectedPot ? ' is-protected' : ''}${included ? ' is-selected' : ''}${row.pot === active ? ' is-inspected' : ''}${measuredState ? ` result-${measuredState}` : ''}`}
+          const group = included && ready ? experimentPicker?.groups?.get(row.pot) : undefined;
+          return <button style={group ? {"--group-color":group.color} as CSSProperties : undefined} data-group={group?.name} key={row.pot} type="button" data-pot={row.pot} className={`ac-map-pot${unavailable ? ' is-excluded' : ''}${protectedPot ? ' is-protected' : ''}${included ? ' is-selected' : ''}${row.pot === active ? ' is-inspected' : ''}${measuredState ? ` result-${measuredState}` : ''}`}
             aria-label={`Pot ${row.pot}${experimentPicker ? '' : output}, ${reason}${included ? ', selected' : ''}`} aria-pressed={included}
             aria-disabled={!ready || undefined}
             tabIndex={experimentPicker && !ready ? -1 : undefined}
@@ -93,7 +95,8 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
         <span><i className="is-mapped" />{experimentPicker ? 'Available' : 'Mapped'}</span>
         {map ? <span><i className="is-protected" />{experimentPicker ? 'Pan’s pots locked' : 'Pan protected'}</span> : null}
         {map ? <span><i className="is-excluded" />{experimentPicker ? 'Unavailable' : '63, 87–90 excluded'}</span> : null}
-        <span><i className="is-selected" />Selected</span>
+        {experimentPicker?.groups?.size ? [...new Map([...experimentPicker.groups.values()].map(g => [g.color,g])).values()].map(g =>
+          <span key={g.color}><i style={{background:g.color}} />{g.name}</span>) : <span><i className="is-selected" />Selected</span>}
       </div>
     </section>
   );

@@ -57,8 +57,8 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
   await page.getByRole('radio',{name:'Drought',exact:true}).check();for(let n=7;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await expect(page.getByText('6 pots',{exact:true})).toHaveCount(2);
   await page.getByRole('button',{name:'Review Autopair'}).click();expect(writes).toEqual([]);await page.getByRole('button',{name:'Start Autopair'}).click();
-  await page.getByRole('button',{name:'Pairing controls'}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
-  await page.reload();await page.getByRole('button',{name:'Pairing controls'}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
+  await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
+  await page.reload();await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.goto('/portal');await expect(page.getByRole('link',{name:/Autopair setup.*Twelve pots/})).toBeVisible();expect(writes).toEqual(['start']);
 });

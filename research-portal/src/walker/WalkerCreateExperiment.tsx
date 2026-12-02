@@ -1,49 +1,43 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { createWalkerExperiment, loadWalkerSensorOptions, type WalkerSensorOption } from "../walkerExperimentClient";
-import type { WalkerPortalExperiment } from "../walkerExperiments";
+import { useEffect, useRef, useState } from "react";
+import { ExperimentBuilder } from "../ExperimentBuilder";
+import { loadWalkerSensorOptions, saveWalkerPlan } from "../walkerExperimentClient";
+import { walkerPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment } from "../walkerExperiments";
+import { walkerProjectId, walkerDeviceId } from "../walkerObservation";
+import type { PairingRow } from "../types";
+import { portalRouteHref } from "../portalRoute";
 
-export function WalkerCreateExperiment({ onClose, onCreated }: { onClose: () => void; onCreated: (experiment: WalkerPortalExperiment) => void }) {
-  const [name, setName] = useState("");
-  const [sensors, setSensors] = useState<WalkerSensorOption[]>([]);
-  const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type Props = {
+  study?: WalkerPortalExperiment | null;
+  duplicate?: boolean;
+  autoPairReady: boolean;
+  reason: string;
+  onClose: () => void;
+  onSaved: (study: WalkerPortalExperiment) => void;
+};
+
+export function WalkerCreateExperiment({study, duplicate, autoPairReady, reason, onClose, onSaved}: Props) {
+  const [pairings, setPairings] = useState<PairingRow[] | null>(null);
+  const [error, setError] = useState("");
   const [requestId] = useState(() => crypto.randomUUID());
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
+  const saved = useRef<WalkerPortalExperiment | null>(null);
   useEffect(() => {
     let active = true;
-    void loadWalkerSensorOptions().then(items => {
-      if (active) { setSensors(items); setSelected(new Set(items.map(item => item.source_sensor_id))); }
-    }).catch(() => { if (active) setError("Could not load Walker sensors. Close and try again."); })
-      .finally(() => { if (active) setLoading(false); });
+    void loadWalkerSensorOptions().then(rows => { if (active) setPairings(walkerPairings(rows)); })
+      .catch(() => { if (active) setError("Could not load the Walker sensor inventory."); });
     return () => { active = false; };
   }, []);
-  const save = async (event: FormEvent) => {
-    event.preventDefault();
-    if (saving || loading || !name.trim() || !selected.size) return;
-    setSaving(true); setError(null);
-    try { onCreated(await createWalkerExperiment(name.trim(), [...selected], requestId)); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Could not create the experiment. Try again."); }
-    finally { setSaving(false); }
-  };
-  return <dialog ref={dialog} className="px-walker-create" aria-labelledby="walker-create-title" onCancel={event => { if (saving) event.preventDefault(); else onClose(); }}>
-    <form onSubmit={event => void save(event)}>
-      <h2 id="walker-create-title">New experiment</h2><p>Walker Pi</p>
-      <label htmlFor="walker-experiment-name">Experiment name</label>
-      <input autoFocus id="walker-experiment-name" value={name} maxLength={120} required disabled={saving} onChange={event => setName(event.target.value)} />
-      <div className="px-walker-sensor-heading"><strong>Sensors · {selected.size}</strong>
-        <button type="button" disabled={saving || loading} onClick={() => setSelected(selected.size === sensors.length ? new Set() : new Set(sensors.map(sensor => sensor.source_sensor_id)))}>{selected.size === sensors.length ? "Clear" : "Select all"}</button>
-      </div>
-      {loading ? <p role="status">Loading sensors…</p> : <div className="px-walker-sensor-grid">{sensors.map(sensor => <label key={sensor.source_sensor_id}>
-        <input type="checkbox" disabled={saving} checked={selected.has(sensor.source_sensor_id)} onChange={() => setSelected(current => { const next = new Set(current); if (next.has(sensor.source_sensor_id)) next.delete(sensor.source_sensor_id); else next.add(sensor.source_sensor_id); return next; })} />
-        {sensor.display_label}
-      </label>)}</div>}
-      <p className="px-walker-create-note">Records selected sensors from now. Sensor and watering settings stay unchanged.</p>
-      {error ? <p className="px-walker-create-error" role="alert">{error}</p> : null}
-      <div className="px-walker-create-actions"><button type="button" className="px-button" disabled={saving} onClick={onClose}>Cancel</button>
-        <button type="submit" className="px-button is-primary" disabled={saving || loading || !name.trim() || !selected.size}>{saving ? "Creating…" : "Create experiment"}</button></div>
-    </form>
-  </dialog>;
+  const complete = !study || (pairings && study.sensor_ids.every(id => pairings.some(p => p.source_sensor_id === id)));
+  if (!pairings || !complete) return <div className="experiment-builder-backdrop"><section className="experiment-builder" role="dialog" aria-label="Experiment setup">
+    <p role="status">{error || (pairings ? "A sensor in this study is missing from the inventory." : "Loading Walker sensors…")}</p>
+    <button className="px-button" onClick={onClose}>Close</button></section></div>;
+  const model = study ? walkerStudyModel(study, pairings) : null;
+  return <ExperimentBuilder projectId={walkerProjectId} deviceId={walkerDeviceId} systemName="Walker Pi"
+    pairings={pairings} inventoryUpdatedAt={null} config={null} experiment={duplicate ? null : model} template={duplicate ? model : null}
+    recording={{autoPairReason: reason, autoPairHref: autoPairReady ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
+      save: async draft => {
+        const editing = study && !duplicate;
+        saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,
+          draft.name, walkerStudyPlan(draft, pairings));
+        return saved.current.id;
+      }}} onCreated={() => { if (saved.current) onSaved(saved.current); }} onClose={onClose} />;
 }

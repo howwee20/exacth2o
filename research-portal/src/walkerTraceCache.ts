@@ -26,6 +26,12 @@ export function rememberWalkerExperiments(userId: string | undefined, experiment
   records.clear();
   for (const value of experiments.slice(-32)) records.set(value.id, { value, at: Date.now() });
 }
+export function rememberWalkerStudy(userId: string | undefined, value: WalkerPortalExperiment) {
+  if (!userId) return;
+  ensureOwner(userId);
+  records.set(value.id, { value, at: Date.now() });
+}
+
 export function cachedWalkerExperiment(userId: string | undefined, id: string) {
   if (!userId) return null;
   ensureOwner(userId);

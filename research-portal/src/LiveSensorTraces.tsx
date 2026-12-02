@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
 import { SensorCanvasChart } from "./charts/SensorCanvasChart";
 import { TimeRangeControl } from "./charts/TimeRangeControl";
 import { observedCadenceMs } from "./seriesStatistics";
@@ -8,6 +9,15 @@ import type { DiscoveryRun } from "./RheeDiscovery";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { functionErrorMessage } from "./portalFormat";
 import { supabase } from "./supabase";
+import { DisclosureMenu } from "./product/DisclosureMenu";
+import { SplitTraceGraphs } from "./product/SplitTraceGraphs";
+import { ExperimentGraphToolbar } from "./product/ExperimentGraphToolbar";
+import { useExpandedGraph } from "./charts/useExpandedGraph";
+import { SavedTraceViews } from "./product/SavedTraceViews";
+import { ResearchWateringActivity } from "./watering/WateringActivity";
+import { HealthSelectedDetailDrawer } from "./health/HealthPanels";
+import type { HealthSelectedDetail, HealthWateringEvent } from "./portalTypes";
+import type { PairingRow } from "./types";
 
 type Samples = Record<string, [number, number, number][]>;
 export type LiveWatch = {
@@ -19,7 +29,6 @@ export type Observation = { t: number; by: string; text: string };
 type Event = { id:string; pot:number; at:number; end?:number; source:string };
 type Graph = { asOf:number; keys:string[]; coefficients:number[]; samples:Samples; events:Event[] };
 const clock = (ms:number) => new Date(ms).toLocaleTimeString([], {hour:"numeric",minute:"2-digit",second:"2-digit"});
-const ranges = [{label:"24h history",hours:null},{label:"6h",hours:6},{label:"1h",hours:1},{label:"15m",hours:0.25}];
 const minutes = 60000;
 
 function sensorColor(key:string) {
@@ -33,13 +42,23 @@ function eventLabel(e:Event) {
   return `Pot ${e.pot} · ${clock(e.at)} · ${e.source}${e.end ? " · "+((e.end-e.at)/1000).toFixed(1)+" s" : ""}`;
 }
 
-export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void}) {
+const boardOf = (key:string) => key.slice(0, key.lastIndexOf(":"));
+const describeNothing = () => null;
+
+/** Calibration traces on the experiment page layout: the same header, toolbar, pot list, chart and time bar. */
+export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;menu?:ReactNode}) {
   const [graph,setGraph] = useState<Graph|null>(null);
   const [error,setError] = useState("");
   const [raw,setRaw] = useState(false);
   const [change,setChange] = useState(false);
   const [selected,setSelected] = useState<string|null>(null);
-  const [solo,setSolo] = useState(false);
+  const [hidden,setHidden] = useState<Set<string>>(()=>new Set());
+  const [mode,setMode] = useState<"vwc"|"watering"|"overlay">("overlay");
+  const [split,setSplit] = useState(false);
+  const [potsOpen,setPotsOpen] = useState(false);
+  const [detail,setDetail] = useState<HealthSelectedDetail|null>(null);
+  const [copied,setCopied] = useState(false);
+  const { graphExpanded, dashboardMainRef, toggleExpandedGraph } = useExpandedGraph();
   const [note,setNote] = useState("");
   const [moment,setMoment] = useState("");
   const [window,setWindow] = useState({start:0,end:100});
@@ -93,8 +112,13 @@ export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:bool
       expectedIntervalMs:observedCadenceMs(points.slice(-9)),invalidCount:0,duplicateCount:0,conflictingDuplicateCount:0};
   }),[graph,run.watch?.samples,raw,change]);
   const reporting=series.filter(s=>s.points.length);
-  const activeSensor=selected && reporting.some(s=>s.name===selected) ? selected : null;
-  const visible=useMemo(()=>new Set(series.filter(s=>!solo || !activeSensor || s.name===activeSensor).map(s=>s.name)),[series,solo,activeSensor]);
+  const activeSensor=selected && reporting.some(s=>s.name===selected) && !hidden.has(selected) ? selected : null;
+  const visible=useMemo(()=>new Set(series.filter(s=>!hidden.has(s.name)).map(s=>s.name)),[series,hidden]);
+  const boards=useMemo(()=>{
+    const groups=new Map<string,ChartSeries[]>();
+    for(const item of series) groups.set(boardOf(item.name),[...(groups.get(boardOf(item.name)) ?? []),item]);
+    return [...groups].sort(([a],[b])=>a.localeCompare(b));
+  },[series]);
   const marks=useMemo(()=>[
     ...(graph?.events ?? []).map(e=>({id:e.id,at:e.at,end:e.end,label:eventLabel(e),note:false})),
     ...(run.setup.observations ?? []).filter(n=>n.t>=(graph?.asOf ?? 0)-86400000).map(n=>({id:"note-"+n.t,at:n.t,label:clock(n.t)+" · "+n.text,note:true})),
@@ -107,48 +131,116 @@ export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:bool
   },[graph,series,marks]);
   const domain=useMemo(()=>bounds && ({startMs:timeFromPercent(bounds,window.start),endMs:timeFromPercent(bounds,window.end)}),[bounds,window]);
   const measurement=useMemo(()=>({axis:(change?"Change in ":"")+(raw?"raw counts":"VWC (%)"),unit:raw?"counts":change?"VWC points":"% VWC"}),[change,raw]);
-  const live=run.watch?.live || (run.status==="running" && ["baseline","observe","soak","pulse","receipt"].includes(run.phase));
-  const last=Math.max(0,...reporting.map(s=>s.points.at(-1)!.timestampMs));
   const selectedMark=marks.find(m=>m.id===moment);
-  const latestWater=graph?.events.at(-1);
   function zoomToEvent(id:string, at:number) {
     setMoment(id);
     if(!bounds) return;
     const span=bounds.endMs-bounds.startMs;
     setWindow({start:Math.max(0,100*(at-4*minutes-bounds.startMs)/span), end:Math.min(100,100*(at+12*minutes-bounds.startMs)/span)});
   }
-  const recent=reporting.filter(s=>(s.points.at(-1)?.timestampMs ?? 0)>=(graph?.asOf ?? 0)-15*minutes).length;
+  const canStop=!!onAction && (run.owner || run.canClose) && !!run.watch?.live;
+  const view=mode;
+  // The standard watering view reads pots and openings; the run's pots stand in for pairings until they exist.
+  const wateringEvents=useMemo<HealthWateringEvent[]>(()=> (graph?.events ?? []).map(e=>({id:e.id,t:new Date(e.at).toISOString(),physicalPot:e.pot,pairing:"Pot "+e.pot,
+    ...(e.end ? {valveOpenTimeMs:e.end-e.at} : {}),source:e.source})),[graph]);
+  const wateringPots=useMemo<PairingRow[]>(()=>[...new Set([...run.setup.pots,...(run.setup.existing ?? [])].map(p=>p.pot).concat((graph?.events ?? []).map(e=>e.pot)))].sort((a,b)=>a-b)
+    .map(pot=>({id:pot,name:"Pot "+pot,zone:Math.ceil(pot/25),pot_number:pot,source_sensor_id:0,sensor_key:"",source_valve_id:0,valve_key:"",wtc_percent_limit:0,valve_open_time_ms:0,measurement_interval_ms:0})),
+    [run.setup.pots,run.setup.existing,graph]);
+  const notes=marks.filter(m=>m.note);
+  const shown=reporting.filter(s=>visible.has(s.name)).length;
+  const panels=boards.map(([board,group])=>({id:board,label:board,targetLines:[],names:new Set(group.filter(s=>visible.has(s.name)).map(s=>s.name))}));
+  const setGroup=(names:string[],show:boolean)=>setHidden(current=>{
+    const next=new Set(current);
+    for(const name of names){ if(show) next.delete(name); else next.add(name); }
+    return next;
+  });
+  function exportReadings() {
+    const rows=["sensor,time,"+(raw?"raw_counts":"vwc_percent")+(change?"_change":"")];
+    for(const item of series) if(visible.has(item.name)) for(const point of item.points) rows.push(`${item.name},${new Date(point.timestampMs).toISOString()},${point.value}`);
+    const link=document.createElement("a");
+    link.href=URL.createObjectURL(new Blob([rows.join("\n")+"\n"],{type:"text/csv;charset=utf-8"}));
+    link.download=run.setup.name.replace(/[^\w-]+/g,"-")+"-readings.csv";
+    link.click();
+    URL.revokeObjectURL(link.href);
+  }
+  const timeline=view==="overlay" ? marks : undefined;
   return <section className="dt-trace-screen" aria-label="Calibration traces">
-    <div className="dt-heading"><div><h3>Traces</h3><p>Sensors outside active experiments</p></div>
-      <span className={live&&!error?"dt-live":"dt-live-ended"}>{error?"Refresh delayed":live?"Live":"Readings paused"}</span></div>
-    {graph && <p className="dt-status">{recent} of {series.length} read in the last 15 min{last ? " · Latest "+clock(last) : ""}</p>}
-    {error && <p role="alert">{error}</p>}
-    <div className="dt-live-controls"><div className="dt-units" aria-label="Measurement">
-      <button type="button" aria-pressed={!raw} onClick={()=>setRaw(false)}>VWC %</button><button type="button" aria-pressed={raw} onClick={()=>setRaw(true)}>Raw counts</button>
-    </div><div className="dt-units" aria-label="Display">
-      <button type="button" aria-pressed={!change} onClick={()=>setChange(false)}>Level</button><button type="button" aria-pressed={change} onClick={()=>setChange(true)}>Change since first reading</button>
+    <div className="px-exp-head"><div className="px-exp-head-row">
+      <h1 className="px-title" id="experiment-builder-title">{run.setup.name}</h1>
+      <div className="px-toolbar">
+        <button type="button" className="px-button is-small" disabled={!shown} onClick={exportReadings}>Export</button>
+        <DisclosureMenu className="px-menu px-more-actions">
+          <summary>More</summary><div className="px-menu-panel" onClick={(event) => { if ((event.target as HTMLElement).closest("a,button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+            <button type="button" onClick={()=>setRaw(!raw)}>{raw?"VWC %":"Raw counts"}</button>
+            <button type="button" onClick={()=>setChange(!change)}>{change?"Level":"Change since first reading"}</button>
+            {canStop && <button type="button" disabled={busy} onClick={()=>{sessionStorage.setItem(pauseKey,"1");onAction!("stop");}}>Stop live readings</button>}
+            {!canStop && canStart && <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(pauseKey);attempted.current=autoToken;onAction!("monitor");}}>Resume live readings</button>}
+            {menu}
+            <button type="button" onClick={()=>{void navigator.clipboard?.writeText(location.href).then(()=>setCopied(true)).catch(()=>{});}}>{copied?"Link copied":"Copy link"}</button>
+          </div>
+        </DisclosureMenu>
+      </div>
     </div></div>
-    <div className="chart-card"><SensorCanvasChart series={series} visibleNames={visible} selectedName={activeSensor} onSelectSeries={setSelected}
-      viewMode="traces" xDomain={domain} loading={!graph&&!error} measurement={measurement} minHeight={280} timeline={marks} onSelectMoment={setMoment}/>
-      {bounds && <div className="chart-bottom-controls"><TimeRangeControl bounds={bounds} value={window} onChange={setWindow} presets={ranges} initialHours={1}/></div>}
-    </div>
-    <div className="dt-trace-key"><span><i/> Watering</span>{marks.some(m=>m.note)&&<span><i className="is-note"/> Field note</span>}
-      {selectedMark ? <strong role="status">{selectedMark.label}</strong> : latestWater &&
-        <button type="button" onClick={()=>zoomToEvent(latestWater.id,latestWater.at)}>Last watering · Pot {latestWater.pot} · {clock(latestWater.at)}</button>}</div>
-    <label className="dt-picker">Sensor <select aria-label="Sensor" value={activeSensor ?? ""} onChange={e=>{setSelected(e.target.value||null);setSolo(!!e.target.value);}}>
-      <option value="">All sensors</option>{reporting.map(s=><option key={s.name}>{s.name}</option>)}</select></label>
-    {activeSensor && <button type="button" onClick={()=>{setSelected(null);setSolo(false);}}>Show all sensors</button>}
-    <details><summary>Sensor legend · {reporting.length} with readings</summary><div className="dt-sensor-legend">{series.map(s=>
-      <button key={s.name} type="button" disabled={!s.points.length} aria-pressed={activeSensor===s.name} onClick={()=>{setSelected(s.name);setSolo(true);}}>
-        <i style={{background:s.color}}/>{s.name}<small>{s.points.length ? s.points.at(-1)!.value.toFixed(raw?1:2)+" "+measurement.unit : "No readings"}</small>
-      </button>)}</div></details>
-    <details><summary>Watering and field notes · {marks.length}</summary><ul className="dt-event-log">{marks.slice().reverse().map(m=><li key={m.id}>
-      <button type="button" onClick={()=>zoomToEvent(m.id,m.at)}>{m.label}</button>
-    </li>)}</ul>
-    {onAction && run.owner && run.watch?.live && <form className="dt-mark" onSubmit={e=>{e.preventDefault();if(note.trim()){onAction("mark",{text:note.trim()});setNote("");}}}>
-      <label>Note what you just did<input value={note} maxLength={140} onChange={e=>setNote(e.target.value)}/></label><button disabled={busy||!note.trim()}>Mark now</button>
-    </form>}</details>
-    {onAction && (run.owner || run.canClose) && run.watch?.live && <button type="button" className="dt-stop" disabled={busy} onClick={()=>{sessionStorage.setItem(pauseKey,"1");onAction("stop");}}>Stop live readings</button>}
-    {canStart && <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(pauseKey);attempted.current=autoToken;onAction!("monitor");}}>Resume live readings</button>}
+    {error && <div className="banner error" role="alert">{error}</div>}
+    <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
+      <section ref={dashboardMainRef} className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}>
+        <section className={`chart-card ${view==="watering" ? "is-watering" : ""}`}>
+          <ExperimentGraphToolbar mode={view} onMode={setMode} potsOpen={potsOpen} potCount={shown}
+            onPots={() => setPotsOpen(!potsOpen)} groupCount={panels.length} split={split} onSplit={() => setSplit(!split)}
+            expanded={graphExpanded} onExpand={toggleExpandedGraph} />
+          <aside id="experiment-pots" aria-label="Pots" hidden={!potsOpen} className={`control-panel px-pots-panel ${potsOpen ? "is-open" : ""}`}>
+            <div className="px-pots-body">
+              <section className="px-trace-controls"><div className="px-trace-actions">
+                <button type="button" className="px-button is-small" onClick={()=>setHidden(new Set())}>Show all</button>
+                <button type="button" className="px-button is-small" onClick={()=>setHidden(new Set(series.map(s=>s.name)))}>Hide all</button>
+                <SavedTraceViews scope={JSON.stringify(["calibration",run.projectId ?? "",run.id])} experiment={{}} names={series.map(s=>s.name)} visible={[...visible]} bounds={bounds} window={window}
+                  onApply={(names,next)=>{const keep=new Set(names);setHidden(new Set(series.filter(s=>!keep.has(s.name)).map(s=>s.name)));setWindow(next);setSelected(null);}} />
+              </div></section>
+              {boards.map(([board,group])=>{
+                const allVisible=group.every(s=>visible.has(s.name));
+                return <section className="pot-group" key={board}>
+                  <div className="pot-group-head"><h3>{board}</h3>
+                    <button type="button" className={`group-toggle ${allVisible ? "is-on" : ""}`} aria-label={`${allVisible ? "Hide" : "Show"} all sensors on ${board}`}
+                      onClick={()=>setGroup(group.map(s=>s.name),!allVisible)}><span /></button></div>
+                  <div>{group.map(s=>{
+                    const on=visible.has(s.name), latest=s.points.at(-1);
+                    const reading=latest ? latest.value.toFixed(raw?1:2)+(raw?"":"%") : "—";
+                    return <button key={s.name} type="button" className={`pot-toggle ${on ? "is-on" : ""} ${activeSensor===s.name ? "is-selected-pot" : ""}`} aria-pressed={on}
+                      aria-label={`${s.name}, ${latest ? reading+" "+(raw?"counts":"VWC") : "no reading"}`} title={latest ? clock(latest.timestampMs) : "No reading"}
+                      onClick={()=>{setGroup([s.name],!on);setSelected(on?null:s.name);}}>
+                      <span className="color-dot" style={{background:s.color}} />
+                      <span className="pot-reading"><b>{s.name.slice(board.length+1)}</b><strong>{reading}</strong></span>
+                    </button>;
+                  })}</div>
+                </section>;
+              })}
+            </div>
+          </aside>
+          <section className="chart-panel-main" aria-label={view==="watering" ? "Watering activity" : "Sensor chart"}>
+            {view==="watering" ? <>
+              {bounds && <div className="chart-bottom-controls watering-time-controls"><TimeRangeControl bounds={bounds} value={window} onChange={setWindow} initialHours={6}/></div>}
+              <ResearchWateringActivity events={wateringEvents} pairings={wateringPots} onSelectDetail={setDetail} windowOverride={domain ?? undefined}
+                onZoom={zoom=>{ if(bounds){ const span=Math.max(1,bounds.endMs-bounds.startMs); setWindow({start:(zoom.startMs-bounds.startMs)/span*100,end:(zoom.endMs-bounds.startMs)/span*100}); } }} />
+              <div className="dt-watering">
+                {onAction && run.owner && run.watch?.live && <form className="dt-mark" onSubmit={e=>{e.preventDefault();if(note.trim()){onAction("mark",{text:note.trim()});setNote("");}}}>
+                  <input aria-label="Note" placeholder="Note" value={note} maxLength={140} onChange={e=>setNote(e.target.value)}/><button className="px-button is-small" disabled={busy||!note.trim()}>Add note</button>
+                </form>}
+                {notes.length>0 && <ul className="dt-event-log">{notes.slice().reverse().map(m=><li key={m.id}>
+                  <button type="button" onClick={()=>{zoomToEvent(m.id,m.at);setMode("overlay");}}>{m.label}</button>
+                </li>)}</ul>}
+              </div>
+            </>
+            : split && panels.length>1 ? <SplitTraceGraphs panels={panels} series={series} selectedName={activeSensor} onSelectSeries={setSelected} loading={!graph&&!error}
+                xDomain={domain} describeTarget={describeNothing} measurement={measurement} timeline={timeline} onSelectMoment={setMoment} />
+            : <SensorCanvasChart series={series} visibleNames={visible} selectedName={activeSensor} onSelectSeries={setSelected}
+                viewMode="traces" xDomain={domain} loading={!graph&&!error} measurement={measurement} timeline={timeline} onSelectMoment={setMoment}/>}
+          </section>
+          {bounds && view!=="watering" && <div className="chart-bottom-controls">
+            {selectedMark && <p className="dt-moment" role="status">{selectedMark.label}</p>}
+            <TimeRangeControl bounds={bounds} value={window} onChange={setWindow} initialHours={6}/></div>}
+        </section>
+      </section>
+    </div></div>
+    <HealthSelectedDetailDrawer detail={detail} onClose={()=>setDetail(null)} />
   </section>;
 }

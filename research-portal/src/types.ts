@@ -8,7 +8,7 @@ export type PairingRow = {
   group_label?: string | null;
   source_sensor_id: number;
   sensor_key: string;
-  source_valve_id: number;
+  source_valve_id: number | null;
   valve_key: string;
   wtc_percent_limit: number;
   valve_open_time_ms: number;

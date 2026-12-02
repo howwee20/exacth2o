@@ -6,8 +6,9 @@ import { loadRecordSources } from "../recordClient";
 import { calibrationRequestItems, gapItems, noteItems, planItems, settingsItems, wateringItems, type RecordItem } from "../recordModel";
 import type { PairingRow, SensorReading } from "../types";
 
-export function ExperimentExport({experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, onClose}: {
+export function ExperimentExport({experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, onClose}: {
   experiment: PortalExperiment; pairings: readonly PairingRow[]; readings: readonly SensorReading[]; projectId: string; deviceId: string;
+  loadPlanRecord?: () => Promise<RecordItem[]>;
   nowMs: number; loadedWindowMs: number; initialNames?: string[]; initialWindow?: {startMs:number;endMs:number}; onClose: () => void;
 }) {
   const [selectedNames] = useState(initialNames);
@@ -74,7 +75,13 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
         if (!active) return;
         setExportReadings([]);warnings.push("Readings could not be loaded. Close and reopen this export to retry.");
       }
-      if (experiment.databaseId) {
+      if (loadPlanRecord) {
+        try {
+          const items = await loadPlanRecord();
+          if (!active) return;
+          setEvents(items.filter(item => item.happenedAt >= recordStart && item.happenedAt <= endMs));
+        } catch { warnings.push("The experiment history could not be loaded."); }
+      } else if (experiment.databaseId) {
         try {
           const data = await loadRecordSources({projectId,deviceId,experimentDatabaseId:experiment.databaseId,pairingNames:selectedExperiment.pairingNames,pairingAssignments:selectedExperiment.assignments,startMs:recordStart,endMs});
           if (!active) return;
@@ -85,7 +92,7 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
       if (active) {setProblems(warnings);setLoading(false);}
     })();
     return () => { active = false; cancel.abort(); };
-  }, [selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
+  }, [loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
   const input: ExperimentReportInput = useMemo(() => ({experiment:exportExperiment,currentExperiment:selectedExperiment,pairings,readings:exportReadings,events,problems,startMs,endMs,generatedAt:anchor,preserveRecordedLabels:true,source:document.documentElement.dataset.portalMode === "demo" ? "demo measurements" : "stored measurements"}),[anchor,endMs,events,selectedExperiment,exportExperiment,pairings,problems,exportReadings,startMs]);
   const prepared = useMemo(() => reportReadings(input), [input]);
   const html = useMemo(() => experimentBriefHtml(input, prepared), [input, prepared]);

@@ -55,31 +55,18 @@
 .dt-board .dt-mark input { min-height:40px; width:100%; box-sizing:border-box }.dt-board .dt-mark button { min-height:40px }
 .dt-board .dt-live-card .dt-row { grid-template-columns:minmax(74px,1.1fr) repeat(3,minmax(0,1fr)) minmax(58px,.8fr) }
 .dt-live-age { align-items:flex-end; white-space:nowrap }
-.experiment-builder:has(.dt-trace-screen) { width:100%; max-width:1440px }
-.dt-trace-screen { display:grid; gap:10px; min-width:0 }
-.dt-trace-screen .chart-card { border:1px solid #dce4df; border-radius:10px; overflow:hidden }
-.dt-trace-screen .canvas-chart { position:relative; height:clamp(280px,50vh,540px); min-height:280px; width:100% }
-.dt-trace-screen .chart-bottom-controls { min-width:0; padding:8px }
-.dt-trace-screen .time-range-presets { flex-wrap:wrap }
+/* A calibration run is shown on the experiment page layout: name, Export and More, then the chart card. */
+.px-page.px-new-experiment-page:has(.dt-trace-screen) { width:100%; max-width:none; padding-inline:var(--workspace-gutter) }
+.experiment-builder.is-simple:has(.dt-trace-screen) { width:100%; max-width:none; border:0; border-radius:0; background:none; box-shadow:none; overflow:visible }
+.experiment-builder.is-simple .experiment-builder-review:has(.dt-trace-screen) { padding:0 }
+.xb-discovery.dt-board:has(.dt-trace-screen) { padding:0; border:0; background:none; border-radius:0 }
+.dt-trace-screen { display:grid; gap:12px; min-width:0 }
+.dt-trace-screen .dt-moment { margin:0 0 6px; font-size:.8rem; color:var(--px-muted) }
+.dt-trace-screen .dt-watering { display:grid; gap:10px; padding:14px 16px }
 .dt-trace-screen .trace-time-mark { position:absolute; min-width:0; min-height:0; padding:0; border:0; border-left:2px dashed #126baf; background:#1681bd22; border-radius:0; cursor:pointer }
 .dt-trace-screen .trace-time-mark:before { content:""; position:absolute; left:-5px; top:0; width:8px; height:8px; background:#126baf; border-radius:50% }
 .dt-trace-screen .trace-time-mark.is-note { border-left:1px dotted #7a776b; background:transparent }
 .dt-trace-screen .trace-time-mark.is-note:before { background:#7a776b; width:5px; height:5px; left:-3px }
-.dt-trace-key,.dt-trace-key span { display:flex; align-items:center; gap:6px; flex-wrap:wrap; font-size:.8rem }
-.dt-trace-key i { display:inline-block; width:15px; border-top:2px dashed #126baf }.dt-trace-key i.is-note { border-top:2px dotted #7a776b }
-.dt-trace-screen summary { cursor:pointer; padding:8px 0; font-size:.87rem }
-.dt-sensor-legend { display:grid; grid-template-columns:repeat(auto-fill,minmax(155px,1fr)); gap:4px }
-.dt-sensor-legend button { display:grid; grid-template-columns:12px 1fr; align-items:center; gap:0 6px; text-align:left; font-size:.77rem }
-.dt-sensor-legend button i { height:3px }.dt-sensor-legend small { grid-column:2 }
-.dt-event-log { padding-left:0; list-style:none }.dt-event-log button,.dt-controls-toggle { text-align:left }
-.dt-trace-screen>.dt-stop,.dt-trace-screen>button,.dt-controls-toggle { justify-self:start }
-@media(max-width:600px){.xb-discovery.dt-board:has(.dt-trace-screen){padding:9px}.dt-trace-screen .chart-bottom-controls{padding:4px}}
-.dt-trace-key button,.dt-trace-screen>button,.dt-controls-toggle,.dt-event-log button,.dt-sensor-legend button {
-  border:1px solid #d6e1da; border-radius:8px; background:white; color:#194e37; padding:6px 10px; cursor:pointer
-}
-.dt-sensor-legend button:disabled { color:#6b776f; cursor:default; background:#f5f7f5 }
-.dt-trace-screen .dt-live-controls { margin:2px 0; gap:6px }
-@media(max-width:600px){
-  .experiment-builder.is-simple .experiment-builder-review:has(.dt-trace-screen) { padding:4px }
-  .xb-discovery.dt-board:has(.dt-trace-screen) { border:none; background:white; padding:6px }
-}
+.dt-event-log { display:grid; gap:4px; margin:0; padding:0; list-style:none }
+.dt-event-log button { text-align:left; border:1px solid var(--px-rule); border-radius:8px; background:white; color:var(--px-ink); padding:6px 10px; cursor:pointer }
+.dt-trace-screen .dt-mark { margin:0 }.dt-trace-screen .dt-mark input { flex:1 1 180px; min-height:36px }
