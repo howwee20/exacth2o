@@ -1,8 +1,10 @@
 import { useEffect, useRef } from "react";
-import { ExperimentArchiveReview } from "../ExperimentArchiveReview";
+import { ExperimentArchiveReview, type LifecycleAction } from "../ExperimentArchiveReview";
 
-export function ArchiveExperimentDialog({ projectId, experiment, onClose, onArchived, action = "archive" }: {
-  projectId: string; experiment: string; onClose: () => void; onArchived: () => Promise<void>; action?: "archive" | "complete";
+const titles: Record<LifecycleAction, string> = { archive: "Archive experiment", complete: "Complete experiment", stop: "Stop recording", restore: "Restore experiment" };
+
+export function ArchiveExperimentDialog({ projectId, experiment, onClose, onArchived, action = "archive", record }: {
+  projectId: string; experiment: string; onClose: () => void; onArchived: () => Promise<void>; action?: LifecycleAction; record?: { id: string; name: string };
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -11,8 +13,8 @@ export function ArchiveExperimentDialog({ projectId, experiment, onClose, onArch
     return () => previous?.focus();
   }, []);
   return (
-    <dialog ref={dialog} className="px-archive-dialog" aria-label={action === "complete" ? "Complete experiment" : "Archive experiment"} onCancel={(event) => { event.preventDefault(); onClose(); }}>
-      <ExperimentArchiveReview projectId={projectId} experiment={experiment} onClose={onClose} onArchived={onArchived} action={action} />
+    <dialog ref={dialog} className="px-archive-dialog" aria-label={titles[action]} onCancel={(event) => { event.preventDefault(); onClose(); }}>
+      <ExperimentArchiveReview projectId={projectId} experiment={experiment} onClose={onClose} onArchived={onArchived} action={action} record={record} />
     </dialog>
   );
 }

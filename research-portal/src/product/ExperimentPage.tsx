@@ -35,6 +35,7 @@ export function ExperimentPage({
   actions,
   secondaryActions,
   shareRoute,
+  notice,
   children,
 }: {
   experiment: Pick<PortalExperiment, "id" | "name">;
@@ -47,6 +48,8 @@ export function ExperimentPage({
   actions?: ReactNode;
   secondaryActions?: ReactNode;
   shareRoute?: { route: PortalRoute; extra: Record<string, string | null> };
+  /** A line about the experiment's own state, such as paused recording, shown above the graph. */
+  notice?: ReactNode;
   children: ReactNode;
 }) {
   const { copied, copy } = useCopyRoute();
@@ -101,6 +104,7 @@ export function ExperimentPage({
           <span>{item.sentence}</span>
         </p>
       ))}
+      {notice}
       {children}
     </section>
   );

@@ -22,7 +22,8 @@ import { filterSeriesByTime,timeBoundsForSeries } from "./charts/chartGeometry";
 import { chartSeries } from "./charts/chartSeries";
 import { useExpandedGraph } from "./charts/useExpandedGraph";
 import { trackedCommandProgress } from "./commandLifecycle";
-import { loadPortalExperimentCatalog } from "./experimentClient";
+import { loadArchivedExperiment, loadPortalExperimentCatalog, setExperimentRecording } from "./experimentClient";
+import { recordingLine } from "./recording";
 import { levelLabel } from "./experimentFactors";
 import { experimentIsCompleted,orderHomeExperiments,pairingTargetText,targetLinesForPairings } from "./experimentMeasurement";
 import { experimentGraphGroups,experimentSidebarGroups,experimentSplitGroups } from "./experimentPresentation";
@@ -183,7 +184,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [experimentCatalog, setExperimentCatalog] = useState<PortalExperiment[]>([]);
   const [experimentBuilderOpen, setExperimentBuilderOpen] = useState(false);
   const [archivingExperiment, setArchivingExperiment] = useState<PortalExperiment | null>(null);
-  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "complete">("archive");
+  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "complete" | "stop" | "restore">("archive");
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
@@ -232,12 +234,26 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [closeSettings, settingsOpen]);
 
+  // A saved link to an archived experiment opens its record. Archived experiments are not in the catalog, so the
+  // one in the address is read on its own and joins the list only while it is the one being looked at.
+  const [archivedExperiment, setArchivedExperiment] = useState<PortalExperiment | null>(null);
+  const addressedExperiment = route.view === "experiment" ? route.experiment : null;
+  const archiveProjectId = portalAccess?.projectId ?? "";
+  useEffect(() => {
+    if (!addressedExperiment || !archiveProjectId || !experimentCatalog.length || experimentCatalog.some(item => item.id === addressedExperiment)) {
+      setArchivedExperiment(null);
+      return;
+    }
+    let active = true;
+    void loadArchivedExperiment(archiveProjectId, addressedExperiment).then(found => { if (active) setArchivedExperiment(found); });
+    return () => { active = false; };
+  }, [addressedExperiment, archiveProjectId, experimentCatalog]);
   const availableExperiments = useMemo(
-    () => deduplicateExperimentCatalog(experimentCatalog),
-    [experimentCatalog],
+    () => deduplicateExperimentCatalog(archivedExperiment ? [...experimentCatalog, archivedExperiment] : experimentCatalog),
+    [experimentCatalog, archivedExperiment],
   );
   const defaultSystemExperiment = useMemo(
-    () => orderHomeExperiments(availableExperiments, clockNowMs)[0] ?? null,
+    () => orderHomeExperiments(availableExperiments.filter(item => item.status !== "archived"), clockNowMs)[0] ?? null,
     [availableExperiments, clockNowMs],
   );
   const selectedExperiment = useMemo<PortalExperiment>(() => {
@@ -495,6 +511,17 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       setExperimentCatalogError(errorMessage(nextError));
     }
   }, [activeProjectId, canReadProjectData]);
+  // Pause and Resume take effect at once and can be undone. They change the experiment's record only, never its watering.
+  const changeRecording = async (experiment: PortalExperiment, action: "pause" | "resume") => {
+    if (!experiment.databaseId) return;
+    setRecordingError(null);
+    try {
+      await setExperimentRecording(activeProjectId, experiment.databaseId, action);
+      await loadExperimentCatalog();
+    } catch (nextError) {
+      setRecordingError(`Recording was not ${action === "pause" ? "paused" : "resumed"}. ${errorMessage(nextError)}`);
+    }
+  };
   useEffect(()=>{
     if(route.view!=="home" || !sessionReady || !canReadProjectData) return;
     return scheduleVisiblePolling(loadExperimentCatalog,30_000);
@@ -1163,6 +1190,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       {!newExperimentPage ? experimentBuilder : null}
       {archivingExperiment && canCreateExperiment ? <FeatureBoundary name="Archive experiment"><ArchiveExperimentDialog
         projectId={activeProjectId} experiment={archivingExperiment.id} action={lifecycleAction}
+        record={archivingExperiment.databaseId ? { id: archivingExperiment.databaseId, name: archivingExperiment.name } : undefined}
         onClose={() => { setArchivingExperiment(null); if (lifecycleAction === "archive" && route.view === "experiment" && !availableExperiments.some(item => item.id === route.experiment)) navigatePortal({ view: "home" }); }}
         onArchived={loadExperimentCatalog}
       /></FeatureBoundary> : null}
@@ -1354,6 +1382,11 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         experiments={orderHomeExperiments(availableExperiments, clockNowMs)}
         onExperimentChange={openExperiment}
         onExport={savedExperiment ? () => setExportOpen(true) : undefined}
+        notice={<>
+          {routeExperiment.status === "archived" ? <p className="px-notice" role="status"><span>Archived · read only</span></p> : null}
+          {recordingLine(routeExperiment) ? <p className="px-notice" role="status"><span>{recordingLine(routeExperiment)}</span></p> : null}
+          {recordingError ? <p className="px-notice is-bad" role="alert"><span>{recordingError}</span></p> : null}
+        </>}
         exceptions={portalExceptions}
         recordAvailable={recordAvailable && savedExperiment}
         secondaryActions={canUseExperimentSettings ? <>
@@ -1365,10 +1398,19 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
           </>}
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
+          {/* Recording is the experiment's own record. Pausing or stopping it changes no watering. */}
+          {!experimentIsCompleted(routeExperiment, clockNowMs) && routeExperiment.databaseId && routeExperiment.recordingState !== "stopped" ? <>
+            {routeExperiment.recordingState === "paused"
+              ? <button onClick={() => void changeRecording(routeExperiment, "resume")}>Resume recording</button>
+              : <button onClick={() => void changeRecording(routeExperiment, "pause")}>Pause recording</button>}
+            <button onClick={() => { setLifecycleAction("stop"); setArchivingExperiment(routeExperiment); }}>Stop recording</button>
+          </> : null}
           {/* Completing ends the experiment and frees its pots; archiving takes it off Home. Both keep the record. */}
           {experimentIsCompleted(routeExperiment, clockNowMs) ? null
             : <button onClick={() => { setLifecycleAction("complete"); setArchivingExperiment(routeExperiment); }}>Complete experiment</button>}
-          <button onClick={() => { setLifecycleAction("archive"); setArchivingExperiment(routeExperiment); }}>Archive experiment</button>
+          {routeExperiment.status === "archived"
+            ? <button onClick={() => { setLifecycleAction("restore"); setArchivingExperiment(routeExperiment); }}>Restore experiment</button>
+            : <button onClick={() => { setLifecycleAction("archive"); setArchivingExperiment(routeExperiment); }}>Archive experiment</button>}
           </> : null}
         </> : null}
         actions={<>

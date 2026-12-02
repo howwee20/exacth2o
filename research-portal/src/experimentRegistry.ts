@@ -47,6 +47,10 @@ export type PortalExperiment = {
   assignments?: readonly PortalExperimentAssignment[];
   startedAt?: string;
   endedAt?: string;
+  /** The experiment's own record-keeping, separate from irrigation. See recording.ts. */
+  recordingState?: "recording" | "paused" | "stopped";
+  recordingPauses?: readonly { from: string; to?: string | null }[];
+  recordingStoppedAt?: string;
 };
 
 export type ExperimentPotOccupancy = {

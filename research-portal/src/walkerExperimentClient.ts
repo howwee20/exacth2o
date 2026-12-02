@@ -4,17 +4,36 @@ import type { WalkerPlan, WalkerPortalExperiment, WalkerSensorOption } from "./w
 
 const columns = "id,project_id,device_id,name,sensor_ids,started_at,created_at,created_by,plan,plan_version";
 
-export async function loadWalkerExperiments() {
-  const { data, error } = await supabase.from("walker_portal_experiments").select(columns)
-    .eq("project_id", walkerProjectId).eq("device_id", walkerDeviceId).order("created_at", { ascending: true });
-  if (error) throw error;
-  return (data ?? []) as WalkerPortalExperiment[];
+const lifecycleColumns = ",status,ended_at,recording_state,recording_pauses,recording_stopped_at";
+
+async function readStudies(id?: string) {
+  const read = (selected: string) => {
+    const query = supabase.from("walker_portal_experiments").select(selected).eq("project_id", walkerProjectId).eq("device_id", walkerDeviceId);
+    return (id ? query.eq("id", id) : query).order("created_at", { ascending: true });
+  };
+  let result = await read(columns + lifecycleColumns);
+  // Until the lifecycle columns exist in the database the studies still load, as active and recording.
+  if (result.error && /status|ended_at|recording_/.test(result.error.message ?? "")) result = await read(columns);
+  if (result.error) throw result.error;
+  const rows = result.data as unknown;
+  return (Array.isArray(rows) ? rows : rows ? [rows] : []) as WalkerPortalExperiment[];
+}
+
+export function loadWalkerExperiments() {
+  return readStudies();
 }
 
 export async function loadWalkerExperiment(id: string) {
-  const { data, error } = await supabase.from("walker_portal_experiments").select(columns)
-    .eq("project_id", walkerProjectId).eq("device_id", walkerDeviceId).eq("id", id).single();
-  if (error) throw error;
+  const study = (await readStudies(id)).find(item => item.id === id);
+  if (!study) throw new Error("The study is unavailable.");
+  return study;
+}
+
+export type WalkerStudyAction = "pause" | "resume" | "stop" | "complete" | "archive" | "restore";
+/** Changes a study's recording or lifecycle state. Walker has no irrigation, so nothing reaches its controller. */
+export async function setWalkerStudyState(id: string, action: WalkerStudyAction) {
+  const { data, error } = await supabase.rpc("set_walker_study_state", { study_id: id, requested_action: action });
+  if (error) throw new Error(error.message);
   return data as WalkerPortalExperiment;
 }
 

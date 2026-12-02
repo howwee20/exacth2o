@@ -3,6 +3,7 @@ import { emptyExperimentDraft, type ExperimentDraft, type ExperimentDraftAssignm
 import type { PairingRow } from "./types";
 import type { WalkerLiveSensor } from "./walkerObservation";
 import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
+import { isRecordedAt, type Recording } from "./recording";
 
 export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id">;
 type StudyAssignment = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent"> & { sensor_id: number };
@@ -19,7 +20,18 @@ export type WalkerPortalExperiment = {
   sensor_ids: number[];
   started_at: string;
   created_at: string;
+  /** Absent until the lifecycle columns exist in the database; a study is then active and recording. */
+  status?: "active" | "completed" | "archived";
+  ended_at?: string | null;
+  recording_state?: Recording["recordingState"];
+  recording_pauses?: Recording["recordingPauses"];
+  recording_stopped_at?: string | null;
 };
+
+/** A Walker study's record-keeping in the shape the shared recording rules read. */
+export function walkerRecording(study: WalkerPortalExperiment): Recording {
+  return { recordingState: study.recording_state ?? "recording", recordingPauses: study.recording_pauses ?? [], recordingStoppedAt: study.recording_stopped_at ?? null };
+}
 
 /** A saved observation filters only Walker readings; it cannot carry controller settings. */
 export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: WalkerPortalExperiment) {
@@ -30,8 +42,12 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   const start = Date.parse(experiment.started_at);
   if (!Number.isFinite(start)) throw new Error("The experiment start time is unavailable.");
   const selected = new Set(experiment.sensor_ids);
+  // The study's record ends when it was completed, and leaves out any time its recording was paused or stopped.
+  const end = experiment.ended_at ? Date.parse(experiment.ended_at) : Number.NaN;
+  const recording = walkerRecording(experiment);
+  const kept = (at: string) => { const ms = Date.parse(at); return ms >= start && (!Number.isFinite(end) || ms <= end) && isRecordedAt(ms, recording); };
   const series = snapshot.series.filter(item => selected.has(item.source_sensor_id)).map(item => ({
-    ...item, points: item.points.filter(point => Date.parse(point.at) >= start),
+    ...item, points: item.points.filter(point => kept(point.at)),
   }));
   const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(sensor => {
     if (sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start) return sensor;
@@ -72,7 +88,9 @@ export function walkerStudyModel(study: WalkerPortalExperiment, inventory: Pairi
   });
   const mode = study.plan?.mode ?? "observation";
   const description = study.plan?.description ?? "";
-  return { id: study.id, name: study.name, mode, referenceTargets: true, wateringState: "off", status: "active",
+  return { id: study.id, name: study.name, mode, referenceTargets: true, wateringState: "off",
+    status: study.status === "completed" || study.status === "archived" ? study.status : "active",
+    endedAt: study.ended_at ?? undefined, ...walkerRecording(study), recordingStoppedAt: study.recording_stopped_at ?? undefined,
     shortDescription: description, startedAt: study.started_at, currentVersion: study.plan_version ?? 0,
     pairingNames: rows.map(p => p.name), groupNames: [...new Set(assignments.flatMap(a => a.treatment ? [a.treatment] : []))],
     assignments, currentSpec: { ...emptyExperimentDraft(), mode, description, name: study.name, start_date: study.started_at, assignments } };

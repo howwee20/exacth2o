@@ -60,7 +60,7 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
   if (!visible) return null;
   return <MachineTile
     name="Walker Pi"
-    experiments={experiments.map(study => ({ id: study.id, name: study.name, to: {view: "walker"},
+    experiments={experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker"},
       extra: {study: study.id}, meta: `${study.sensor_ids.length} ${study.sensor_ids.length === 1 ? "pot" : "pots"}` }))}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
     status={failed ? "Status unavailable" : !status ? "Checking connection…" : connection.label}

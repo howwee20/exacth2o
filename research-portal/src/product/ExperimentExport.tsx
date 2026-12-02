@@ -6,6 +6,7 @@ import { loadRecordSources } from "../recordClient";
 import { calibrationRequestItems, gapItems, noteItems, planItems, settingsItems, wateringItems, type RecordItem } from "../recordModel";
 import type { PairingRow, SensorReading } from "../types";
 import { minuteInputEnd, usableWindow } from "./exportWindow";
+import { recordedOnly } from "../recording";
 export { minuteInputEnd } from "./exportWindow";
 
 export function ExperimentExport({experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, onClose}: {
@@ -72,7 +73,8 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
         setExportExperiment(scope);
         const measurements = await loadExportReadings({projectId,deviceId,pairingNames:scope.pairingNames,startMs:queryStartMs,endMs,signal:cancel.signal,onProgress:(count)=>{if(active)setProgress(count);}});
         if (!active) return;
-        setExportReadings(measurements.readings);
+        // The export is the experiment's record: nothing from while its recording was paused or after it stopped.
+        setExportReadings(recordedOnly(measurements.readings, experiment));
         if (queryStartMs === null && measurements.readings.length) {
           recordStart = measurements.readings.reduce((at,row)=>Math.min(at,Date.parse(row.device_recorded_at)),endMs);
           setFirstReadingAt(recordStart);

@@ -74,17 +74,21 @@ async function invokeExperimentBuilder<T>(body: Record<string, unknown>) {
   return data;
 }
 
-export async function loadPortalExperimentCatalog(projectId: string) {
-  const { data, error } = await supabase
-    .from("portal_experiment_catalog")
-    .select(
-      "id,current_revision_id,current_version,current_spec,slug,name,description,mode,status,watering_state,started_at,ended_at,pairing_names,assignments",
-    )
-    .eq("project_id", projectId)
-    .order("created_at", { ascending: true });
-  if (error) throw error;
+const catalogColumns = "id,current_revision_id,current_version,current_spec,slug,name,description,mode,status,watering_state,started_at,ended_at,pairing_names,assignments";
+const recordingColumns = ",recording_state,recording_pauses,recording_stopped_at";
+type RecordingRow = { recording_state?: PortalExperiment["recordingState"]; recording_pauses?: PortalExperiment["recordingPauses"]; recording_stopped_at?: string | null };
 
-  return ((data ?? []) as CatalogRow[]).map<PortalExperiment>((row) => ({
+async function readExperiments(view: "portal_experiment_catalog" | "portal_experiment_archive", projectId: string, slug?: string) {
+  const read = (columns: string) => {
+    const query = supabase.from(view).select(columns).eq("project_id", projectId);
+    return (slug ? query.eq("slug", slug) : query).order("created_at", { ascending: true });
+  };
+  let result = await read(catalogColumns + recordingColumns);
+  // Until the recording columns exist in the database the experiments still load, as always recording.
+  if (result.error && /recording_/.test(result.error.message ?? "")) result = await read(catalogColumns);
+  if (result.error) throw result.error;
+
+  return ((result.data ?? []) as unknown as (CatalogRow & RecordingRow)[]).map<PortalExperiment>((row) => ({
     id: row.slug,
     databaseId: row.id,
     currentRevisionId: row.current_revision_id ?? undefined,
@@ -100,7 +104,27 @@ export async function loadPortalExperimentCatalog(projectId: string) {
     assignments: row.assignments ?? [],
     startedAt: row.started_at ?? undefined,
     endedAt: row.ended_at ?? undefined,
+    recordingState: row.recording_state ?? "recording",
+    recordingPauses: Array.isArray(row.recording_pauses) ? row.recording_pauses : [],
+    recordingStoppedAt: row.recording_stopped_at ?? undefined,
   }));
+}
+
+export function loadPortalExperimentCatalog(projectId: string) {
+  return readExperiments("portal_experiment_catalog", projectId);
+}
+
+/** An archived experiment, for a saved link to it. Nothing when there is none or it cannot be read. */
+export async function loadArchivedExperiment(projectId: string, slug: string) {
+  try { return (await readExperiments("portal_experiment_archive", projectId, slug))[0] ?? null; } catch { return null; }
+}
+
+/** Pauses, resumes or stops the experiment's recording. Watering and the controller are not touched. */
+export async function setExperimentRecording(projectId: string, experimentId: string, action: "pause" | "resume" | "stop") {
+  const { error } = await supabase.rpc("set_experiment_recording", {
+    requested_project_id: projectId, requested_experiment_id: experimentId, requested_action: action,
+  });
+  if (error) throw new Error(error.message);
 }
 
 export function draftExperiment(
