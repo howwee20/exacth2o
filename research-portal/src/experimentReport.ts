@@ -1,7 +1,9 @@
+import { countText, fixed, plural } from "./countText";
 import { defaultGrouping, experimentFactors, levelLabel, potGroups } from "./experimentFactors";
 import { readingsForExperiment, timestampBelongsToExperiment, type PortalExperiment } from "./experimentRegistry";
+import { stateLabels, studyState } from "./experimentState";
 import { csvEscape, dedupeReadingsForExport, exportSourcePriority } from "./readingsExport";
-import { readingQualityNote, vwcQuality } from "./readingQuality";
+import { isAcknowledgement, readingQualityNote, vwcQuality, vwcText } from "./readingQuality";
 import type { RecordItem } from "./recordModel";
 import { decimateForDisplay } from "./seriesStatistics";
 import type { PairingRow, SensorReading } from "./types";
@@ -19,6 +21,8 @@ export type ExperimentReportInput = {
   generatedAt: number;
   source: string;
   preserveRecordedLabels?: boolean;
+  /** The system reports no controller watering state to the portal: "now" columns say so instead of guessing. */
+  controllerUnavailable?: boolean;
 };
 
 export function reportReadings(input: Pick<ExperimentReportInput, "experiment" | "readings" | "startMs" | "endMs" | "preserveRecordedLabels">) {
@@ -61,7 +65,7 @@ export function experimentReadingsCsv(input: ExperimentReportInput, readings = r
   const rows = readings.map((reading) => {
     const plan = assignments.get(reading.pairing_name);
     const controller = input.pairings.find((pairing) => pairing.name === reading.pairing_name);
-    const controllerWatering = controller ? controller.wtc_percent_limit > -1000 : null;
+    const controllerWatering = controller && !input.controllerUnavailable ? controller.wtc_percent_limit > -1000 : null;
     return [input.experiment.name, input.experiment.currentVersion ?? "", reading.pairing_name, plan?.crop, plan?.treatment, plan?.block, plan?.target_vwc_percent, input.experiment.currentSpec?.assignments?.find((assignment) => assignment.pairing_name === reading.pairing_name)?.watering_enabled, controllerWatering, controllerWatering ? controller?.wtc_percent_limit : null, reading.sensor_key, reading.device_recorded_at, reading.server_received_at, reading.calibrated_value, reading.raw_value, reading.temperature, reading.electrical_conductivity, readingQualityNote(reading) ?? "", reading.event_id, reading.recorded_pairing_name ?? reading.pairing_name, reading.also_recorded_as?.join(" | "), input.experiment.currentSpec?.bench_calibration_name?.trim() || plan?.calibration_name_snapshot, controller?.calibration_name].map(cell).join(",");
   });
   return [headers.join(","), ...rows].join("\r\n");
@@ -71,7 +75,7 @@ function chart(input: ExperimentReportInput, readings: SensorReading[]) {
   const groups = potGroups(input.experiment, defaultGrouping(experimentFactors(input.experiment)));
   const traces = potTraces(readings, input.pairings, "vwc");
   const values = [...traces.values()].flatMap((trace) => trace.points.map((point) => point.value));
-  if (!values.length) return '<p class="notice">No readings in this reporting window.</p>';
+  if (!values.length) return '<p class="notice">No readings in this window</p>';
   const minimum = values.reduce((value, next) => Math.min(value, next), Infinity), maximum = values.reduce((value, next) => Math.max(value, next), -Infinity);
   const pad = Math.max(2, (maximum - minimum) * .12), low = minimum - pad, high = maximum + pad;
   const x = (at: number) => 54 + (at - input.startMs) / Math.max(1, input.endMs - input.startMs) * 850;
@@ -80,8 +84,8 @@ function chart(input: ExperimentReportInput, readings: SensorReading[]) {
     const trace = traces.get(name); if (!trace) return [];
     return decimateForDisplay(trace.points, {startMs: input.startMs, endMs: input.endMs, buckets: 500, gapMs: trace.gapMs}).map((points) => `<polyline points="${points.map((point) => `${x(point.timestampMs).toFixed(2)},${y(point.value).toFixed(2)}`).join(" ")}" stroke="${group.pattern.color}" fill="none" stroke-width="1.5" opacity=".7"/>`);
   })).join("");
-  const ticks = [0,.25,.5,.75,1].map((fraction) => { const value = low + (high-low)*fraction; return `<line x1="54" x2="904" y1="${y(value)}" y2="${y(value)}" stroke="#dbe3df"/><text x="46" y="${y(value)+4}" text-anchor="end">${value.toFixed(1)}</text>`; }).join("");
-  return `<svg viewBox="0 0 930 282" role="img" aria-label="Individual pot VWC readings in the reporting window"><text x="54" y="13">VWC %</text>${ticks}${lines}<text x="54" y="273">${html(utc(input.startMs))}</text><text x="904" y="273" text-anchor="end">${html(utc(input.endMs))}</text></svg><p class="legend">${groups.map((group) => `<span><i style="background:${group.pattern.color}"></i>${html(group.label)}</span>`).join(" ")}</p><p class="muted">Each line is one pot. Lines break across missing intervals. Values are preserved as recorded.</p>`;
+  const ticks = [0,.25,.5,.75,1].map((fraction) => { const value = low + (high-low)*fraction; return `<line x1="54" x2="904" y1="${y(value)}" y2="${y(value)}" stroke="#dbe3df"/><text x="46" y="${y(value)+4}" text-anchor="end">${fixed(value)}</text>`; }).join("");
+  return `<svg viewBox="0 0 930 282" role="img" aria-label="Individual pot VWC readings in the reporting window"><text x="54" y="13">VWC %</text>${ticks}${lines}<text x="54" y="273">${html(utc(input.startMs))}</text><text x="904" y="273" text-anchor="end">${html(utc(input.endMs))}</text></svg><p class="legend">${groups.map((group) => `<span><i style="background:${group.pattern.color}"></i>${html(group.label)}</span>`).join(" ")}</p>`;
 }
 
 export function experimentBriefHtml(input: ExperimentReportInput, readings = reportReadings(input)) {
@@ -89,9 +93,19 @@ export function experimentBriefHtml(input: ExperimentReportInput, readings = rep
   const historicalNames = input.experiment.pairingNames.filter((name) => !experiment.pairingNames.includes(name));
   const pairs = new Map(input.pairings.map((pairing) => [pairing.name, pairing]));
   const traces = potTraces(readings, input.pairings, "vwc");
-  const qualityReadings = readings.filter((reading) => readingQualityNote(reading));
-  const qualityCount = qualityReadings.length;
-  const qualityPots = [...new Set(qualityReadings.map((reading) => reading.pairing_name))].map((name) => pairs.get(name)?.pot_number ?? name).join(", ");
+  // One short line per kind of flag. Out-of-range VWC is named; anything else points at the CSV column.
+  const flagged = (rows: readonly SensorReading[], what: string) => {
+    if (!rows.length) return "";
+    const names = [...new Set(rows.map((reading) => reading.pairing_name))];
+    const numbered = names.every((name) => pairs.has(name));
+    const pots = names.map((name) => pairs.get(name)?.pot_number ?? name).join(", ");
+    return `<p class="notice">${countText(rows.length, "reading")} ${what} · ${numbered ? `${plural(names.length, "pot")} ` : ""}${html(pots)}</p>`;
+  };
+  const isOutOfRange = (reading: SensorReading) => !isAcknowledgement(reading) && reading.calibrated_value != null && Number.isFinite(reading.calibrated_value) && Boolean(vwcQuality(reading.calibrated_value));
+  const outOfRange = readings.filter(isOutOfRange);
+  const otherFlags = readings.filter((reading) => readingQualityNote(reading) && !isOutOfRange(reading));
+  const planWatering = (name: string) => experiment.currentSpec?.assignments?.find((item) => item.pairing_name === name)?.watering_enabled;
+  const showPlanWatering = experiment.pairingNames.some((name) => planWatering(name) === false);
   const showBlock = experiment.assignments?.some((assignment) => assignment.block);
   const showCrop = experiment.assignments?.some((assignment) => assignment.crop);
   const showTreatment = experiment.assignments?.some((assignment) => assignment.treatment);
@@ -99,20 +113,20 @@ export function experimentBriefHtml(input: ExperimentReportInput, readings = rep
     const assignment = experiment.assignments?.find((item) => item.pairing_name === name);
     const points = traces.get(name)?.points ?? [];
     const last = points.at(-1);
-    return `<tr><td>${html(pairs.get(name)?.pot_number ?? name)}</td>${showCrop ? `<td>${html(levelLabel(assignment?.crop ?? ""))}</td>` : ""}${showTreatment ? `<td>${html(levelLabel(assignment?.treatment ?? ""))}</td>` : ""}${showBlock ? `<td>${html(assignment?.block ?? "—")}</td>` : ""}<td>${assignment?.target_vwc_percent == null ? "—" : html(assignment.target_vwc_percent)+"%"}${experiment.currentSpec?.assignments?.find((item) => item.pairing_name === name)?.watering_enabled === false ? "<br><small>Plan watering off</small>" : ""}</td><td>${pairs.has(name) ? (pairs.get(name)!.wtc_percent_limit <= -1000 ? "Off" : `${html(pairs.get(name)!.wtc_percent_limit)}% VWC`) : "Not available"}</td><td>${last ? last.value.toFixed(1)+"%" : "No reading"}${vwcQuality(last?.value) ? '<br><span class="quality">Review calibration</span>' : ""}</td><td>${points.length}</td></tr>`;
+    return `<tr><td>${html(pairs.get(name)?.pot_number ?? name)}</td>${showCrop ? `<td>${html(levelLabel(assignment?.crop ?? ""))}</td>` : ""}${showTreatment ? `<td>${html(levelLabel(assignment?.treatment ?? ""))}</td>` : ""}${showBlock ? `<td>${html(assignment?.block ?? "—")}</td>` : ""}<td>${assignment?.target_vwc_percent == null ? "—" : html(assignment.target_vwc_percent)+"%"}</td>${showPlanWatering ? `<td>${planWatering(name) === false ? "Off" : planWatering(name) ? "On" : "—"}</td>` : ""}<td>${input.controllerUnavailable ? "Unavailable" : pairs.has(name) ? (pairs.get(name)!.wtc_percent_limit <= -1000 ? "Off" : `${html(pairs.get(name)!.wtc_percent_limit)}% VWC`) : "Not available"}</td><td>${last ? vwcText(last.value)+"%" : "No reading"}${vwcQuality(last?.value) ? '<br><span class="quality">Review calibration</span>' : ""}</td><td>${points.length}</td></tr>`;
   }).join("");
   const events = input.events.filter((event) => event.happenedAt >= input.startMs && event.happenedAt <= input.endMs).slice().sort((a,b) => a.happenedAt-b.happenedAt);
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${html(experiment.name)} · Experiment brief</title><style>
   *{box-sizing:border-box}body{margin:0;background:#f7f9f8;color:#172a23;font:15px/1.55 system-ui,sans-serif}main{max-width:980px;margin:40px auto;padding:36px;background:white}header{border-bottom:2px solid #176449;padding-bottom:22px}h1{font-size:32px;line-height:1.15;letter-spacing:-.03em}h2{margin-top:32px;font-size:19px}h3{font-size:15px;margin-bottom:3px}p{margin:8px 0}.brand{font-weight:700;color:#176449}.muted,small{color:#53665d}.meta{display:flex;gap:24px;flex-wrap:wrap}table{border-collapse:collapse;width:100%;font-size:13px}td,th{padding:9px 6px;text-align:left;border-bottom:1px solid #dbe3df;vertical-align:top}th{font-weight:600}.notice{padding:12px;background:#f8f3e8;border-left:3px solid #996324}.quality{color:#805414}svg{width:100%;font:11px system-ui}.legend{display:flex;gap:16px;flex-wrap:wrap}.legend i{display:inline-block;width:16px;height:3px;margin-right:6px}li{margin:10px 0}.events{padding-left:20px}footer{border-top:1px solid #dbe3df;margin-top:30px;padding-top:16px;font-size:12px} @media(max-width:640px){main{margin:0;padding:20px}table{font-size:11px}td,th{padding:6px 3px}h1{font-size:26px}}@media print{body{background:white}main{margin:0;padding:0;max-width:none}h2,h3{break-after:avoid}tr,li{break-inside:avoid}a{color:inherit}}
-  </style></head><body><main><header><div class="brand">ExactH2O / Experiment brief</div><h1>${html(experiment.name)}</h1><p>${html(experiment.shortDescription)}</p><div class="meta"><span>${experiment.pairingNames.length} current pots</span><span>${html(levelLabel(experiment.mode))}</span><span>${html(experiment.status?.replace(/_/g," ") ?? "State not recorded")}</span><span>Plan revision ${html(experiment.currentVersion ?? "not recorded")}</span></div></header>
-  <h2>Reporting window</h2><p>${html(utc(input.startMs))} to ${html(utc(input.endMs))}</p><p class="muted">${readings.length.toLocaleString()} loaded readings · ${html(input.source)}. This brief covers the selected window, not necessarily the complete experiment.</p>
-  ${input.problems.map((problem) => `<p class="notice">${html(problem)}</p>`).join("")}${qualityCount ? `<p class="notice">${qualityCount} VWC readings need review on pots ${html(qualityPots)} during this window. Values outside 0–100% are flagged; check the CSV quality_note column for each reading. Raw and calibrated values are retained.</p>` : ""}
+  </style></head><body><main><header><div class="brand">ExactH2O / Experiment brief</div><h1>${html(experiment.name)}</h1><p>${html(experiment.shortDescription)}</p><div class="meta"><span>${countText(experiment.pairingNames.length, "pot")}</span><span>${html(levelLabel(experiment.mode))}</span><span>${html(experiment.status ? stateLabels(studyState(experiment, { valves: experiment.referenceTargets !== true, nowMs: input.generatedAt }), utc).join(" · ") : "State not recorded")}</span><span>Plan revision ${html(experiment.currentVersion ?? "not recorded")}</span></div></header>
+  <h2>Reporting window</h2><p>${html(utc(input.startMs))} to ${html(utc(input.endMs))}</p><p class="muted">${countText(readings.length, "reading")}${input.source ? ` · ${html(input.source)}` : ""}</p>
+  ${input.problems.map((problem) => `<p class="notice">${html(problem)}</p>`).join("")}${flagged(outOfRange, "outside 0–100% VWC")}${flagged(otherFlags, "flagged in CSV quality_note")}
   <h2>Moisture history</h2>${chart(input,readings)}
-  <h2>Plan snapshot and latest readings</h2><p class="muted">Assignments and targets are from plan revision ${html(experiment.currentVersion ?? "not recorded")}. Controller values are the current inventory snapshot, not historical settings at each reading.</p><table><thead><tr><th>Pot</th>${showCrop ? "<th>Crop</th>" : ""}${showTreatment ? "<th>Treatment</th>" : ""}${showBlock ? "<th>Block</th>" : ""}<th>Plan target</th><th>Controller now</th><th>Last VWC</th><th>Readings</th></tr></thead><tbody>${rows}</tbody></table>
-  ${historicalNames.length ? `<h2>Previous pot assignments</h2><p class="muted">${historicalNames.length} historical labels occur in the recorded plans: ${html(historicalNames.join(", "))}. Matching physical samples appear once. The CSV retains alternate recorded labels in also_recorded_as.</p>` : ""}
-  <h2>Experiment record</h2>${events.length ? `<ol class="events">${events.map((event) => `<li><small>${html(event.kind === "watering" ? `Daily total · ${utc(event.happenedAt).slice(0, 10)}${Number.isFinite(event.happenedAt) ? " UTC" : ""}` : utc(event.happenedAt))} · ${html(event.kind)} · ${html(event.basis)}</small><h3>${html(event.title)}</h3>${event.detail ? `<p>${html(event.detail)}</p>` : ""}</li>`).join("")}</ol>` : '<p>No record entries were available for this window.</p>'}
+  <h2>Plan snapshot and latest readings</h2><p class="muted">Plan revision ${html(experiment.currentVersion ?? "not recorded")} · controller values as of export</p><table><thead><tr><th>Pot</th>${showCrop ? "<th>Crop</th>" : ""}${showTreatment ? "<th>Treatment</th>" : ""}${showBlock ? "<th>Block</th>" : ""}<th>Plan target</th>${showPlanWatering ? "<th>Plan watering</th>" : ""}<th>Controller now</th><th>Last VWC</th><th>Readings</th></tr></thead><tbody>${rows}</tbody></table>
+  ${historicalNames.length ? `<h2>Previous pot assignments</h2><p class="muted">${countText(historicalNames.length, "earlier label")}: ${html(historicalNames.join(", "))} · duplicate samples merged · CSV column also_recorded_as</p>` : ""}
+  <h2>Experiment record</h2>${events.length ? `<ol class="events">${events.map((event) => `<li><small>${html(event.kind === "watering" ? `Daily total · ${utc(event.happenedAt).slice(0, 10)}${Number.isFinite(event.happenedAt) ? " UTC" : ""}` : utc(event.happenedAt))} · ${html(event.kind)} · ${html(event.basis)}</small><h3>${html(event.title)}</h3>${event.detail ? `<p>${html(event.detail)}</p>` : ""}</li>`).join("")}</ol>` : '<p>No record entries in this window</p>'}
   ${experiment.sourceNote ? `<section><h2>Data source</h2><p>${html(experiment.sourceNote)}</p></section>` : ""}
-  <footer><p>Generated ${html(utc(input.generatedAt))}. All timestamps use UTC. VWC is volumetric water content. The accompanying CSV retains measurement and receipt times, raw values, and event identifiers.</p><p>Valve openings are controller records, not measurements of delivered water. Calibration changes, missing sources, and reading gaps should be considered when interpreting the experiment.</p></footer></main></body></html>`;
+  <footer><p>Generated ${html(utc(input.generatedAt))}</p></footer></main></body></html>`;
 }
 
 export function downloadReportFile(filename: string, content: string, type: string) {

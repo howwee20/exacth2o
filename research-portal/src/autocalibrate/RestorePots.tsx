@@ -1,3 +1,4 @@
+import { countText } from "../countText";
 import { useCallback, useMemo, useState } from "react";
 import { buildRestorePlan, planRestoreScope, type PotSettingsSnapshot } from "../commissioning/topologyPlan";
 import { StatusChip } from "../SettingsChrome";
@@ -104,7 +105,7 @@ export function RestoreStep({ ctx, onBack, compact = false }: { ctx: WorkspaceCo
         Restore each pot’s target, pulse length and measurement interval saved at {new Date(ctx.session.started_at).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}.
         The controller will confirm the restored settings.
       </p>
-      {compact ? <p className="settings-muted">Finish restores the original settings on {scope.restore.length} pots. {scope.heldBack.length} uncertain or unapplied connections stay sensing-only.</p> : null}
+      {compact ? <p className="settings-muted">Finish restores the original settings on {countText(scope.restore.length, "pot")}. {countText(scope.heldBack.length, "uncertain or unapplied connection")} {scope.heldBack.length === 1 ? "stays" : "stay"} sensing-only.</p> : null}
       {scope.heldBack.length && !compact ? (
         <div className="ac-findings">
           <h4>Held back: stays sensing-only ({scope.heldBack.length})</h4>
@@ -137,7 +138,7 @@ export function RestoreStep({ ctx, onBack, compact = false }: { ctx: WorkspaceCo
       {!restoreBatch || restoreBatch.readback === "not_applied" ? (
         <div className="ac-actions">
           <button type="button" className="settings-primary-button" disabled={busy || ctx.controlBusy || (!ctx.configHash && scope.restore.length > 0)} onClick={() => void queue()}>
-            {busy ? "Finishing…" : compact ? "Finish" : scope.restore.length ? `Queue the restore: ${scope.restore.length} pots` : "Close the session"}
+            {busy ? "Finishing…" : compact ? "Finish" : scope.restore.length ? `Queue the restore: ${countText(scope.restore.length, "pot")}` : "Close the session"}
           </button>
           {onBack ? <button type="button" className="settings-secondary-button" onClick={onBack}>Back</button> : null}
         </div>

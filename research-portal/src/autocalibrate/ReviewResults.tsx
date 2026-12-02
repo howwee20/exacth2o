@@ -1,3 +1,4 @@
+import { fixed } from "../countText";
 import { useCallback, useMemo, useState } from "react";
 import { Download, Undo2 } from "lucide-react";
 import { buildRemapPlan, invertChanges, type ValveChange } from "../commissioning/topologyPlan";
@@ -303,7 +304,7 @@ function Review({ ctx, result }: { ctx: WorkspaceContext; result: CommissioningR
                     <li key={proposal.valveKey}>
                       <span>
                         <button type="button" className="ac-link" onClick={() => ctx.inspect(proposal.pairingName)}>{potName(ctx.byName.get(proposal.pairingName)?.pot_number, proposal.pairingName)}</button>
-                        {" "}· {proposal.faults.map((fault) => faultText[fault] ?? fault).join(", ")} · +{proposal.deltaVwc.toFixed(1)}% VWC, confidence {Math.round(proposal.confidence * 100)}%
+                        {" "}· {proposal.faults.map((fault) => faultText[fault] ?? fault).join(", ")} · +{fixed(proposal.deltaVwc)}% VWC, confidence {Math.round(proposal.confidence * 100)}%
                       </span>
                     </li>
                   ))}

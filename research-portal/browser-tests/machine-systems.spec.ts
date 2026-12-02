@@ -66,7 +66,7 @@ test('a second system runs Autopair from its own record at 390 px', async ({ pag
   await page.getByRole('radio',{name:'Control',exact:true}).check();
   for(let n=1;n<=4;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await page.getByRole('button',{name:'Review Autopair'}).click();
-  await expect(page.getByText('Each of the 4 selected outlets opens for 3 seconds, one at a time.',{exact:false})).toBeVisible();
+  await expect(page.getByText('4 outlets · 3 s each, one at a time · baseline first')).toBeVisible();
   expect(seen.some(s=>s.action==='start')).toBe(false);
   await page.getByRole('button',{name:'Start Autopair'}).click();
   // The run opens on its Traces chart; the pairing status sits behind its own control.

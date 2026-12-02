@@ -1,3 +1,4 @@
+import { fixed, plural } from "../countText";
 import { useEffect, useMemo, useState } from "react";
 import { controllerLibrary, equation, isWorksheet, sameCurve, sampleMean } from "../benchCalibration/model";
 import type { Worksheet } from "../benchCalibration/model";
@@ -52,7 +53,7 @@ export function ExperimentSoilCalibration({ experiment, projectId, deviceId, con
       const conflicting = saved && coefficients && !sameCurve(saved.coefficients, coefficients);
       return <div className="px-soil-curve" key={name}>
         <strong>{name}</strong>
-        <p>Plan revision {experiment.currentVersion ?? "unknown"}: {counts.planned.length}/{names.size} pots · Controller report: {counts.reported.length}/{names.size} pots</p>
+        <p>Plan revision {experiment.currentVersion ?? "unknown"}: {counts.planned.length}/{names.size} {plural(names.size, "pot")} · Controller report: {counts.reported.length}/{names.size} {plural(names.size, "pot")}</p>
         <details><summary>Pot assignments and equation</summary>
           <p>Plan pots: {counts.planned.join(", ") || "None recorded"}</p>
           {counts.snapshot.length > 0 && <p>On the controller when revision {experiment.currentVersion ?? "unknown"} was saved: {counts.snapshot.join(", ")}</p>}
@@ -63,7 +64,7 @@ export function ExperimentSoilCalibration({ experiment, projectId, deviceId, con
           <p>{equation(saved.coefficients)} · {saved.worksheet.mode} fit</p>
           {conflicting && <p role="status">The saved worksheet and controller equations differ.</p>}
           <table><thead><tr><th>Reference VWC</th>{saved.worksheet.probes.map(key => <th key={key}>{key}</th>)}<th>Mean raw signal</th></tr></thead>
-            <tbody>{saved.worksheet.rows.map(row => <tr key={row.id}><td>{row.vwc || "—"}%</td>{saved.worksheet.probes.map(key => <td key={key}>{row.cells[key]?.value || "—"}</td>)}<td>{sampleMean(row, saved.worksheet.probes)?.toFixed(2) ?? "—"}</td></tr>)}</tbody>
+            <tbody>{saved.worksheet.rows.map(row => <tr key={row.id}><td>{row.vwc || "—"}%</td>{saved.worksheet.probes.map(key => <td key={key}>{row.cells[key]?.value || "—"}</td>)}<td>{((mean) => mean == null ? "—" : fixed(mean, 2))(sampleMean(row, saved.worksheet.probes))}</td></tr>)}</tbody>
           </table>
         </details>}
         {!saved && current && !current.error && <p className="settings-muted">{coefficients ? "Controller curve. " : ""}No matching bench worksheet is saved on this system.</p>}

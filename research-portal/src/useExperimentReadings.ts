@@ -71,7 +71,7 @@ const sameNames = (a: readonly string[], b: readonly string[]) => a.length === b
  * the unbroken run back from the newest reading is shown, so a slice still in flight never looks
  * like a gap in the record. The result is in the order of one keyset-paged read.
  */
-async function loadReadingSlices(query: Query, intervalMs: number, show: (readings: SensorReading[] | null, fetched: number) => void) {
+export async function loadReadingSlices(query: Query, intervalMs: number, show: (readings: SensorReading[] | null, fetched: number) => void) {
   const { startMs, endMs } = query;
   const count = startMs === null || !(endMs > startMs) ? 1
     : Math.min(64, Math.max(1, Math.ceil((query.pairingNames.length * (endMs - startMs)) / intervalMs / rowsPerSlice)));

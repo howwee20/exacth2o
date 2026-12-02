@@ -1,7 +1,7 @@
 import type { PortalExperimentAssignment } from "./experimentRegistry";
 import { experimentHistoryAliases, gapsAcrossPairingAliases } from "./experimentHistory";
 import { loadPotNotes, type PotNote } from "./potNotesClient";
-import type { AssignmentRow, AuditRow, CalibrationRequestRow, CommandRow, DailyOpenings, GapRow, RevisionRow } from "./recordModel";
+import type { AssignmentRow, AuditRow, CalibrationRequestRow, CommandRow, ControlPlanRow, DailyOpenings, GapRow, RevisionRow } from "./recordModel";
 import { supabase } from "./supabase";
 import { emptyStats, loadReadingBuckets, loadValveOpenBuckets, type FetchStats } from "./workbenchClient";
 
@@ -12,6 +12,8 @@ export type RecordSources = {
   revisions: RevisionRow[];
   audits: AuditRow[];
   assignments: AssignmentRow[];
+  /** Each reviewed controller plan and whether it ends with watering on. Empty when unreadable. */
+  controlPlans: ControlPlanRow[];
   commands: CommandRow[];
   calibrationRequests: CalibrationRequestRow[];
   notes: PotNote[];
@@ -92,7 +94,18 @@ export async function loadRecordSources(input: {
   const aliases = experimentHistoryAliases(input.pairingNames, input.pairingAssignments ?? [], assignments);
   const historyPairingNames = [...aliases.keys()];
 
-  const [revisions, audits, commands, requests, notes, gaps, valves, mark] = await Promise.all([
+  // Only used to word plan events ("watering off"). When it cannot be read the events keep a
+  // neutral title, so this is not reported as a missing source.
+  const loadControlPlans = async (): Promise<ControlPlanRow[]> => {
+    try {
+      const { data, error } = await supabase.from("experiment_control_plans").select("id,final_watering_state")
+        .eq("experiment_id", input.experimentDatabaseId).order("created_at", { ascending: true }).range(0, 999);
+      return error || !Array.isArray(data) ? [] : count(data as ControlPlanRow[]);
+    } catch { return []; }
+  };
+
+  const [controlPlans, revisions, audits, commands, requests, notes, gaps, valves, mark] = await Promise.all([
+    loadControlPlans(),
     settle("Plan versions", async () => {
       return pages<RevisionRow>((from, to) => supabase.from("experiment_revisions").select("id,version,source,created_at,created_by")
         .eq("experiment_id", input.experimentDatabaseId).order("version", { ascending: true }).range(from, to), 2000);
@@ -191,7 +204,7 @@ export async function loadRecordSources(input: {
   }
   const daily = Array.from(byDay.entries()).map(([dayStartMs, entry]) => ({ dayStartMs, openings: entry.openings, pots: entry.pots.size, byPot: entry.pots, commandedOpenMs: entry.ms }));
 
-  return { revisions, audits, assignments, commands, calibrationRequests: requests, notes, gaps, daily, lastSeenAt: mark, problems, stats, historyPairingNames };
+  return { revisions, audits, assignments, controlPlans, commands, calibrationRequests: requests, notes, gaps, daily, lastSeenAt: mark, problems, stats, historyPairingNames };
 }
 
 /**

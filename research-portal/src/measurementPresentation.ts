@@ -1,4 +1,6 @@
 /** Display-only measurement and applied-controller target descriptions. */
+import { fixed } from "./countText";
+import { vwcText } from "./readingQuality";
 import type { PotGroup } from "./experimentFactors";
 import { experimentIsCompleted } from "./experimentMeasurement";
 import { isObservationOnlyExperiment, type PortalExperiment } from "./experimentRegistry";
@@ -10,7 +12,7 @@ import type { ChartTarget } from "./product/TimeSeriesChart";
 export function formatMeasureValue(value: number | null | undefined, measure: Measure) {
   if (value == null || !Number.isFinite(value)) return "—";
   const info = measures[measure];
-  return `${value.toFixed(info.digits)}${info.shortUnit}`;
+  return `${measure === "vwc" ? vwcText(value, info.digits) : fixed(value, info.digits)}${info.shortUnit}`;
 }
 
 type AppliedTarget = { line: ChartTarget | null; text: string | null; planMismatch: boolean };

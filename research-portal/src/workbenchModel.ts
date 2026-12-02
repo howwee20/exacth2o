@@ -3,6 +3,7 @@
  * the methods sidecar — is computed here from the same per-pot buckets, after the same exclusions,
  * so they cannot disagree. Pure: no network, no DOM.
  */
+import { fixed } from "./countText";
 import { experimentFactors, groupPattern, parseGrouping, potGroups, potNumberFromPairingName, potRangeText, type PotGroup } from "./experimentFactors";
 import type { PortalExperiment } from "./experimentRegistry";
 import { measures, median, type Measure } from "./waterline";
@@ -620,7 +621,7 @@ export function comparisonSvg({
   for (let index = 0; index <= 4; index += 1) {
     const value = low + step * index;
     parts.push(`<line x1="${margin.left}" x2="${margin.left + plotW}" y1="${y(value).toFixed(1)}" y2="${y(value).toFixed(1)}" stroke="#e3e0d8"/>`);
-    parts.push(`<text x="${margin.left - 8}" y="${(y(value) + 4).toFixed(1)}" font-size="11" text-anchor="end" fill="#4b5a52">${value.toFixed(info.digits)}</text>`);
+    parts.push(`<text x="${margin.left - 8}" y="${(y(value) + 4).toFixed(1)}" font-size="11" text-anchor="end" fill="#4b5a52">${fixed(value, info.digits)}</text>`);
   }
   parts.push(`<text x="16" y="${margin.top + plotH / 2}" font-size="11" fill="#4b5a52" transform="rotate(-90 16 ${margin.top + plotH / 2})" text-anchor="middle">${escapeXml(`${info.label} (${info.unit})`)}</text>`);
   for (const tick of xTicks) {

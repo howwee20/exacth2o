@@ -1,3 +1,4 @@
+import { fixed } from "../countText";
 import type { PulseEvidence } from "../commissioning/types";
 import { formatClock, potName } from "./present";
 import { valveLabel } from "./workspaceContext";
@@ -47,7 +48,7 @@ export function EvidenceTable({ evidence, potForSensor, potByValve, limit = 400 
                   {responders.length
                     ? responders.slice(0, 4).map((response) => {
                       const pot = potForSensor.get(response.sensorKey);
-                      return <span key={response.sensorKey} className="commission-response">{pot != null ? `Pot ${pot}` : response.sensorKey} +{response.deltaVwc.toFixed(1)}% VWC (z {response.z.toFixed(0)})</span>;
+                      return <span key={response.sensorKey} className="commission-response">{pot != null ? `Pot ${pot}` : response.sensorKey} +{fixed(response.deltaVwc)}% VWC (z {fixed(response.z, 0)})</span>;
                     })
                     : <span className="settings-empty-value">{item.responses.length ? "No selected sensor rose" : "Waiting for readings"}</span>}
                   <span className="commission-subtle">{item.responses.length} sensors read over {item.observedSeconds} s</span>

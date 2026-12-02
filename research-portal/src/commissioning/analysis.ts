@@ -1,3 +1,5 @@
+import { fixed } from "../countText";
+import { vwcText } from "../readingQuality";
 import { pairConfidence } from "../topology/confidence";
 import type {
   CommissioningConfig,
@@ -59,9 +61,9 @@ export function summarizeBaseline(
   }
   const center = base.medianVwc as number;
   if (center > 100) return { ...base, reason: `Values near ${Math.round(center)} look like raw counts, not % VWC.` };
-  if (center < 0 || center > 70) return { ...base, reason: `${center.toFixed(1)}% VWC is outside the plausible range.` };
+  if (center < 0 || center > 70) return { ...base, reason: `${vwcText(center)}% VWC is outside the plausible range.` };
   if (center >= config.saturationVwc) {
-    return { ...base, reason: `${center.toFixed(1)}% VWC: the pot is near saturation, so a short pulse cannot produce a measurable rise.` };
+    return { ...base, reason: `${fixed(center)}% VWC: the pot is near saturation, so a short pulse cannot produce a measurable rise.` };
   }
 
   const first = own[0].atMs;

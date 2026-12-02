@@ -202,6 +202,29 @@ export function resolveDestination(destination, { pots, outputs, boards, role, t
 }
 
 /**
+ * The route the portal showed the operator, when it sent one. Absent on older portal builds.
+ * @param {any} raw the request's destination
+ */
+export function expectedRoute(raw) {
+  const expected = raw?.expected;
+  if (!expected || typeof expected !== "object") return null;
+  return { relayAddress: toInt(expected.relayAddress), channel: toInt(expected.channel) };
+}
+
+/**
+ * A start is refused when the route this controller resolves is not the route the operator was
+ * shown: the screen was stale, or it was showing a pot of another machine. Returns the refusal or null.
+ * @param {{relayAddress: number, channel: number}} resolved
+ * @param {{relayAddress: number | null, channel: number | null} | null} expected
+ */
+export function expectedRouteRefusal(resolved, expected) {
+  if (!expected) return null;
+  return resolved.relayAddress === expected.relayAddress && resolved.channel === expected.channel
+    ? null
+    : "Valve route changed on this controller. Refresh the list.";
+}
+
+/**
  * Decodes a JWT payload WITHOUT checking its signature. Only the stop path uses it as an
  * identity, relying on the gateway's verify_jwt = true, because a stop can only end a
  * hold. Everywhere else it is a cheap shape/expiry pre-filter in front of

@@ -47,8 +47,11 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
   const route = current?.field?.output != null
     ? `output ${current.field.output} · 0x${current.field.relayAddress!.toString(16)}:${current.field.channel}`
     : current?.valve?.relayAddress != null ? `0x${current.valve.relayAddress.toString(16)}:${current.valve.channel}` : 'route unresolved';
+  // A locked pot names the study that holds it, on any machine.
+  const heldBy = (row: typeof rows[number]) => experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? null
+    : row.owners.map(owner => availability.get(owner.name)?.reason).find(reason => reason?.startsWith('In use by')) ?? null;
   const reasonFor = (row: typeof rows[number]) => row.field?.status === 'unresolved' ? 'Route unresolved'
-    : row.field?.status === 'protected' ? 'Pan’s live experiment · protected'
+    : row.field?.status === 'protected' ? heldBy(row) ?? 'Locked'
     : experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? experimentPicker.groups?.get(row.pot)?.name ?? 'Available'
     : row.pairing ? availability.get(row.pairing.name)?.reason ?? (row.ready ? 'Ready' : 'Not ready')
     : 'Sensor not linked';
@@ -67,11 +70,13 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
       <div className="ac-map-grid" role="group" aria-label={`Physical pots 1–${rows.length}`}>
         {rows.map(row => {
           const unavailable = row.field?.status === 'unresolved';
-          const protectedPot = row.field?.status === 'protected';
+          // A pot a running study holds is drawn as locked, like a pot the machine protects.
+          const held = unavailable ? null : heldBy(row);
+          const protectedPot = row.field?.status === 'protected' || held != null;
           const ready = experimentPicker ? experimentPicker.isAvailable(row.pot) : row.ready;
           const included = experimentPicker ? experimentPicker.selected.has(row.pot) : Boolean(row.pairing && selected?.has(row.pairing.name));
           const measuredState = row.pairing ? states?.get(row.pairing.name)?.status : null;
-          const reason = unavailable ? 'excluded, route unresolved' : protectedPot ? 'protected, live Pan experiment'
+          const reason = unavailable ? 'excluded, route unresolved' : protectedPot ? held ?? 'locked'
             : experimentPicker ? reasonFor(row)
             : row.pairing ? availability.get(row.pairing.name)?.reason ?? 'ready' : 'sensor not linked';
           const output = row.field?.output != null ? `, output ${row.field.output}, 0x${row.field.relayAddress!.toString(16)}:${row.field.channel}` : '';
@@ -93,7 +98,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
       </div>
       <div className="ac-map-legend" aria-label="Map legend">
         <span><i className="is-mapped" />{experimentPicker ? 'Available' : 'Mapped'}</span>
-        {map ? <span><i className="is-protected" />{experimentPicker ? 'Pan’s pots locked' : 'Pan protected'}</span> : null}
+        {map ? <span><i className="is-protected" />Locked</span> : null}
         {map ? <span><i className="is-excluded" />{experimentPicker ? 'Unavailable' : '63, 87–90 excluded'}</span> : null}
         {experimentPicker?.groups?.size ? [...new Map([...experimentPicker.groups.values()].map(g => [g.color,g])).values()].map(g =>
           <span key={g.color}><i style={{background:g.color}} />{g.name}</span>) : <span><i className="is-selected" />Selected</span>}

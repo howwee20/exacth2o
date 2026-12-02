@@ -128,7 +128,8 @@ reset role;
 do $$
 begin
   if (select status from public.experiments where id = (select id from lifecycle_test.ids where label = 'to_complete')) <> 'completed'
-     or (select status from public.experiments where id = (select id from lifecycle_test.ids where label = 'to_restore')) <> 'published_sensing' then
+     -- Restore returns an archived experiment to completed history. It never makes it a running experiment again.
+     or (select status from public.experiments where id = (select id from lifecycle_test.ids where label = 'to_restore')) <> 'completed' then
     raise exception 'Researcher lifecycle actions stopped working';
   end if;
 end;

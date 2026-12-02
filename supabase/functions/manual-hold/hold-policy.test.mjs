@@ -206,3 +206,39 @@ test('only stop takes its identity from claims the gateway verified', async () =
   assert.match(handler.slice(stopStart, handler.indexOf('} else {', stopStart)), /verifiedClaims\(jwt\)/);
   assert.match(handler, /identities\.identify\(jwt,/);
 });
+
+// ---------------------------------------------------------------- machine scope
+
+test('a hold is refused when the controller resolves a different route than the operator was shown', async () => {
+  const { expectedRoute, expectedRouteRefusal, resolveDestination, resolvePots, resolveOutputs } = await import('./hold-policy.mjs');
+  // Rhee: pot 96 is watered by 0x20 channel 38. Pot 65 (Pan) by 0x20 channel 17.
+  const routes = [{pot_number: 96, status: 'confirmed', relay_address: 32, channel: 38}, {pot_number: 65, status: 'confirmed', relay_address: 32, channel: 17}];
+  const pan = pairing('Huiqiao-Zone3-Pot65', 32, 17, 'D30GQN2E:O');
+  const pots = resolvePots(routes, [36, 32], [pan]);
+  const outputs = resolveOutputs({boards: [36, 32], pots, pairings: [pan]});
+  const pot65 = resolveDestination({kind: 'pot', potNumber: 65}, {pots, outputs, boards: [36, 32], role: 'researcher'});
+  assert.equal(pot65.ok, true);
+  assert.equal(pot65.pairingName, 'Huiqiao-Zone3-Pot65');
+  // The portal showed this same route: allowed.
+  assert.equal(expectedRouteRefusal(pot65, expectedRoute({kind: 'pot', potNumber: 65, expected: {relayAddress: 32, channel: 17}})), null);
+  // A screen that showed another route for "pot 65" (another machine's, or a stale one) is refused.
+  assert.match(expectedRouteRefusal(pot65, expectedRoute({kind: 'pot', potNumber: 65, expected: {relayAddress: 36, channel: 17}})), /route changed/i);
+  assert.match(expectedRouteRefusal(pot65, expectedRoute({kind: 'pot', potNumber: 65, expected: {relayAddress: 'x', channel: 17}})), /route changed/i);
+  // Portal builds that send no expectation keep working.
+  assert.equal(expectedRouteRefusal(pot65, expectedRoute({kind: 'pot', potNumber: 65})), null);
+});
+
+test('a machine with no valve routes offers no pot to water, whatever pot number is asked for', async () => {
+  const { resolveDestination, resolvePots, resolveOutputs } = await import('./hold-policy.mjs');
+  // Walker Pi: sensors only. No routes, no relay boards, no valves.
+  const pots = resolvePots([], [], []);
+  const outputs = resolveOutputs({boards: [], pots, pairings: []});
+  assert.equal(outputs.length, 0);
+  const pot96 = resolveDestination({kind: 'pot', potNumber: 96}, {pots, outputs, boards: [], role: 'admin'});
+  assert.equal(pot96.ok, false);
+  assert.equal(pot96.error, 'No recorded valve route');
+  // Rhee's own output for its pot 96 is not an output of this machine.
+  const direct = resolveDestination({kind: 'solenoid', relayAddress: 32, channel: 38}, {pots, outputs, boards: [], role: 'admin'});
+  assert.equal(direct.ok, false);
+  assert.match(direct.error, /not configured on this controller/);
+});

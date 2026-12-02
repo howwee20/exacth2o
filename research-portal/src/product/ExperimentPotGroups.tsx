@@ -8,6 +8,7 @@ import { colorForPairing } from "../portalPresentation";
 import type { ChartSeries } from "../portalTypes";
 import type { PairingRow } from "../types";
 import { PortalLink } from "./PortalLink";
+import type { PortalRoute } from "../portalRoute";
 
 type Props = {
   groupedPairings: { id: string; label: string; pairings: PairingRow[] }[];
@@ -19,11 +20,15 @@ type Props = {
   selectedSeriesName: string | null;
   setGroupVisibility: (pairings: PairingRow[], visible: boolean) => void;
   togglePot: (name: string) => void;
+  /** Where a pot's inspector opens, for a system that keeps its experiments under its own view. */
+  detailRoute?: (pairing: PairingRow) => { to: PortalRoute; extra?: Record<string, string | null> };
+  /** False on a system without valves: a pot there has no watering to be on or off. */
+  wateringFlag?: boolean;
 };
 
 /** Trace visibility and inspection only; watering remains owned by the parent. */
 export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExperiment,
-  seriesByName, clockNowMs, affectedPots, selectedSeriesName, setGroupVisibility, togglePot }: Props) {
+  seriesByName, clockNowMs, affectedPots, selectedSeriesName, setGroupVisibility, togglePot, detailRoute, wateringFlag = true }: Props) {
   return <>{groupedPairings.map(({ id, label, pairings: groupPairings }) => {
             const allVisible = groupPairings.every((pairing) => !hiddenPots.has(pairing.name));
             const treatments = new Set(groupPairings.map((pairing) =>
@@ -35,7 +40,7 @@ export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExper
                 <div className="pot-group-head">
                   <div className="pot-group-title">
                     <h3>{label}</h3>
-                    <span className="pot-group-treatment">{groupPairings.length} pots{treatment && treatment.toLowerCase() !== "observation" ? ` · ${treatment}` : ""}</span>
+                    <span className="pot-group-treatment">{groupPairings.length} pots{treatment && treatment.toLowerCase() !== "observation" && treatment.toLowerCase() !== label.toLowerCase() ? ` · ${treatment}` : ""}</span>
                   </div>
                   <button
                     type="button"
@@ -55,7 +60,7 @@ export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExper
                     const potSeries = seriesByName.get(pairing.name);
                     const latest = latestPoint(potSeries);
                     const latestValue = latest?.value ?? null;
-                    const flags = [vwcQuality(latestValue) ? "Review VWC" : "", pairing.wtc_percent_limit <= -1000 ? "Watering off" : ""].filter(Boolean).join(" · ");
+                    const flags = [vwcQuality(latestValue) ? "Review VWC" : "", wateringFlag && pairing.wtc_percent_limit <= -1000 ? "Watering off" : ""].filter(Boolean).join(" · ");
                     const potFreshness = measurementFreshness({
                       measuredAt: latest?.timestampMs,
                       expectedIntervalMs: potSeries?.expectedIntervalMs,
@@ -81,7 +86,7 @@ export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExper
                       </button>
                       <PortalLink
                         className="px-trace-detail"
-                        to={{ view: "experiment", experiment: selectedExperiment.id, tab: "pots", pot: pairing.name }}
+                        {...(detailRoute?.(pairing) ?? { to: { view: "experiment", experiment: selectedExperiment.id, tab: "pots", pot: pairing.name } })}
                         aria-label={`Inspect Pot ${pairing.pot_number}`}
                         aria-description={flags || undefined}
                         title={flags || `Open Pot ${pairing.pot_number} details`}

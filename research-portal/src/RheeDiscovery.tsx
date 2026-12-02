@@ -1,3 +1,4 @@
+import { countText, fixed, plural } from "./countText";
 import { DiscoveryTraces, type DiscoveryCoverage, type DiscoveryTrace } from "./DiscoveryTraces";
 import { LiveSensorTraces, type LiveWatch, type Observation } from "./LiveSensorTraces";
 import { ArrowRight } from "lucide-react";
@@ -16,7 +17,7 @@ type Scan = {pass:number; done:number; total:number; answering:number; readMs?:n
 type Issue = {t:number; probe:string; phase:string; pass:number; pot?:number; reason:string};
 type Unconfirmed = {pot:number; at:number; why:string};
 type Continuation = {pots:number[]; field:{pot:number;key:string;before:number;after:number}[]; startedAt?:number; canStart:boolean};
-export type DiscoveryRun = {continuation?:Continuation;projectId?:string;deviceId?:string;system?:string;pulse?:{seconds:number;single:number};watch?:LiveWatch;coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
+export type DiscoveryRun = {readOnly?:boolean;closedAt?:string|null;tracedPots?:number[];continuation?:Continuation;projectId?:string;deviceId?:string;system?:string;pulse?:{seconds:number;single:number};watch?:LiveWatch;coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number}[]; missing:number[]};
 // Which system a request is about. Autopair, its traces and its live readings belong to one system.
 export type DiscoveryScope = {projectId:string; deviceId?:string|null};
 const scoped=(scope?:DiscoveryScope)=>scope?{projectId:scope.projectId,...(scope.deviceId?{deviceId:scope.deviceId}:{})}:{};
@@ -54,6 +55,7 @@ export function useSystemMachine(projectId:string,deviceId:string|null|undefined
 const singleSeconds=(run:DiscoveryRun)=>run.pulse?.single??10;
 const pulseSeconds=(run:DiscoveryRun)=>run.pulse?.seconds??3;
 function stateLabel(run:DiscoveryRun) {
+  if(run.readOnly)return run.status==='failed'?'Failed · read only':'Closed · read only';
   if(run.status==='review')return 'Needs review';
   if(run.status==='ready')return 'Ready to create';
   if(run.updatedAt && Date.now()-Date.parse(run.updatedAt)>120000)return 'Progress delayed';
@@ -84,7 +86,7 @@ export function DiscoveryTile({projectId,system,deviceId}:{projectId?:string;sys
     return ()=>{mounted=false;stop()};
   },[scope,deviceId]);
   if(!run)return null;
-  const progress=run.phase==='monitor'?`${stateLabel(run)} · ${run.watch?.reporting??0} reporting`:`${stateLabel(run)} · ${run.singlePot?`Pot ${run.singlePot} · ${singleSeconds(run)} s test`:`${run.finished}/${run.setup.pots.length} pots`}`;
+  const progress=run.phase==='monitor'?`${stateLabel(run)} · ${run.watch?.reporting??0} reporting`:`${stateLabel(run)} · ${run.singlePot?`Pot ${run.singlePot} · ${singleSeconds(run)} s test`:`${run.finished}/${run.setup.pots.length} ${plural(run.setup.pots.length,"pot")}`}`;
   return <PortalLink className="px-study-row is-setup" aria-label={`Autopair setup: ${run.setup.name}, ${progress}`} to={{view:'new-experiment'}} extra={{discovery:run.id,...(projectId?{project:projectId}:{})}} reloadDocument={Boolean(projectId)}>
     <span className="px-study-text"><strong>{run.setup.name}</strong><span className="px-study-note">Autopair · {['running','applying'].includes(run.status)?progress:stateLabel(run)}</span></span>
     <ArrowRight size={15} aria-hidden="true"/>
@@ -106,7 +108,7 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
       menu={<button type="button" aria-expanded={controls} onClick={()=>setControls(!controls)}>{controls?"Hide pairing":"Pairing"}</button>}/>
     {calibration && working && run.phase!=="monitor" && onAction && (run.owner||run.canClose) &&
       <button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction("stop")}>Stop Autopair</button>}
-    {controls && <><div className="dt-top"><div><h3>Autopair</h3><p>{run.setup.curve} · {run.setup.pots.length} pots · {run.matches.length} matched</p></div>
+    {controls && <><div className="dt-top"><div><h3>Autopair</h3><p>{run.setup.curve} · {countText(run.setup.pots.length,"pot")} · {run.matches.length} matched</p></div>
       {working?<span className="dt-live">{stateLabel(run)}</span>:<strong>{stateLabel(run)}</strong>}</div>
     <p role="status" className="dt-status">{run.message}{run.status==='running'&&run.phase==='soak'?' '+scanLine(run):''}</p>
     {onAction&&(run.owner||run.canClose)&&run.status==='running'&&!calibration&&<button className="dt-stop" type="button" disabled={busy} onClick={()=>onAction('stop')}>{run.phase==='monitor'?'Stop live readings':'Stop Autopair'}</button>}
@@ -115,7 +117,7 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
         <p>{plan.field.map(f=>"Pot "+f.pot+" = "+f.key).join(" · ")} (field confirmed)</p></div></div>
       {plan.startedAt&&<p>{run.matches.filter(m=>plan.pots.includes(m.pot)).length} of {plan.pots.length} automatic matches{seriesLive&&<>{' · Pot '+run.pot+' · '+stateLabel(run)}</>}</p>}
       {seriesLive&&run.scan&&<p>{scanLine(run)}</p>}
-      {seriesLive&&leader&&<p>Leading response · <strong>{leader.key}</strong> · {leader.delta.toFixed(2)} VWC points · {leader.rawDelta.toFixed(1)} raw counts</p>}
+      {seriesLive&&leader&&<p>Leading response · <strong>{leader.key}</strong> · {fixed(leader.delta,2)} VWC points · {fixed(leader.rawDelta,1)} raw counts</p>}
       {onAction&&run.owner&&plan.canStart&&<button type="button" className="is-primary" disabled={busy} onClick={()=>onAction("series")}>{plan.startedAt?"Resume remaining pots":"Start pots "+plan.pots[0]+"–"+plan.pots.at(-1)+" · "+(run.pulse?.single??10)+" seconds each"}</button>}
     </section>}
     <DiscoveryTraces key={run.id} run={run} busy={busy} onSingle={onAction&&run.owner&&!plan?(pot=>onAction('single',{pot})):undefined} onCoverage={onAction&&run.owner?(board=>onAction('coverage',{board})):undefined}/>
@@ -131,20 +133,43 @@ export function DiscoveryPanel({run,busy,onAction,onUse,onEdit}:{run:DiscoveryRu
   </section>;
 }
 
+/** A finished Autopair run of this system: its matches and saved traces. Nothing here can change it. */
+export async function savedDiscovery(id:string,scope?:DiscoveryScope) {
+  const run=await discoveryRequest('record',{id},scope);
+  return run?.id===id&&run.readOnly?run:null;
+}
+const closedOn=(at?:string|null)=>{const t=at?Date.parse(at):NaN;return Number.isFinite(t)?new Date(t).toLocaleString(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''};
+export function DiscoveryRecord({run,onClose}:{run:DiscoveryRun;onClose?:()=>void}) {
+  return <section className="settings-card xb-discovery dt-board" aria-label="Saved Autopair run">
+    <div className="dt-top"><div><h3>{run.setup.name}</h3><p>{run.setup.curve} · {run.setup.pots.length} pots · {run.matches.length} matched{closedOn(run.closedAt)?` · ${closedOn(run.closedAt)}`:''}</p></div>
+      <strong>{stateLabel(run)}</strong></div>
+    <DiscoveryTraces key={run.id} run={run} busy={false}/>
+    {run.missing.length>0&&<p>Unmatched · {run.missing.join(', ')}</p>}
+    {onClose&&<button type="button" onClick={onClose}>New experiment</button>}
+  </section>;
+}
+
 export function DiscoveryStatus({id,projectId,deviceId}:{id:string;projectId?:string;deviceId?:string|null}) {
   const [run,setRun]=useState<DiscoveryRun|null>(null);
   const [message,setMessage]=useState('Loading Autopair…');
   useEffect(()=>{
     let active=true;
-    const refresh=()=>discoveryRequest('status',{detail:true},projectId?{projectId,deviceId}:undefined).then(next=>{
+    const scope=projectId?{projectId,deviceId}:undefined;
+    let saved=false;
+    const refresh=()=>saved?Promise.resolve():discoveryRequest('status',{detail:true},scope).then(async next=>{
       if(!active)return;
-      setRun(next?.id===id?next:null);
-      setMessage(next?.id===id?'':'This Autopair setup has closed.');
+      if(next?.id===id){setRun(next);setMessage('');return;}
+      // Not the open run: a finished run opens as its record, which never changes again.
+      const record=await savedDiscovery(id,scope).catch(()=>null);
+      if(!active)return;
+      saved=Boolean(record);
+      setRun(record);
+      setMessage(record?'':'Autopair run unavailable');
     }).catch(()=>{if(active)setMessage('Could not refresh Autopair. Reconnecting…')});
     void refresh();
     const stop=scheduleVisiblePolling(refresh,5000);
     return ()=>{active=false;stop()};
   },[id,projectId,deviceId]);
-  return <>{run&&<DiscoveryPanel run={run} busy={false}/>}
+  return <>{run&&(run.readOnly?<DiscoveryRecord run={run}/>:<DiscoveryPanel run={run} busy={false}/>)}
     {message&&<p role="status">{message}</p>}</>;
 }

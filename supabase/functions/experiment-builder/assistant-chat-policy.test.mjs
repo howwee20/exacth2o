@@ -147,14 +147,32 @@ test("archive decisions preserve built-in and controller-managed experiments", (
     role: "researcher",
     userId: "user-1",
     activeCommandCount: 0,
-  }).reason, /controls irrigation/i);
-  assert.match(experimentArchiveDecision({
+  }).reason, /^Watering on/);
+  // The experiment's type is not its watering: a Control experiment with watering off can be archived.
+  const controlOff = { ...safeExperiment, mode: "controlled", watering_state: "off" };
+  assert.deepEqual(experimentArchiveDecision({
+    experiment: controlOff,
+    revisionSource: "manual",
+    role: "researcher",
+    userId: "user-1",
+    activeCommandCount: 0,
+  }), { allowed: true, reason: "" });
+  // The controller still watering these pots refuses it, whatever the plan says.
+  assert.equal(experimentArchiveDecision({
+    experiment: controlOff,
+    revisionSource: "manual",
+    role: "researcher",
+    userId: "user-1",
+    activeCommandCount: 0,
+    controllerWatering: true,
+  }).allowed, false);
+  assert.equal(experimentArchiveDecision({
     experiment: safeExperiment,
     revisionSource: "manual",
     role: "researcher",
     userId: "user-1",
     activeCommandCount: 1,
-  }).reason, /active work/i);
+  }).reason, "Settings applying");
 });
 
 test("experiment readings preserve per-pot targets and trends", () => {

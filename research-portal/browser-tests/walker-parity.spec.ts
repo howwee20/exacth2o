@@ -1,0 +1,271 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// A Walker study uses the same page as a Rhee experiment: toolbar, Export, More, pot list with an
+// inspector, watering view, history with filters. Its "Entire experiment" is its entire period.
+const project = '33333333-3333-4333-8333-333333333331', device = 'balena:a1c4ace2b367fbee8521f1aff6a6329b';
+const id = 'bcdb0001-abcd-4000-8000-000000000001', studyId = '5a5a0001-0000-4000-8000-000000000001';
+const user = { id, email: 'walker-researcher@example.invalid', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} };
+const hour = 3_600_000, day = 24 * hour;
+const shortDay = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Detroit', month: 'short', day: 'numeric' }).format(ms);
+
+type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown> };
+async function open(page: Page, options: Options = {}) {
+  const now = Date.now();
+  const started = now - 29 * day;
+  const expires = Math.floor(now / 1000) + 3600;
+  const token = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({ sub: id, role: 'authenticated', aud: 'authenticated', exp: expires })).toString('base64url')}.test`;
+  await page.addInitScript(({ token, user, expires }) => localStorage.setItem('sb-zmhdclcjrkntrpynozvo-auth-token',
+    JSON.stringify({ access_token: token, refresh_token: 'test', token_type: 'bearer', expires_in: 3600, expires_at: expires, user })), { token, user, expires });
+  const heartbeat = options.heartbeat ?? 'online';
+  const publisher = heartbeat === 'unknown' ? {} : { status: 'healthy', last_success_at: new Date(heartbeat === 'online' ? now - 20_000 : now - 5 * hour).toISOString() };
+  const status = { project_id: project, device_id: device, observation_only: true, portal_control_available: false, expected_sensor_count: 4, current_sensor_count: 3,
+    evidenced_sensor_count: 4, freshness: 'live', overall_status: 'operational', latest_live_reading_at: new Date(now - 60_000).toISOString(), publisher };
+  // Pot 53 is silent; pot 54 reports an implausible value.
+  const sensors = [1, 2, 3, 4].map(n => ({ source_sensor_id: n, position_number: 50 + n, source_pairing_name: `${50 + n}-X`, display_label: `${50 + n}-X`,
+    sensor_key: `D30GQN2${n < 3 ? 'S' : 'F'}:${n}`, board_serial_id: n < 3 ? 'D30GQN2S' : 'D30GQN2F', sensor_address: String(n),
+    latest_reading_at: n === 3 ? null : new Date(now - 60_000).toISOString(), latest_calibrated_value: n === 3 ? null : n === 4 ? -3.2 : 18 + n, live_point_count: n === 3 ? 0 : 3 }));
+  const study = { id: studyId, project_id: project, device_id: device, name: 'Test', sensor_ids: [1, 2, 3, 4], started_at: new Date(started).toISOString(),
+    created_at: new Date(started).toISOString(), created_by: id, plan_version: 2, status: 'active', ended_at: null, recording_state: 'recording', recording_pauses: [], recording_stopped_at: null,
+    plan: { mode: 'observation', description: '', assignments: [1, 2, 3, 4].map(n => ({ sensor_id: n, crop: null, treatment: n < 3 ? 'Control' : 'Drought', block: null, substrate: null, notes: null, target_vwc_percent: n < 3 ? 30 : 10 })) },
+    ...options.study };
+  const live = (windowHours: number) => ({ ...status, sensors, bucket_seconds: windowHours > 72 ? 3600 : 900, point_budget: 288,
+    range_start: new Date(now - windowHours * hour).toISOString(), range_end: new Date(now).toISOString(),
+    series: sensors.filter(s => s.source_sensor_id !== 3).map(s => ({ source_sensor_id: s.source_sensor_id, display_label: s.display_label, source_pairing_name: s.source_pairing_name,
+      position_number: s.position_number, board_serial_id: s.board_serial_id,
+      // The week-long window is hourly; the usual one holds the last two hours reading by reading.
+      points: (windowHours > 72 ? Array.from({ length: windowHours }, (_, n) => now - (windowHours - n) * hour + 59 * 60_000) : Array.from({ length: 12 }, (_, n) => now - (12 - n) * 10 * 60_000 + 9 * 60_000))
+        .map(at => ({ at: new Date(at).toISOString(), average: s.source_sensor_id === 4 ? -3.2 : 18 + s.source_sensor_id, minimum: 0, maximum: 0, sample_count: 1 })) })) });
+  const stored: { labels: string[]; starts_at: string | null; ends_at: string }[] = [];
+  const calls: string[] = [];
+  await page.route('https://*.supabase.co/**', async route => {
+    const request = route.request(), path = new URL(request.url()).pathname;
+    calls.push(path);
+    let data: unknown = [];
+    if (path === '/auth/v1/user') data = user;
+    else if (path === '/rest/v1/walker_researcher_access') data = [{ user_id: id }];
+    else if (path.endsWith('/walker_live_observation_status')) data = status;
+    else if (path === '/rest/v1/walker_portal_experiments') data = [study];
+    else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
+    else if (path.endsWith('/walker_live_observation_snapshot')) data = live(request.postDataJSON()?.requested_window_hours ?? 72);
+    else if (path.endsWith('/walker_latest_recorded_snapshot')) data = live(72);
+    else if (path === '/rest/v1/walker_experiment_revisions') data = [
+      { version: 2, name: 'Test', sensor_ids: [1, 2, 3, 4], plan: study.plan, recorded_at: new Date(started + 2 * day).toISOString() },
+      { version: 1, name: 'Test', sensor_ids: [1, 2, 3, 4], plan: null, recorded_at: new Date(started).toISOString() }];
+    else if (path.endsWith('/walker_export_readings')) {
+      const body = request.postDataJSON() as { labels: string[]; starts_at: string | null; ends_at: string };
+      stored.push({ labels: body.labels, starts_at: body.starts_at, ends_at: body.ends_at });
+      // Stored readings exist for one afternoon twenty days ago and for the last day; nothing in between.
+      const rows = body.labels.flatMap((label, pot) => [20 * day, 20 * day - hour, 20 * hour, 2 * hour, hour].map((ago, n) => ({ id: pot * 100 + n + 1, event_id: `e-${label}-${n}`,
+        pairing_name: label, sensor_key: `D30GQN2S:${label}`, raw_value: 1800 + n, calibrated_value: label === '54-X' ? -3.2 : 22 + n, temperature: 21.5, electrical_conductivity: 0.4,
+        device_recorded_at: new Date(now - ago).toISOString(), server_received_at: new Date(now - ago + 5000).toISOString() })));
+      const from = body.starts_at ? Date.parse(body.starts_at) : -Infinity;
+      data = label53(rows).filter(row => Date.parse(row.device_recorded_at) >= from && Date.parse(row.device_recorded_at) <= Date.parse(body.ends_at))
+        .sort((a, b) => Date.parse(b.device_recorded_at) - Date.parse(a.device_recorded_at));
+    } else if (/rhee-discovery|experiment-builder|control-command|manual-hold|valve_events/.test(path)) throw Error('Unexpected controller path ' + path);
+    else if (path.includes('/rpc/')) data = false;
+    await route.fulfill({ json: data });
+  });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  return { now, started, stored, calls };
+}
+// The silent pot has no stored readings either.
+const label53 = <T extends { pairing_name: string }>(rows: T[]) => rows.filter(row => row.pairing_name !== '53-X');
+
+test('a Walker study shows its entire period and the standard page', async ({ page }) => {
+  const { now, started, stored } = await open(page);
+  await page.goto(`/portal?view=walker&study=${studyId}`);
+  await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
+
+  // Header: Export beside More; the same More items, names and order as a Rhee experiment.
+  const header = page.locator('.px-exp-head .px-toolbar');
+  await expect(header.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await header.locator('.px-more-actions > summary').click();
+  await expect(header.locator('.px-menu-panel').locator('a,button')).toHaveText(['Experiment history', 'Create experiment', 'Edit experiment', 'Duplicate experiment',
+    'Pause · No valves', 'Stop', 'Pause recording', 'Stop recording', 'Complete experiment', 'Archive experiment', 'Copy link']);
+  await header.locator('.px-more-actions > summary').click();
+
+  // No status strip and no last-recorded switch: Rhee has neither.
+  await expect(page.getByLabel('Measurement status')).toHaveCount(0);
+  await expect(page.getByText('Data details')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /last recorded data/i })).toHaveCount(0);
+  // Study freshness is its own short label: the silent pot, counted against this study's pots.
+  await expect(page.getByText('3 of 4 pots reporting', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Walker Pi (offline|status unavailable)/)).toHaveCount(0);
+
+  // Entire experiment is the entire period: from the study's start, 29 days ago, not 72 hours.
+  const labels = page.locator('.chart-bottom-controls .time-range-labels span');
+  await expect(page.getByRole('button', { name: 'Entire experiment', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(labels.first()).toContainText(shortDay(started));
+  await expect(labels.last()).toContainText(shortDay(now));
+  // Stored readings were asked for from the study's start up to where the live window begins.
+  await expect.poll(() => stored.some(call => call.labels.length === 4 && call.starts_at !== null && Math.abs(Date.parse(call.starts_at) - started) < 1000)).toBe(true);
+  expect(stored.filter(call => call.labels.length === 4).every(call => Date.parse(call.ends_at) <= now - 71 * hour)).toBe(true);
+  // 14 days selects 14 days.
+  await page.getByRole('button', { name: '14d', exact: true }).click();
+  await expect(page.getByRole('button', { name: '14d', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(labels.first()).toContainText(shortDay(now - 14 * day));
+  await page.getByRole('button', { name: 'Entire experiment', exact: true }).click();
+
+  // Pots: grouped by the study's treatments, labelled by pot number, each with a detail control.
+  const pots = page.getByRole('button', { name: 'Pots', exact: true });
+  if (await pots.getAttribute('aria-expanded') !== 'true') await pots.click();
+  const panel = page.locator('#experiment-pots');
+  await expect(panel.locator('.pot-group h3')).toHaveText(['Control', 'Drought']);
+  await expect(panel.locator('.pot-toggle .pot-reading b')).toHaveText(['51', '52', '53', '54']);
+  await expect(panel.getByText('D30GQN2S')).toHaveCount(0);
+  await expect(panel.getByText('52-X')).toHaveCount(0);
+  // A value outside 0–100% is flagged on its own pot; a pot without valves is never "Watering off".
+  await expect(panel.getByRole('link', { name: 'Inspect Pot 54' })).toHaveAttribute('title', 'Review VWC');
+  await expect(panel.getByRole('link', { name: 'Inspect Pot 51' })).toHaveAttribute('title', 'Open Pot 51 details');
+  // Clicking the row still shows or hides its trace.
+  const row = panel.getByRole('button', { name: /^Pot 51,/ });
+  await expect(row).toHaveAttribute('aria-pressed', 'true');
+  await row.click();
+  await expect(row).toHaveAttribute('aria-pressed', 'false');
+  await row.click();
+
+  await page.screenshot({ path: test.info().outputPath('walker-study.png'), fullPage: true });
+  // The detail control opens the standard pot page, fed from Walker's readings for that pot.
+  await panel.getByRole('link', { name: 'Inspect Pot 51' }).click();
+  const inspector = page.getByRole('complementary', { name: 'Pot inspector' });
+  await expect(inspector.getByRole('heading', { name: 'Pot 51', exact: true })).toBeVisible();
+  await expect(inspector.getByText('Last 72 hours')).toBeVisible();
+  await expect(inspector.getByText('No valve · reference 30% VWC', { exact: true })).toBeVisible();
+  await expect(inspector.getByText(/Watering off/)).toHaveCount(0);
+  await expect(inspector.getByRole('group', { name: 'Measure' }).getByRole('button')).toHaveCount(4);
+  expect(stored.some(call => call.labels.length === 1 && call.labels[0] === '51-X')).toBe(true);
+  await page.screenshot({ path: test.info().outputPath('walker-pot.png'), fullPage: true });
+  await inspector.getByRole('button', { name: 'Close pot details' }).click();
+  await expect(inspector).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`study=${studyId}$`));
+
+  // Watering: the standard view at zero openings, with one short label.
+  await page.getByRole('button', { name: 'Watering', exact: true }).click();
+  const watering = page.getByRole('region', { name: 'Watering activity', exact: true });
+  await expect(watering.getByText('Openings in range')).toBeVisible();
+  await expect(watering.getByText('Latest opening')).toBeVisible();
+  await expect(watering.getByRole('heading', { name: 'Individual openings' })).toBeVisible();
+  await expect(watering.getByRole('status')).toHaveText('0 openings');
+  await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Watering history is unavailable|moisture readings only/)).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath('walker-watering.png'), fullPage: true });
+  await page.getByRole('button', { name: 'VWC', exact: true }).click();
+
+  // Export opens on the graph's window, so the CSV, the brief and the graph cover the same period.
+  await header.getByRole('button', { name: 'Export', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Export experiment' });
+  await expect(dialog.getByLabel('Start (UTC)')).toHaveValue(new Date(started).toISOString().slice(0, 16));
+  // Walker reports no controller watering state: the brief says so instead of "Off".
+  const brief = dialog.frameLocator('iframe');
+  await expect(brief.getByRole('columnheader', { name: 'Controller now' })).toBeVisible();
+  await expect(brief.getByRole('cell', { name: 'Unavailable', exact: true })).toHaveCount(4);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+});
+
+test('Walker experiment history uses the standard layout and keeps Export in the header', async ({ page }) => {
+  await open(page, { study: { recording_state: 'paused', recording_pauses: [{ from: new Date(Date.now() - 3 * hour).toISOString() }] } });
+  await page.goto(`/portal?view=walker&study=${studyId}&tab=record`);
+  const header = page.locator('.px-exp-head .px-toolbar');
+  await expect(header.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
+  await expect(header.getByRole('button', { name: 'Back to traces' })).toHaveCount(0);
+  const history = page.getByRole('region', { name: 'Experiment history' });
+  await expect(history.getByRole('heading', { name: 'Experiment history' })).toBeVisible();
+  // The same filters: kind, pot, and 14 to 120 days.
+  await expect(history.getByRole('group', { name: 'How far back' }).getByRole('button')).toHaveText(['14 days', '30 days', '60 days', '120 days']);
+  await expect(history.getByLabel('Pot')).toContainText('Pot 51');
+  const kinds = history.getByRole('group', { name: 'Show in the record' });
+  await expect(kinds.getByRole('button', { name: /Plan/ })).toBeEnabled();
+  await expect(kinds.getByRole('button', { name: /Gaps in readings/ })).toBeEnabled();
+  // What this system cannot have stays in its place, off, with a short reason.
+  await expect(kinds.getByRole('button', { name: /Valve openings/ })).toBeDisabled();
+  await expect(kinds.getByRole('button', { name: /Valve openings/ })).toHaveAttribute('title', 'No valves on this system');
+  // Within 14 days: the recording change and the silent pot. The plan versions are older.
+  await expect(history.getByText('Recording paused')).toBeVisible();
+  await expect(history.getByText(/No readings from Pot 53 \(sensor board D30GQN2F\)/)).toBeVisible();
+  await expect(history.getByText('Plan version 2')).toHaveCount(0);
+  await history.getByRole('button', { name: '30 days', exact: true }).click();
+  await expect(history.getByText('Plan version 2')).toBeVisible();
+  await expect(history.getByText('Plan version 1 recorded')).toBeVisible();
+  await expect(history.getByText('Reading gaps · last 7 days')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('walker-history.png'), fullPage: true });
+  // The pot filter narrows the gaps to one pot.
+  await history.getByLabel('Pot').selectOption({ label: 'Pot 51' });
+  await expect(history.getByText(/No readings from Pot 53/)).toHaveCount(0);
+  await expect(history.getByText('Recording paused')).toBeVisible();
+  // More goes back to the traces; Export works from here.
+  await header.locator('.px-more-actions > summary').click();
+  await expect(header.locator('.px-menu-panel').getByRole('link', { name: 'Back to traces' })).toHaveAttribute('href', new RegExp(`view=walker.*study=${studyId}`));
+  await header.locator('.px-more-actions > summary').click();
+  await header.getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export experiment' })).toBeVisible();
+});
+
+test('machine state is shown apart from the study and is never guessed', async ({ page }) => {
+  await open(page, { heartbeat: 'unknown' });
+  await page.goto(`/portal?view=walker&study=${studyId}`);
+  await expect(page.getByText('Walker Pi status unavailable', { exact: true })).toBeVisible();
+  // With the machine's state unknown, nothing is claimed about which pots are reporting.
+  await expect(page.getByText(/pots reporting/)).toHaveCount(0);
+});
+
+test('an offline Walker still opens its study from saved data', async ({ page }) => {
+  await open(page, { heartbeat: 'offline' });
+  await page.goto(`/portal?view=walker&study=${studyId}`);
+  await expect(page.getByText(/^Walker Pi offline since /)).toBeVisible();
+  await expect(page.getByText(/pots reporting/)).toHaveCount(0);
+  await expect(page.locator('.chart-bottom-controls .time-range-labels span').first()).toBeVisible();
+  await page.locator('.px-exp-head .px-toolbar').getByRole('button', { name: 'Export', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Export experiment' })).toBeVisible();
+});
+
+test('New experiment on Walker opens as a page with the standard sections', async ({ page }) => {
+  await open(page);
+  await page.goto('/portal?view=walker-new-experiment');
+  // A page, not a pop-up.
+  await expect(page.getByRole('region', { name: 'New experiment' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '← Home' })).toBeVisible();
+  // Control stays in its place, off: this system has no valves.
+  const types = page.getByRole('group', { name: 'Experiment type' });
+  await expect(types.getByRole('button')).toHaveText(['Control', 'Calibration', 'Observation']);
+  await expect(types.getByRole('button', { name: 'Control' })).toBeDisabled();
+  await expect(types.getByRole('button', { name: 'Control' })).toHaveAttribute('title', 'No valves on this system');
+  await expect(types.getByRole('button', { name: 'Observation' })).toHaveAttribute('aria-pressed', 'true');
+  // Moisture alerts and Autopair keep their standard places, off, each with a short reason.
+  const alerts = page.getByRole('region', { name: 'Moisture alerts' });
+  await expect(alerts.getByText('Not set up on this system')).toBeVisible();
+  await expect(alerts.getByRole('checkbox', { name: 'Monitor pots in this experiment' })).toBeDisabled();
+  await expect(page.getByRole('checkbox', { name: 'Autopair these pots first' })).toBeDisabled();
+  await expect(page.getByText('Calibration is not set up on this system', { exact: true })).toBeVisible();
+  await expect(page.getByText(/controller service on this Pi/)).toHaveCount(0);
+  // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
+  await page.getByLabel('Pot numbers or range').fill('51-52');
+  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
+  await expect(page.getByText('2 selected · 4 available')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pot 51, Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByRole('radio', { name: 'Drought', exact: true }).check();
+  await page.getByLabel('Pot numbers or range').fill('52, 54');
+  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Pot 52, Drought', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('3 selected · 4 available')).toBeVisible();
+  await page.getByLabel('Pot numbers or range').fill('60');
+  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Enter pots from 1 to 54');
+  // Calibration is its own form: the soil calibration section appears, with its reason.
+  await expect(page.getByRole('region', { name: 'Soil calibration worksheet' })).toHaveCount(0);
+  await types.getByRole('button', { name: 'Calibration' }).click();
+  await expect(page.getByRole('region', { name: 'Soil calibration worksheet' }).getByText('Not set up on this system')).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('walker-new-experiment.png'), fullPage: true });
+});
+
+test('Create experiment from More opens the editor over the study, as on Rhee', async ({ page }) => {
+  await open(page);
+  await page.goto(`/portal?view=walker&study=${studyId}`);
+  const header = page.locator('.px-exp-head .px-toolbar');
+  await header.locator('.px-more-actions > summary').click();
+  await header.locator('.px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'New experiment' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'New experiment' }).getByRole('button', { name: 'Close' }).click();
+  await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
+});

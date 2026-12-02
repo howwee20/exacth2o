@@ -769,51 +769,49 @@ export function experimentArchiveDecision({
   role,
   userId,
   activeCommandCount,
+  controllerWatering = false,
 }) {
   const item = record(experiment);
   const source = text(revisionSource, 40);
   const createdBy = text(item.created_by, 80);
   const currentUserId = text(userId, 80);
   const status = text(item.status, 40);
-  const mode = text(item.mode, 40);
   const wateringState = text(item.watering_state, 40);
   const activeCommands = Math.max(0, finiteNumber(activeCommandCount) ?? 0);
 
   if (!createdBy || source === "legacy" || !["manual", "natural_language"].includes(source)) {
     return {
       allowed: false,
-      reason: "Built-in experiments cannot be removed through the assistant.",
+      reason: "Built-in experiment",
     };
   }
   if (role !== "admin" && createdBy !== currentUserId) {
     return {
       allowed: false,
-      reason: "Only the researcher who created this experiment or an administrator can remove it.",
+      reason: "Creator or administrator only",
     };
   }
-  if (mode === "controlled" || wateringState !== "off") {
+  // What matters is whether these pots are being watered now, not the experiment's type: a Control
+  // experiment whose watering is off can be archived.
+  if (wateringState !== "off" || controllerWatering === true) {
     return {
       allowed: false,
-      reason:
-        "This experiment controls irrigation. Review and complete a separate stop or revert plan before removing its tile.",
+      reason: "Watering on · stop it first",
     };
   }
   if (status === "activating" || activeCommands > 0) {
     return {
       allowed: false,
-      reason: "This experiment still has active work. Wait for it to finish before removing it.",
+      reason: "Settings applying",
     };
   }
   if (!["published_sensing", "active", "completed", "activation_failed"].includes(status)) {
     return {
       allowed: false,
-      reason: "This experiment is not in a removable state.",
+      reason: "Already archived",
     };
   }
-  return {
-    allowed: true,
-    reason: "The tile can be removed while its readings and audit history remain saved.",
-  };
+  return { allowed: true, reason: "" };
 }
 
 export function resolveExperimentCatalog(rows, requestedName) {

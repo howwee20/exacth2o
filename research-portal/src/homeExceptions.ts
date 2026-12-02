@@ -1,3 +1,4 @@
+import { countText } from "./countText";
 import { potRangeText } from "./experimentFactors";
 import { experimentIsCompleted } from "./experimentMeasurement";
 import { isObservationOnlyExperiment, type PortalExperiment } from "./experimentRegistry";
@@ -152,7 +153,7 @@ export function homeExceptions(input: HomeExceptionInput): HomeException[] {
         const lastAt = silent.reduce<number | null>((max, pot) => (pot.lastAt != null && (max == null || pot.lastAt > max) ? pot.lastAt : max), null);
         const neverInWindow = silent.every((pot) => pot.lastAt == null);
         const since = neverInWindow ? "in the loaded 72 hours" : `since ${formatTime(lastAt as number)}`;
-        const potText = numbers.length === silent.length ? potRangeText(numbers) : `${silent.length} pots`;
+        const potText = numbers.length === silent.length ? potRangeText(numbers) : countText(silent.length, "pot");
         out.push({
           kind: "missing-observations",
           scope: "experiment",

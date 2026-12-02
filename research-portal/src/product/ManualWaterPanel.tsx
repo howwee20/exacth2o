@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { HoldWaterControl } from "../HoldWaterControl";
-import { boardLabel, ManualWaterClient, outputName, type Destination, type PotRoute, type RouteBook, type ValveOutput } from "../manualWaterApi";
-import { PotRouteFacts, RouteNeeded } from "./FindPotDialog";
+import { boardLabel, ManualWaterClient, outputName, potDestination, type Destination, type PotRoute, type RouteBook, type ValveOutput } from "../manualWaterApi";
+import { PotRouteFacts, RouteNeeded, WateringBlocked } from "./FindPotDialog";
 
 /**
  * Manual water / troubleshooting. Two ways to choose where water goes, one control:
@@ -21,13 +21,17 @@ export function ManualWaterPanel({
   deviceId,
   controllerName,
   initial = null,
+  blocked = null,
 }: {
   open: boolean;
   onClose: () => void;
+  /** The one machine this panel waters: its project and its controller. */
   projectId: string;
   deviceId: string;
   controllerName: string;
   initial?: ManualWaterTarget;
+  /** Short reason no valve may be operated now ("Controller offline"). The pots and outputs stay readable. */
+  blocked?: string | null;
 }) {
   const [requestedMode, setMode] = useState<"pot" | "solenoid">(initial?.mode ?? "pot");
   const [query, setQuery] = useState("");
@@ -138,7 +142,9 @@ export function ManualWaterPanel({
                     <button type="button" className="px-pot-choice" onClick={() => setSelected({ mode: "pot", potNumber: route.pot })}>
                       <b>Pot {route.pot}</b>
                       <span>{route.pairing?.sensorKey ? "Sensor linked" : "No sensor linked"}</span>
-                      <span className="px-route-badge" data-status={route.status}>{potStatusText[route.status]}</span>
+                      {route.status === "ready" && blocked
+                        ? <span className="px-route-badge" data-status="unmapped">{blocked}</span>
+                        : <span className="px-route-badge" data-status={route.status}>{potStatusText[route.status]}</span>}
                     </button>
                   </li>
                 ))}
@@ -146,9 +152,9 @@ export function ManualWaterPanel({
             ) : null}
           </>
         ) : chosenOutput && selected?.mode === "solenoid" ? (
-          <OutputPanel client={client} book={book!} output={chosenOutput} controllerName={controllerName} onBook={setBook} titleId={titleId} />
+          <OutputPanel client={client} book={book!} output={chosenOutput} controllerName={controllerName} onBook={setBook} titleId={titleId} blocked={blocked} />
         ) : selected?.mode === "pot" ? (
-          <PotWaterPanel client={client} book={book} route={chosenPot} potNumber={selected.potNumber} controllerName={controllerName} onBook={setBook} titleId={titleId} />
+          <PotWaterPanel client={client} book={book} route={chosenPot} potNumber={selected.potNumber} controllerName={controllerName} onBook={setBook} titleId={titleId} blocked={blocked} />
         ) : (
           <p className="px-muted">{book ? "That output is not configured on this controller." : "Loading…"}</p>
         )}
@@ -157,7 +163,7 @@ export function ManualWaterPanel({
   );
 }
 
-function OutputPanel({ client, book, output, controllerName, onBook, titleId }: { client: ManualWaterClient; book: RouteBook; output: ValveOutput; controllerName: string; onBook: (book: RouteBook) => void; titleId: string }) {
+function OutputPanel({ client, book, output, controllerName, onBook, titleId, blocked }: { client: ManualWaterClient; book: RouteBook; output: ValveOutput; controllerName: string; onBook: (book: RouteBook) => void; titleId: string; blocked: string | null }) {
   const destination: Destination = { kind: "solenoid", relayAddress: output.relayAddress, channel: output.channel };
   const name = outputName(output);
   return (
@@ -172,7 +178,8 @@ function OutputPanel({ client, book, output, controllerName, onBook, titleId }: 
         <div><dt>Physical pot</dt><dd>{output.pots.length ? `Pot ${output.pots.join(", ")} (confirmed field route)` : output.candidatePots.length ? <span>Pot {output.candidatePots.join(", ")} <span className="px-muted">(recorded, needs a physical check)</span></span> : <span className="px-muted">Unknown: no recorded route uses this output</span>}</dd></div>
         <div><dt>Sensor pairing</dt><dd>{output.pairing ? <span>{output.pairing.name}{output.pairing.sensorKey ? <span className="px-mono px-muted"> · {output.pairing.sensorKey}</span> : null}</span> : output.sharedPairings ? `Shared by ${output.sharedPairings.join(", ")}` : <span className="px-muted">None</span>}</dd></div>
       </dl>
-      <HoldWaterControl key={`out:${output.key}`} client={client} destination={destination} label={name} renewMs={book.renewMs} leaseMs={book.leaseMs} canTakeover={book.canTakeover} />
+      {blocked ? <WateringBlocked reason={blocked} />
+        : <HoldWaterControl key={`out:${output.key}`} client={client} destination={destination} label={name} renewMs={book.renewMs} leaseMs={book.leaseMs} canTakeover={book.canTakeover} />}
       <p className="px-muted px-small">Holding this output does not confirm which pot it waters and does not change any route or pairing. Record a route from the pot's page after watching it water.</p>
       {book.canConfirm ? <OutputLabelForm client={client} output={output} onBook={onBook} /> : null}
     </div>
@@ -209,7 +216,7 @@ function OutputLabelForm({ client, output, onBook }: { client: ManualWaterClient
   );
 }
 
-function PotWaterPanel({ client, book, route, potNumber, controllerName, onBook, titleId }: { client: ManualWaterClient; book: RouteBook | null; route: PotRoute | null; potNumber: number; controllerName: string; onBook: (book: RouteBook) => void; titleId: string }) {
+function PotWaterPanel({ client, book, route, potNumber, controllerName, onBook, titleId, blocked }: { client: ManualWaterClient; book: RouteBook | null; route: PotRoute | null; potNumber: number; controllerName: string; onBook: (book: RouteBook) => void; titleId: string; blocked: string | null }) {
   return (
     <div className="px-pot-panel">
       <header>
@@ -219,8 +226,9 @@ function PotWaterPanel({ client, book, route, potNumber, controllerName, onBook,
       <PotRouteFacts route={route} admin={Boolean(book?.canConfirm)} />
       {!route || !book ? <p className="px-muted px-small">Loading valve routes…</p>
         : route.status === "ready"
-          ? <HoldWaterControl key={`pot:${potNumber}:${route.relayAddress}:${route.channel}`} client={client} destination={{ kind: "pot", potNumber }} label={`Pot ${potNumber}`} renewMs={book.renewMs} leaseMs={book.leaseMs} canTakeover={book.canTakeover} />
-          : <RouteNeeded route={route} canConfirm={book.canConfirm} book={book} client={client} onBook={onBook} />}
+          ? blocked ? <WateringBlocked reason={blocked} />
+            : <HoldWaterControl key={`pot:${potNumber}:${route.relayAddress}:${route.channel}`} client={client} destination={potDestination(potNumber, route)} label={`Pot ${potNumber}`} renewMs={book.renewMs} leaseMs={book.leaseMs} canTakeover={book.canTakeover} />
+          : <RouteNeeded route={route} canConfirm={book.canConfirm} book={book} client={client} onBook={onBook} blocked={blocked} />}
     </div>
   );
 }

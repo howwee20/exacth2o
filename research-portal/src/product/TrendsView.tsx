@@ -1,3 +1,4 @@
+import { countText } from "../countText";
 import { useMemo } from "react";
 import { defaultGrouping, experimentFactors, groupingLabel, potGroups } from "../experimentFactors";
 import { experimentIsCompleted } from "../experimentMeasurement";
@@ -68,7 +69,7 @@ export function TrendsView({
               <PortalLink className="px-wl-name" to={{ view: "experiment", experiment: experiment.id, tab: "pots", pot: null }}>{experiment.name}</PortalLink>
               <span className="px-wl-caps">{groupingLabel(grouping)}</span>
               <span className="px-spacer" />
-              <span className="px-muted px-small">{reporting} of {experiment.pairingNames.length} pots reporting</span>
+              <span className="px-muted px-small">{reporting} of {countText(experiment.pairingNames.length, "pot")} reporting</span>
             </div>
             <div className="px-legend">
               {lines.map((line) => (

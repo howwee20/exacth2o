@@ -11,6 +11,12 @@ import {
 } from "../_shared/machines.mjs";
 import type { Machine } from "../_shared/machines.d.mts";
 import {
+  potHolders,
+  reportedPairings,
+  shownStudyName,
+  studyHolds,
+} from "../_shared/pot-availability.mjs";
+import {
   type Choice,
   clearResponse,
   type Coverage,
@@ -32,6 +38,7 @@ import {
   valveId,
   withDecision,
 } from "./model.ts";
+import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
 type Phase =
   | "baseline"
   | "pulse"
@@ -181,6 +188,15 @@ async function current(m: Machine) {
       m.deviceId,
     )
       .in("status", ["running", "review", "applying", "ready"]).maybeSingle(),
+  ) as Run | null;
+}
+// A finished run of this machine, for reading only. Changing actions never see it: they all
+// work on `current(m)`, which holds open runs alone.
+async function saved(m: Machine, id: unknown) {
+  if (!isRunId(id)) return null;
+  return requireData(
+    await table().select("*").eq("id", id).eq("project_id", m.projectId)
+      .eq("device_id", m.deviceId).in("status", [...SAVED_STATUSES]).maybeSingle(),
   ) as Run | null;
 }
 function liveTrace(r: Run, m: Machine): Trace | null {
@@ -342,7 +358,7 @@ async function sensorInventory(machine: Machine) {
     db.from("device_config_state").select(
       "pairings,sensors,valves,calibrations,config_hash,updated_at",
     ).eq("project_id", project).eq("device_id", device).single(),
-    db.from("experiments").select("id,current_revision_id").eq(
+    db.from("experiments").select("id,name,current_revision_id,visible_to_roles").eq(
       "project_id",
       project,
     ).in("status", [
@@ -376,6 +392,13 @@ async function sensorInventory(machine: Machine) {
       occupiedValves.add(valveId(p));
     }
   }
+  // The same availability rule the portal's pickers use. It also names the study that holds a pot.
+  const holds = studyHolds(active.map((e) => ({
+    id: e.id,
+    name: shownStudyName(e),
+    status: "active",
+    assignments: assignments.filter((a) => a.experiment_id === e.id),
+  })));
   return {
     machine,
     config,
@@ -383,6 +406,7 @@ async function sensorInventory(machine: Machine) {
     occupiedSensors,
     occupiedValves,
     occupiedPots,
+    holds,
   };
 }
 async function inventory(machine: Machine) {
@@ -449,9 +473,21 @@ function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
   for (const choice of setup.pots) {
     const v = route(i.machine.map, choice.pot),
       vk = normalizedValveKey(v.key);
-    if (i.occupiedPots.has(choice.pot) || i.occupiedValves.has(vk)) {
+    const holders = potHolders(
+      choice.pot,
+      i.holds,
+      reportedPairings(i.pairs),
+      i.machine.map,
+    );
+    if (
+      holders.length || i.occupiedPots.has(choice.pot) ||
+      i.occupiedValves.has(vk)
+    ) {
       throw Error(
-        "Pot " + choice.pot + " is reserved by an active experiment.",
+        holders.length
+          ? "Pot " + choice.pot + " is in use by " +
+            holders.map((h: { name: string }) => h.name).join(", ") + "."
+          : "Pot " + choice.pot + " is reserved by an active experiment.",
       );
     }
     const owners = i.pairs.filter((p) =>
@@ -1605,7 +1641,7 @@ Deno.serve(async (req) => {
     if (!device) {
       // Nothing is registered for this project: calibration is simply not available here.
       if (action === "machine") return reply({ machine: null });
-      if (action === "status" || action === "tick") return reply({ run: null });
+      if (action === "status" || action === "tick" || action === "record") return reply({ run: null });
       return reply({
         error: "Calibration is not set up on this system yet.",
       }, 409);
@@ -1617,12 +1653,33 @@ Deno.serve(async (req) => {
       if (!r || r.id !== body.id) return reply({error:"Calibration setup unavailable."},404);
       return reply(await calibrationGraph(r, m));
     }
+    if (action === "record") {
+      // The open run answers as it always does. A finished one answers as a read-only record.
+      if (r && r.id === body.id) {
+        return reply({ run: visible(r, m, user.id, access.role === "admin", true) });
+      }
+      const kept = await saved(m, body.id);
+      if (!kept) return reply({ run: null });
+      const traced = requireData(
+        await db.from("rhee_discovery_traces").select("pot").eq("run_id", kept.id),
+      ) as { pot: number }[];
+      return reply({
+        run: savedRecord(
+          visible(kept, m, user.id)!,
+          kept.updated_at ?? null,
+          traced.map((row) => row.pot),
+        ),
+      });
+    }
     if (action === "trace") {
-      if (!r || r.id !== body.id || !r.setup.pots.some((p) => p.pot === body.pot)) {
+      // A saved trace of a finished run can be read; nothing else about that run is reachable.
+      const open = r && r.id === body.id;
+      const traceRun = open ? r : await saved(m, body.id);
+      if (!traceRun || !traceRun.setup.pots.some((p) => p.pot === body.pot)) {
         return reply({ error: "This pot is unavailable in the current setup." }, 404);
       }
       const record = requireData(await db.from("rhee_discovery_traces").select("trace")
-        .eq("run_id", r.id).eq("pot", body.pot).order("saved_at", {ascending:false}).limit(1));
+        .eq("run_id", traceRun.id).eq("pot", body.pot).order("saved_at", {ascending:false}).limit(1));
       const trace: Trace | null = record[0]?.trace ?? null;
       // Older traces kept no eligible list. The run's own last readings still cover its last pulse.
       const cov = trace?.eligible
@@ -1631,8 +1688,8 @@ Deno.serve(async (req) => {
           // Older traces carry no single-pot flag; their single test was always 10 seconds.
           post: trace.comparisonPasses ?? ((trace.single ?? trace.seconds === 10) ? 4 : 3),
         }, trace.decisions)
-        : trace && trace.command === r.progress.command && r.status !== "running"
-        ? shownCoverage(r)
+        : trace && trace.command === traceRun.progress.command && traceRun.status !== "running"
+        ? shownCoverage(traceRun)
         : null;
       return reply({ trace, coverage: cov });
     }

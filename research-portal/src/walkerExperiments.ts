@@ -49,9 +49,14 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   const series = snapshot.series.filter(item => selected.has(item.source_sensor_id)).map(item => ({
     ...item, points: item.points.filter(point => kept(point.at)),
   }));
+  const recorded = new Map(series.map(item => [item.source_sensor_id, item.points]));
   const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(sensor => {
-    if (sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start) return sensor;
-    return { ...sensor, latest_reading_at: null, latest_calibrated_value: null, live_point_count: 0 };
+    if (sensor.latest_reading_at && kept(sensor.latest_reading_at)) return sensor;
+    // The sensor's newest reading is outside the study's record (paused, stopped or completed):
+    // the study's own newest reading stands, so a paused study never shows a live time as its own.
+    const last = sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start ? recorded.get(sensor.source_sensor_id)?.at(-1) : undefined;
+    return last ? { ...sensor, latest_reading_at: last.at, latest_calibrated_value: last.average }
+      : { ...sensor, latest_reading_at: null, latest_calibrated_value: null, live_point_count: 0 };
   });
   const latest = sensors.reduce<string | null>((at, sensor) =>
     sensor.latest_reading_at && (!at || Date.parse(sensor.latest_reading_at) > Date.parse(at)) ? sensor.latest_reading_at : at, null);

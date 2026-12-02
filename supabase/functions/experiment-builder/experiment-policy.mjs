@@ -1,3 +1,4 @@
+import { selectionConflicts } from "../_shared/pot-availability.mjs";
 export const experimentDraftSchema = {
   type: "object",
   additionalProperties: false,
@@ -213,52 +214,26 @@ export function controllerCommandChannelIssue(
   return null;
 }
 
+// The shared availability rule, applied again on submit. A running study holds a pot through its
+// pairing name, its sensor and its valve, so an older pairing name on the same valve is refused too.
 export function activeExperimentAssignmentConflicts(
   experiments,
   selectedPairingNames,
   excludedExperimentId = "",
+  inventory = [],
 ) {
-  const selected = new Set(
-    Array.isArray(selectedPairingNames)
-      ? selectedPairingNames.filter((value) => typeof value === "string")
-      : [],
-  );
-  const occupyingStatuses = new Set([
-    "published_sensing",
-    "activating",
-    "active",
-    "activation_failed",
-  ]);
-  const conflicts = [];
+  return selectionConflicts({
+    studies: Array.isArray(experiments) ? experiments : [],
+    pairings: Array.isArray(inventory) ? inventory : [],
+    selectedNames: selectedPairingNames,
+    exceptStudyId: excludedExperimentId,
+  });
+}
 
-  for (const rawExperiment of Array.isArray(experiments) ? experiments : []) {
-    const experiment = record(rawExperiment);
-    const experimentId = text(experiment.id, 80);
-    const experimentName = text(experiment.name, 120) || "another active experiment";
-    const status = text(experiment.status, 40);
-    if (
-      !experimentId ||
-      experimentId === excludedExperimentId ||
-      !occupyingStatuses.has(status)
-    ) continue;
-
-    const pairingNames = Array.isArray(experiment.pairing_names)
-      ? experiment.pairing_names
-      : [];
-    for (const pairingName of pairingNames) {
-      if (typeof pairingName !== "string" || !selected.has(pairingName)) continue;
-      conflicts.push({
-        pairing_name: pairingName,
-        experiment_id: experimentId,
-        experiment_name: experimentName,
-      });
-    }
-  }
-
-  return conflicts.sort((left, right) =>
-    left.pairing_name.localeCompare(right.pairing_name) ||
-    left.experiment_name.localeCompare(right.experiment_name)
-  );
+/** One short line for the first refusal: "Pot 49 is in use by QA study." */
+export function occupancyRefusal(conflict, inventory = []) {
+  const pot = inventory.find((item) => item.name === conflict.pairing_name)?.pot_number;
+  return `${Number.isInteger(pot) ? `Pot ${pot}` : conflict.pairing_name} is in use by ${conflict.experiment_name}.`;
 }
 
 export function safeInventoryForModel(inventory) {
@@ -542,6 +517,7 @@ export function systemInstructions() {
     "Use controlled mode when the researcher requests target moisture or watering.",
     "Use observation mode when watering must be disabled while sensing continues.",
     "For a fake, practice, demo, or test experiment, use observation mode, select only pairings that are already sensing only, and preserve their current measurement interval. If the requested pots are currently watered, ask the researcher to choose sensing-only pots instead of changing them.",
+    "An experiment's name never makes it a practice experiment: \"Calibration Test\" is a real experiment unless the researcher asks for a practice run.",
     "For controlled assignments, provide watering_enabled, target_vwc_percent from 0 to 80, valve_open_seconds from 1 to 120, and measurement_interval_minutes from 0.5 to 60.",
     "For observation assignments, set watering_enabled false and target_vwc_percent and valve_open_seconds null.",
     "Use current inventory settings when the researcher does not specify a controller setting.",

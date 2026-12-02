@@ -2,13 +2,12 @@ import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { preloadEndMarker as endMarker, preloadStartMarker as startMarker, withFontLinks } from "./portal-entry.mjs";
 
 const scriptsDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot = path.resolve(scriptsDirectory, "../..");
 const generatedEntryPath = path.join(repositoryRoot, "portal-app/index.html");
 const deployedEntryPath = path.join(repositoryRoot, "portal.html");
-const startMarker = "    <!-- portal-modulepreloads:start -->";
-const endMarker = "    <!-- portal-modulepreloads:end -->";
 
 const [generatedEntry, deployedEntry, portalStyles] = await Promise.all([
   readFile(generatedEntryPath, "utf8"),
@@ -37,13 +36,16 @@ if (!markerPattern.test(deployedEntry)) {
   throw new Error("portal.html is missing the generated modulepreload marker block.");
 }
 
+// Vite writes the font links into portal-app/index.html only; the deployed wrapper needs them too.
+const entryWithFonts = withFontLinks(deployedEntry, generatedEntry);
+
 const assetVersion = createHash("sha256")
   .update(entryScript)
   .update(portalStyles)
   .digest("hex")
   .slice(0, 16);
 
-let nextEntry = deployedEntry.replace(
+let nextEntry = entryWithFonts.replace(
   markerPattern,
   [startMarker, ...modulePreloads, endMarker].join("\n"),
 );

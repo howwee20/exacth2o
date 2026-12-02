@@ -92,6 +92,12 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         data = url.searchParams.has('active') ? null : [];
       } else if (url.pathname === '/rest/v1/rpc/walker_observation_team') {
         data = [{email:account.email, role:'admin'}, {email:'walker-researcher@example.invalid', role:'researcher'}];
+      } else if (url.pathname === '/rest/v1/rpc/portal_study_owners') {
+        // Owners are matched on the study's database id. The completed study has none on record.
+        data = route.request().postDataJSON()?.requested_project_id === mainProject
+          ? [{ study_id: 'pan', owner_email: 'pan@example.invalid', visible_to_roles: ['admin', 'researcher'] }, { study_id: 'completed', owner_email: null, visible_to_roles: ['admin'] }] : [];
+      } else if (url.pathname === '/rest/v1/rpc/walker_study_owners') {
+        data = [{ study_id: 'walker-current', owner_email: 'walker-researcher@example.invalid' }, { study_id: 'walker-previous', owner_email: account.email }];
       } else if (url.pathname === '/rest/v1/rpc/portal_team_snapshot') {
         const requested = route.request().postDataJSON()?.requested_project_id;
         data = {members:[{email:account.email,role:'admin',access_scope:'project'},
@@ -189,9 +195,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
-    await expect(graph.getByRole('button', { name: 'Person walker-researcher@example.invalid, Researcher · 1 system' })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^Person walker-researcher@example.invalid, Researcher · 1 system/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toBeVisible();
-    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system$/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system · owns 1$/ })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
     const dot = graph.getByRole('button', { name: /^System Rhee Lab/ });
     const before = await dot.boundingBox();
@@ -222,6 +228,15 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     const walkerFile = graph.getByRole('complementary', { name: 'System Walker Pi' });
     await expect(walkerFile.getByRole('button', { name: 'walker-researcher@example.invalid', exact: true })).toBeVisible();
     await expect(walkerFile.getByRole('button', { name: account.email, exact: true })).toBeVisible();
+    // A person is linked to the studies they own: by the owner on record, not by a name or by system access.
+    await graph.getByRole('button', { name: /^Experiment Huiqiao Pan experiment/ }).click();
+    const study = graph.getByRole('complementary', { name: 'Experiment Huiqiao Pan experiment' });
+    await expect(study.locator('li').filter({ hasText: 'Owner' }).getByRole('button', { name: 'pan@example.invalid', exact: true })).toBeVisible();
+    await expect(study.getByRole('button', { name: account.email, exact: true })).toHaveCount(0);
+    await study.getByRole('button', { name: 'pan@example.invalid', exact: true }).click();
+    const owner = graph.getByRole('complementary', { name: 'Person pan@example.invalid' });
+    await expect(owner.locator('li').filter({ hasText: 'Owns' }).getByRole('button', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
+    await expect(graph.locator('path.ag-link.is-owner')).toHaveCount(3);
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await expect(page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true })).toBeVisible();
     const rheeCreation = page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true });
@@ -289,14 +304,16 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.screenshot({ path: test.info().outputPath('new-experiment-desktop.png'), fullPage: true });
     await page.getByRole('link', { name: /Home/ }).click();
 
+    // New experiment opens as a page on Walker, as it does on Rhee and the testbed.
     await page.getByRole('link', { name: 'New experiment on Walker Pi', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: 'New experiment', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'New experiment', exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByLabel('Experiment name')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Create experiment', exact: true })).toBeDisabled();
     await page.reload();
-    await expect(page.getByRole('dialog', { name: 'New experiment', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'New experiment', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await page.getByRole('link', { name: /Home/ }).click();
+    await expect(page.getByRole('link', { name: 'New experiment on Walker Pi', exact: true })).toBeVisible();
 
     await rhee.click();
     await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
@@ -305,7 +322,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('button', { name: 'Edit experiment', exact: true }).click();
     const curveInUse = page.getByRole('region', { name: 'Experiment soil calibration' });
     await expect(curveInUse.getByText(legacyCurve, { exact: true })).toBeVisible();
-    await expect(curveInUse).toContainText('Plan revision 9: 1/1 pots · Controller report: 1/1 pots');
+    await expect(curveInUse).toContainText('Plan revision 9: 1/1 pot · Controller report: 1/1 pot');
     await curveInUse.getByText('Pot assignments and equation').click();
     await expect(curveInUse).toContainText('VWC = 100.68 − 0.1289x + 0.00004x²');
     await expect(curveInUse).toContainText('No matching bench worksheet');
@@ -341,11 +358,13 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('button', { name: 'Overlay', exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Watering', exact: true }).click();
     await expect(page.getByLabel('Watering activity chart')).toBeVisible();
-    await expect(page.getByText('Walker Pi supplies moisture readings only. Watering history is unavailable for this machine.')).toBeVisible();
+    // The standard watering view, at zero openings, with one short label.
+    await expect(page.getByRole('region', { name: 'Watering activity', exact: true }).getByText('Openings in range')).toBeVisible();
+    await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('walker-watering-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'VWC', exact: true }).click();
     await page.locator('.px-more-actions > summary').click();
-    await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
+    await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByLabel('Walker VWC observation chart')).toBeVisible();
     await page.getByRole('link', { name: /Home/ }).click();

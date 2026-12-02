@@ -2,7 +2,7 @@
   "embedded": {
     "App.tsx": {
       "count": 7,
-      "sha256": "cf63ee352f21195132a96183fd90fb178302c0e6a22d1117f630d402464c4f35"
+      "sha256": "57be5b3e16917edad6b127265ef7ec012726d8127d4bb9c2d9770e29e33d382e"
     },
     "useControllerCommands.ts": {
       "count": 2,
@@ -36,7 +36,7 @@
   "standalone": {
     "App.tsx": {
       "count": 7,
-      "sha256": "cf63ee352f21195132a96183fd90fb178302c0e6a22d1117f630d402464c4f35"
+      "sha256": "57be5b3e16917edad6b127265ef7ec012726d8127d4bb9c2d9770e29e33d382e"
     },
     "useControllerCommands.ts": {
       "count": 2,

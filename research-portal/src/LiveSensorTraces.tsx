@@ -1,3 +1,5 @@
+import { fixed } from "./countText";
+import { vwcText } from "./readingQuality";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { SensorCanvasChart } from "./charts/SensorCanvasChart";
@@ -204,7 +206,7 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
                       onClick={()=>setGroup(group.map(s=>s.name),!allVisible)}><span /></button></div>
                   <div>{group.map(s=>{
                     const on=visible.has(s.name), latest=s.points.at(-1);
-                    const reading=latest ? latest.value.toFixed(raw?1:2)+(raw?"":"%") : "—";
+                    const reading=latest ? (raw?fixed(latest.value,1):vwcText(latest.value,2)+"%") : "—";
                     return <button key={s.name} type="button" className={`pot-toggle ${on ? "is-on" : ""} ${activeSensor===s.name ? "is-selected-pot" : ""}`} aria-pressed={on}
                       aria-label={`${s.name}, ${latest ? reading+" "+(raw?"counts":"VWC") : "no reading"}`} title={latest ? clock(latest.timestampMs) : "No reading"}
                       onClick={()=>{setGroup([s.name],!on);setSelected(on?null:s.name);}}>

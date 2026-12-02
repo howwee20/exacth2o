@@ -20,6 +20,7 @@
 .ag-link { fill: none; stroke-width: 1.5; stroke-opacity: .45; stroke-dasharray: 5 5; transition: stroke-opacity 120ms ease; }
 .ag-link.is-admin { stroke-dasharray: none; }
 .ag-link.is-runs { stroke-width: 2; stroke-dasharray: none; stroke-opacity: .6; }
+.ag-link.is-owner { stroke-width: 1.75; stroke-dasharray: 1.5 5; stroke-linecap: round; stroke-opacity: .7; }
 .ag-link.is-lit { stroke-opacity: 1; stroke-width: 2.25; }
 .ag-link.is-dim { stroke-opacity: .1; }
 
@@ -57,6 +58,7 @@
 .ag-key li { display: inline-flex; align-items: center; gap: 7px; }
 .ag-key i { display: inline-block; width: 24px; border-top: 1.5px dashed #7d8a83; }
 .ag-key i.is-admin { border-top-style: solid; }
+.ag-key i.is-owner { border-top: 2px dotted #7d8a83; }
 .ag-key i.is-runs { border-top: 2px solid #7d8a83; }
 @media (max-width: 900px) {
   .ag-body.has-file { grid-template-columns: minmax(0, 1fr); }

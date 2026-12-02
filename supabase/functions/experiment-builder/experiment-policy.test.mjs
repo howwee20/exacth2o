@@ -6,6 +6,7 @@ import {
   controllerCommandChannelIssue,
   inventoryFromDeviceConfig,
   normalizeDraft,
+  occupancyRefusal,
   responseOutputText,
   safeInventoryForModel,
   validateDraft,
@@ -73,6 +74,37 @@ test("active experiment assignments block accidental pot overlap", () => {
       experiment_name: "Other trial",
     }],
   );
+});
+
+test("submit refuses a pot another study took while this tab was open, and names that study", () => {
+  const inventory = [
+    { name: "Zone2-Pot49", pot_number: 49, sensor_key: "D30GQN2D:x", valve_key: "0x20:1" },
+    { name: "Huiqiao-Zone3-Pot66", pot_number: 66, sensor_key: "D30GQN2E:P", valve_key: "0x20:18" },
+    { name: "Zone3-Pot66", pot_number: 66, sensor_key: "D30GQN2D:R", valve_key: "0x20:18" },
+  ];
+  const taken = [{
+    id: "00000000-0000-4000-8000-000000000049",
+    name: "QA Dec 2 Rhee lifecycle",
+    status: "published_sensing",
+    pairing_names: ["Zone2-Pot49"],
+    assignments: [{ pairing_name: "Zone2-Pot49", pot_number: 49, sensor_key_snapshot: "D30GQN2D:x", valve_key_snapshot: "0x20:1" }],
+  }, {
+    id: "00000000-0000-4000-8000-000000000066",
+    name: "Huiqiao Pan experiment",
+    status: "active",
+    pairing_names: ["Huiqiao-Zone3-Pot66"],
+    assignments: [{ pairing_name: "Huiqiao-Zone3-Pot66", pot_number: 66, sensor_key_snapshot: "D30GQN2E:P", valve_key_snapshot: "0x20:18" }],
+  }];
+  // The stale tab still shows pot 49 as free and submits it.
+  const stale = activeExperimentAssignmentConflicts(taken, ["Zone2-Pot49"], "", inventory);
+  assert.equal(stale.length, 1);
+  assert.equal(occupancyRefusal(stale[0], inventory), "Pot 49 is in use by QA Dec 2 Rhee lifecycle.");
+  // An older pairing name on Pan's valve is Pan's pot.
+  const alias = activeExperimentAssignmentConflicts(taken, ["Zone3-Pot66"], "", inventory);
+  assert.deepEqual(alias.map((item) => item.experiment_name), ["Huiqiao Pan experiment"]);
+  // Pan editing itself keeps its own pots; once the QA study completes, pot 49 is free again.
+  assert.deepEqual(activeExperimentAssignmentConflicts(taken, ["Huiqiao-Zone3-Pot66"], taken[1].id, inventory), []);
+  assert.deepEqual(activeExperimentAssignmentConflicts([{ ...taken[0], status: "completed" }], ["Zone2-Pot49"], "", inventory), []);
 });
 
 test("controlled experiments require an authorized, non-quarantined command channel", () => {

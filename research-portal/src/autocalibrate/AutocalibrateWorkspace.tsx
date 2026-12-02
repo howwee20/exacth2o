@@ -1,3 +1,4 @@
+import { countText } from "../countText";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Download, Play } from "lucide-react";
 import { configForSelection, hardLimits } from "../commissioning/orchestrator";
@@ -27,7 +28,8 @@ import { autocalRunStore, useAutocalRun } from "./runStore";
 import { QuickRunSetup } from "./QuickRunSetup";
 import { SimpleResults } from "./SimpleResults";
 import { SelectPots } from "./SelectPots";
-import { buildSelectedPots, confirmedReferences, potAvailability, pruneSelection, readingLookbackMs } from "./selection";
+import { autopairBlockReason, buildSelectedPots, confirmedReferences, potAvailability, pruneSelection, readingLookbackMs } from "./selection";
+import { experimentPotHolds } from "../experimentRegistry";
 import {
   emptyRecord,
   parseRecord,
@@ -250,14 +252,17 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   // Readings checked more than ten minutes ago say nothing about the sensors now: a failed
   // or old check shows as "not checked", never as silent sensors.
   const readingsCurrent = readingsCheckedAt != null && nowMs - readingsCheckedAt < 10 * 60_000 ? lastReadingAt : null;
+  // AutoPair opens valves and can re-pair a pot, so it never takes a pot a running study holds:
+  // the same availability rule as study setup, with no study exempt. The server refuses it again.
+  const holds = useMemo(() => experimentPotHolds(props.experiments), [props.experiments]);
   const availability = useMemo(() => {
     const result = potAvailability({ pairings, lastReadingAt: readingsCurrent, nowMs, heldBack });
-    if (fieldMap) for (const pairing of pairings) {
-      const reason = fieldSelectionBlockReason([pairing], fieldMap);
+    for (const pairing of pairings) {
+      const reason = autopairBlockReason(pairing, pairings, holds, fieldMap);
       if (reason) result.set(pairing.name, {...result.get(pairing.name)!, available: false, reason});
     }
     return result;
-  }, [pairings, readingsCurrent, nowMs, heldBack, fieldMap]);
+  }, [pairings, readingsCurrent, nowMs, heldBack, fieldMap, holds]);
   const confirmedNames = useMemo(() => confirmedReferences(pairings, bindings), [pairings, bindings]);
 
   // Experiment settings start with that experiment's pots selected.
@@ -426,7 +431,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
             Select pots, then run. Each clear valve-to-sensor match is recorded as it is measured.
           </p> : null}
         </div>
-        {session ? <StatusChip tone="info">Session {session.run_id.slice(-8)} · {session.pot_count} pots</StatusChip> : null}
+        {session ? <StatusChip tone="info">Session {session.run_id.slice(-8)} · {countText(session.pot_count, "pot")}</StatusChip> : null}
       </header>
       <ol className="ac-stepper" aria-label="Autopair steps" style={direct && !advanced ? { display: "none" } : undefined}>
         {shownSteps.map((item, index) => {
@@ -467,7 +472,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
         <section className="settings-card ac-step" aria-labelledby="ac-direct-title">
           <h3 id="ac-direct-title">Autopair {directReady.length} {directReady.length === 1 ? "pot" : "pots"}?</h3>
           {directChecking ? <p role="status">Checking the selected pots…</p> : <>
-            <p>Opens {directReady.length} real valves, one at a time, for {configForSelection(Math.max(1, directReady.length)).pulseSeconds} seconds each. Automatic watering pauses during the test.</p>
+            <p>Opens {countText(directReady.length, "real valve")}, one at a time, for {configForSelection(Math.max(1, directReady.length)).pulseSeconds} seconds each. Automatic watering pauses during the test.</p>
             <p className="settings-muted">Keep this tab open and stay at the bench.</p>
           </>}
           {!directChecking && directSkipped.length ? <p className="ac-notice">Skipped, not ready: {directSkipped.map((name) => {
@@ -525,7 +530,8 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
               : stage === "restore" ? <RestoreStep ctx={ctx} compact={!advanced} onBack={restoreView && session?.status !== "restoring" ? () => setRestoreView(false) : null} />
                 : null}
 
-      <ManualWaterPanel open={manual != null} onClose={() => setManual(null)} projectId={projectId} deviceId={deviceId} controllerName="Controller" initial={manual} />
+      <ManualWaterPanel open={manual != null} onClose={() => setManual(null)} projectId={projectId} deviceId={deviceId} controllerName="Controller" initial={manual}
+        blocked={props.controllerOnline ? null : "Controller offline"} />
     </div>
   );
 }

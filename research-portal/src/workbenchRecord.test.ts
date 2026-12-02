@@ -188,6 +188,29 @@ describe("record lane", () => {
     expect(second?.pots.sort()).toEqual(["Zone1-Pot1", "Zone1-Pot2"]);
   });
 
+  it("titles a plan sent to the controller by what it did to watering, and keeps every event", () => {
+    const audit = (id: string, event_type: string, plan_id: string | null, command_count?: number) => ({ id, event_type, revision_id: "r1", details: { ...(plan_id ? { plan_id } : {}), ...(command_count == null ? {} : { command_count }) }, created_at: `2026-12-01T2${id.slice(-1)}:00:00Z`, actor_id: null });
+    const revision = [{ id: "r1", version: 1, source: "manual", created_at: "2026-12-01T19:00:00Z", created_by: null }];
+    const audits = [audit("a1", "activation_requested", "off-1", 3), audit("a2", "activation_succeeded", "off-1"), audit("a3", "activation_requested", "off-2", 1), audit("a4", "activation_requested", "on-1", 4), audit("a5", "activation_succeeded", "on-1"), audit("a6", "activation_requested", "unread", 0), audit("a7", "activation_failed", null)];
+    const plans = [{ id: "off-1", final_watering_state: "off" }, { id: "off-2", final_watering_state: "off" }, { id: "on-1", final_watering_state: "controller_managed" }];
+    const titles = planItems(revision, audits, rows("r1", [{}]), plans).filter((item) => item.id.startsWith("audit:")).map((item) => item.title);
+    // A study whose watering is off never reads as a watering request, and both saves stay listed.
+    expect(titles).toEqual([
+      "Plan sent to controller · watering off", "Controller applied plan · watering off", "Plan sent to controller · watering off",
+      "Watering activation requested", "Watering activated on the controller",
+      "Plan sent to controller", "Controller plan failed",
+    ]);
+    const details = planItems(revision, audits, rows("r1", [{}]), plans).filter((item) => item.id.startsWith("audit:")).map((item) => item.detail);
+    expect(details.slice(0, 4)).toEqual(["3 controller commands", undefined, "1 controller command", "4 controller commands"]);
+    expect(details[5]).toBe("0 controller commands");
+    // Without the plan states nothing claims watering either way.
+    expect(planItems(revision, audits, rows("r1", [{}])).filter((item) => item.id.startsWith("audit:")).map((item) => item.title)).toEqual([
+      "Plan sent to controller", "Controller applied plan", "Plan sent to controller", "Plan sent to controller", "Controller applied plan", "Plan sent to controller", "Controller plan failed",
+    ]);
+    expect(planItems(revision, audits, rows("r1", [{}]), plans).find((item) => item.id === "audit:a7")?.status).toBe("failed");
+    expect(planItems(revision, [], rows("r1", [{}]))[0].detail).toBe("1 pot in the plan");
+  });
+
   it("keeps when a command was requested apart from when the controller confirmed it", () => {
     const base: CommandRow = { id: "c", command_type: "apply_calibration", payload: { calibration_name: "Substrate v2", pairing_names: ["Zone1-Pot1", "Zone9-Pot99"] }, status: "succeeded", requested_at: "2026-10-06T09:10:00Z", confirmed_at: null, started_at: null, completed_at: "2026-10-06T09:14:00Z", error: null, experiment_id: null, requested_by: null };
     const [calibration] = settingsItems([base], ["Zone1-Pot1"], "e-1");

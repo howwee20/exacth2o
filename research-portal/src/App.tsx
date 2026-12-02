@@ -22,8 +22,10 @@ import { filterSeriesByTime,timeBoundsForSeries } from "./charts/chartGeometry";
 import { chartSeries } from "./charts/chartSeries";
 import { useExpandedGraph } from "./charts/useExpandedGraph";
 import { trackedCommandProgress } from "./commandLifecycle";
-import { loadArchivedExperiment, loadPortalExperimentCatalog, setExperimentRecording } from "./experimentClient";
-import { recordingLine } from "./recording";
+import { loadArchivedExperiment, loadPortalExperimentCatalog, setExperimentRecording, type WateringAction } from "./experimentClient";
+import { stateLabels, stateLine, studyState, type LifecycleChoice } from "./experimentState";
+import { LifecycleMenuItems, WateringButton } from "./product/LifecycleMenu";
+import { ProjectArchive } from "./product/MachineArchive";
 import { levelLabel } from "./experimentFactors";
 import { experimentIsCompleted,orderHomeExperiments,pairingTargetText,targetLinesForPairings } from "./experimentMeasurement";
 import { experimentGraphGroups,experimentSidebarGroups,experimentSplitGroups } from "./experimentPresentation";
@@ -40,6 +42,7 @@ import { hasExperimentSettingsAccess,hasProjectDataReadAccess,hasSalesSupportAcc
 import { fullTimeWindow,rememberEmailKey } from "./portalConstants";
 import { type DataMode,rollingExperimentHistoryMs,visibleExperimentPairings } from "./portalData";
 import { errorMessage,freshControllerState,runtimeStateIsFresh } from "./portalFormat";
+import { countText } from "./countText";
 import { orderedPairings,plantGroupForPairing,treatmentForPairing } from "./portalPresentation";
 import { navigatePortal,type PortalRoute,settingsSectionFromSearch,usePortalQueryValue,usePortalRoute } from "./portalRoute";
 import { portalSystemName } from "./portalProjectContext";
@@ -50,6 +53,8 @@ import { DirectExperiment } from './product/DirectExperiment';
 import { ExperimentNotFound,ExperimentPage } from "./product/ExperimentPage";
 import { ExperimentPotGroups } from "./product/ExperimentPotGroups";
 import { FindPotDialog } from "./product/FindPotDialog";
+import { WalkerFindPot } from "./walker/WalkerFindPot";
+import { machineWatering } from "./machineScope";
 import type { ManualWaterTarget } from "./product/ManualWaterPanel";
 import { PortalLink } from "./product/PortalLink";
 import { PotInspector } from './product/PotInspector';
@@ -87,6 +92,7 @@ const PortalSettingsPanel = lazyFeature(loadSettingsPanel);
 const AutocalibratePage = lazyFeature(() => import("./autocalibrate/AutocalibratePage").then((module) => ({ default: module.AutocalibratePage })));
 const AutocalibrateWorkspace = lazyFeature(() => import("./autocalibrate/AutocalibrateWorkspace").then((module) => ({ default: module.AutocalibrateWorkspace })));
 const ArchiveExperimentDialog = lazyFeature(() => import("./product/ArchiveExperimentDialog").then((module) => ({ default: module.ArchiveExperimentDialog })));
+const WateringReviewDialog = lazyFeature(() => import("./product/WateringReviewDialog").then((module) => ({ default: module.WateringReviewDialog })));
 const BenchCalibration = lazyFeature(() => import("./benchCalibration/BenchCalibration").then(module => ({default: module.BenchCalibration})));
 const ExperimentBuilder = lazyFeature(() => import("./ExperimentBuilder").then((module) => ({ default: module.ExperimentBuilder })));
 const AccessGraph = lazyFeature(() => import("./product/AccessGraph").then((module) => ({ default: module.AccessGraph })));
@@ -182,10 +188,14 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   // whether it was opened by a click, Back/Forward or a copied link.
   const [uiExperimentId, setUiExperimentId] = useState<ExperimentId>(selectedExperimentId);
   const [experimentCatalog, setExperimentCatalog] = useState<PortalExperiment[]>([]);
+  // True once the catalog has been read, so a system whose only experiments are archived can still open them.
+  const [experimentCatalogRead, setExperimentCatalogRead] = useState(false);
   const [experimentBuilderOpen, setExperimentBuilderOpen] = useState(false);
   const [archivingExperiment, setArchivingExperiment] = useState<PortalExperiment | null>(null);
   const [lifecycleAction, setLifecycleAction] = useState<"archive" | "complete" | "stop" | "restore">("archive");
   const [recordingError, setRecordingError] = useState<string | null>(null);
+  // A watering change under review: Start or Stop automatic watering, Pause, Resume or Stop.
+  const [wateringChange, setWateringChange] = useState<{ experiment: PortalExperiment; action: WateringAction } | null>(null);
   const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
@@ -240,14 +250,14 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const addressedExperiment = route.view === "experiment" ? route.experiment : null;
   const archiveProjectId = portalAccess?.projectId ?? "";
   useEffect(() => {
-    if (!addressedExperiment || !archiveProjectId || !experimentCatalog.length || experimentCatalog.some(item => item.id === addressedExperiment)) {
+    if (!addressedExperiment || !archiveProjectId || !experimentCatalogRead || experimentCatalog.some(item => item.id === addressedExperiment)) {
       setArchivedExperiment(null);
       return;
     }
     let active = true;
     void loadArchivedExperiment(archiveProjectId, addressedExperiment).then(found => { if (active) setArchivedExperiment(found); });
     return () => { active = false; };
-  }, [addressedExperiment, archiveProjectId, experimentCatalog]);
+  }, [addressedExperiment, archiveProjectId, experimentCatalog, experimentCatalogRead]);
   const availableExperiments = useMemo(
     () => deduplicateExperimentCatalog(archivedExperiment ? [...experimentCatalog, archivedExperiment] : experimentCatalog),
     [experimentCatalog, archivedExperiment],
@@ -505,6 +515,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       const catalog = await loadPortalExperimentCatalog(activeProjectId);
       if (scope !== scopeKeyRef.current) return;
       setExperimentCatalog(catalog);
+      setExperimentCatalogRead(true);
       setExperimentCatalogError(null);
     } catch (nextError) {
       if (scope !== scopeKeyRef.current) return;
@@ -522,10 +533,20 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       setRecordingError(`Recording was not ${action === "pause" ? "paused" : "resumed"}. ${errorMessage(nextError)}`);
     }
   };
+  // Pause, Resume and Stop change watering, so they are reviewed first. The recording-only actions keep their own names.
+  const chooseLifecycle = (experiment: PortalExperiment, choice: LifecycleChoice) => {
+    if (choice === "pause" || choice === "resume" || choice === "stop") setWateringChange({ experiment, action: choice });
+    else if (choice === "pause_recording" || choice === "resume_recording") void changeRecording(experiment, choice === "pause_recording" ? "pause" : "resume");
+    else { setLifecycleAction(choice === "stop_recording" ? "stop" : choice); setArchivingExperiment(experiment); }
+  };
+  // While the controller is taking new settings the experiments are re-read, so the watering state settles by itself.
+  const settingsApplying = experimentCatalog.some(item => item.status === "activating");
   useEffect(()=>{
-    if(route.view!=="home" || !sessionReady || !canReadProjectData) return;
-    return scheduleVisiblePolling(loadExperimentCatalog,30_000);
-  },[route.view,sessionReady,canReadProjectData,loadExperimentCatalog]);
+    if((route.view!=="home" && route.view!=="autocalibrate" && !settingsApplying) || !sessionReady || !canReadProjectData) return;
+    // The Autopair page takes its pot locks from the saved studies: read them as it opens, then keep them current.
+    if(route.view==="autocalibrate") void loadExperimentCatalog();
+    return scheduleVisiblePolling(loadExperimentCatalog,settingsApplying ? 5_000 : 30_000);
+  },[route.view,sessionReady,canReadProjectData,loadExperimentCatalog,settingsApplying]);
 
   const expirePortalSession = useCallback(() => {
     setError(null);
@@ -859,6 +880,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       deviceId={activeDeviceId || null}
       pairings={visibleExperimentPairings(data.pairings)}
       experiments={availableExperiments}
+      experimentsUnavailable={Boolean(experimentCatalogError)}
+      refreshExperiments={loadExperimentCatalog}
       refreshInventory={loadDeviceSyncState}
       inventoryUpdatedAt={configState?.updated_at ?? null}
       config={configState?.project_id === activeProjectId && configState.device_id === activeDeviceId ? configState : null}
@@ -1117,13 +1140,21 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     </>}</DirectExperiment>
   );
 
-  const manualWaterAvailable = Boolean(canUseExperimentSettings && activeProjectId && activeDeviceId);
+  // Valve controls belong to the machine on screen: its own controller, and only while it has valves and is online.
+  const machineName = portalSystemName(activeProjectId, portalAccess.projectName);
+  const watering = machineWatering({
+    canOperate: canUseExperimentSettings, projectId: activeProjectId, deviceId: activeDeviceId, config: configState,
+    presence: presence ? presence.status : lastGoodCheckAt != null ? "never" : null,
+  });
+  const manualWaterAvailable = watering.offered;
+  // Pan's experiment header offers automatic watering only.
+  const showManualWaterInHeader = manualWaterAvailable && routeExperiment?.databaseId !== "fc188542-e070-48a2-8da4-57fea6ef3130";
   const openManualWater = (potNumber: number | null) => {
     setManualWaterTarget(potNumber != null ? { mode: "pot", potNumber } : null);
     setManualWaterOpen(true);
   };
-  const manualWaterPanel = manualWaterAvailable && manualWaterOpen
-    ? <FeatureBoundary name="Manual water" fallback={null}><ManualWaterPanel open onClose={() => setManualWaterOpen(false)} projectId={activeProjectId} deviceId={activeDeviceId} controllerName="Controller" initial={manualWaterTarget} /></FeatureBoundary>
+  const manualWaterPanel = manualWaterAvailable && manualWaterOpen && !walkerPage
+    ? <FeatureBoundary name="Manual water" fallback={null}><ManualWaterPanel open onClose={() => setManualWaterOpen(false)} projectId={activeProjectId} deviceId={activeDeviceId} controllerName={machineName} initial={manualWaterTarget} blocked={watering.blocked} /></FeatureBoundary>
     : null;
   const openAutocalibrate = () => {
     setSettingsOpen(false);
@@ -1169,9 +1200,13 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     /></FeatureBoundary>
   ) : null;
 
-  const findPotDialog = (
+  // Find pot searches the machine on screen. On Walker Pi that is Walker's own sensors, never this project's pots or valves.
+  const findPotDialog = walkerPage ? (
+    <WalkerFindPot open={findPotOpen} onClose={() => setFindPotOpen(false)} userId={portalAccess.userId} />
+  ) : (
     <FindPotDialog
-      manualControl={canUseExperimentSettings && activeProjectId && activeDeviceId ? {projectId: activeProjectId, deviceId: activeDeviceId, controllerName: "Controller"} : undefined}
+      machineName={machineName}
+      manualControl={canUseExperimentSettings && activeProjectId && activeDeviceId ? {projectId: activeProjectId, deviceId: activeDeviceId, controllerName: machineName, blocked: watering.blocked} : undefined}
       open={findPotOpen}
       onClose={() => setFindPotOpen(false)}
       pairings={visiblePairings}
@@ -1191,8 +1226,13 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       {archivingExperiment && canCreateExperiment ? <FeatureBoundary name="Archive experiment"><ArchiveExperimentDialog
         projectId={activeProjectId} experiment={archivingExperiment.id} action={lifecycleAction}
         record={archivingExperiment.databaseId ? { id: archivingExperiment.databaseId, name: archivingExperiment.name } : undefined}
-        onClose={() => { setArchivingExperiment(null); if (lifecycleAction === "archive" && route.view === "experiment" && !availableExperiments.some(item => item.id === route.experiment)) navigatePortal({ view: "home" }); }}
+        facts={stateLabels(studyState(archivingExperiment, { nowMs: clockNowMs }))}
+        onClose={() => { setArchivingExperiment(null); if (lifecycleAction === "archive" && route.view === "experiment" && !availableExperiments.some(item => item.id === route.experiment && item.status !== "archived")) navigatePortal({ view: "home" }); }}
         onArchived={loadExperimentCatalog}
+      /></FeatureBoundary> : null}
+      {wateringChange?.experiment.databaseId && canUseExperimentSettings ? <FeatureBoundary name="Watering"><WateringReviewDialog
+        projectId={activeProjectId} experimentId={wateringChange.experiment.databaseId} action={wateringChange.action}
+        onClose={() => setWateringChange(null)} onApplied={loadExperimentCatalog}
       /></FeatureBoundary> : null}
       {settingsPanel}
       {exportOpen && routeExperiment ? <FeatureBoundary name="Experiment export"><ExperimentExport
@@ -1216,7 +1256,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return productShell(<section className="px-page px-new-experiment-page">
       <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
       {!canCreateExperiment && canReadProjectData && discoveryId ? <DiscoveryStatus id={discoveryId} projectId={activeProjectId} deviceId={activeDeviceId}/>
-        : !canCreateExperiment ? <p role="alert">Researcher or administrator access is required to create an experiment.</p>
+        : !canCreateExperiment ? <p role="alert">Researcher or administrator access needed</p>
         : experimentBuilder}
     </section>);
   }
@@ -1383,8 +1423,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         onExperimentChange={openExperiment}
         onExport={savedExperiment ? () => setExportOpen(true) : undefined}
         notice={<>
-          {routeExperiment.status === "archived" ? <p className="px-notice" role="status"><span>Archived · read only</span></p> : null}
-          {recordingLine(routeExperiment) ? <p className="px-notice" role="status"><span>{recordingLine(routeExperiment)}</span></p> : null}
+          {savedExperiment && stateLine(studyState(routeExperiment, { nowMs: clockNowMs })) ? <p className="px-notice" role="status"><span>{stateLine(studyState(routeExperiment, { nowMs: clockNowMs }))}</span></p> : null}
           {recordingError ? <p className="px-notice is-bad" role="alert"><span>{recordingError}</span></p> : null}
         </>}
         exceptions={portalExceptions}
@@ -1398,23 +1437,15 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
           </>}
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
-          {/* Recording is the experiment's own record. Pausing or stopping it changes no watering. */}
-          {!experimentIsCompleted(routeExperiment, clockNowMs) && routeExperiment.databaseId && routeExperiment.recordingState !== "stopped" ? <>
-            {routeExperiment.recordingState === "paused"
-              ? <button onClick={() => void changeRecording(routeExperiment, "resume")}>Resume recording</button>
-              : <button onClick={() => void changeRecording(routeExperiment, "pause")}>Pause recording</button>}
-            <button onClick={() => { setLifecycleAction("stop"); setArchivingExperiment(routeExperiment); }}>Stop recording</button>
-          </> : null}
-          {/* Completing ends the experiment and frees its pots; archiving takes it off Home. Both keep the record. */}
-          {experimentIsCompleted(routeExperiment, clockNowMs) ? null
-            : <button onClick={() => { setLifecycleAction("complete"); setArchivingExperiment(routeExperiment); }}>Complete experiment</button>}
-          {routeExperiment.status === "archived"
-            ? <button onClick={() => { setLifecycleAction("restore"); setArchivingExperiment(routeExperiment); }}>Restore experiment</button>
-            : <button onClick={() => { setLifecycleAction("archive"); setArchivingExperiment(routeExperiment); }}>Archive experiment</button>}
+          {/* Pause, Resume, Stop, Complete, Archive and Restore, with the recording-only actions named apart. */}
+          {routeExperiment.databaseId ? <LifecycleMenuItems state={studyState(routeExperiment, { nowMs: clockNowMs })} onChoose={choice => chooseLifecycle(routeExperiment, choice)} /> : null}
           </> : null}
         </> : null}
         actions={<>
-          {manualWaterAvailable && activeDeviceId === "a3aff410ae08406cbf6a3545df4c7472" ? <button className="px-button is-small" onClick={() => openManualWater(null)}>Water</button> : null}
+          {showManualWaterInHeader ? <button className="px-button is-small" disabled={Boolean(watering.blocked)} title={watering.blocked ?? undefined}
+            aria-label={watering.blocked ? `Water · ${watering.blocked}` : undefined} onClick={() => openManualWater(null)}>Water</button> : null}
+          {savedExperiment && canUseExperimentSettings && routeExperiment.databaseId ? <WateringButton state={studyState(routeExperiment, { nowMs: clockNowMs })}
+            onChoose={action => setWateringChange({ experiment: routeExperiment, action })} /> : null}
           {savedExperiment ? <button className="px-button is-small" onClick={() => setExportOpen(true)}>Export</button> : null}
         </>}
       >
@@ -1430,9 +1461,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           /></FeatureBoundary>
         ) : (
           <div className="px-pots-tab">
-            {experimentCatalogError ? <p className="px-notice" role="alert">The experiment list could not be refreshed. Showing available readings.</p> : null}
-            {experimentArchive.loading ? <p className="px-loaded-range" role="status">Loading full history… {experimentArchive.progress.toLocaleString()} readings</p> : null}
-            {experimentArchive.error ? <p className="px-notice is-bad" role="alert">Full experiment data could not be loaded. The graph shows the available readings. <button className="px-button is-small" onClick={experimentArchive.retry}>Retry</button></p> : null}
+            {experimentCatalogError ? <p className="px-notice" role="alert">Experiment list not refreshed · showing available readings</p> : null}
+            {experimentArchive.loading ? <p className="px-loaded-range" role="status">Loading full history… {countText(experimentArchive.progress, "reading")}</p> : null}
+            {experimentArchive.error ? <p className="px-notice is-bad" role="alert">Full history not loaded · graph shows available readings <button className="px-button is-small" onClick={experimentArchive.retry}>Retry</button></p> : null}
             <div className="px-pot-chart" aria-label="Pot traces">{potsTabContent}</div>
           </div>
         )}
@@ -1504,7 +1535,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
           detail={experimentCatalogError ? "Experiment unavailable" : catalogReady ? "No active experiment" : "Loading experiments…"}
           status={systemStatus} statusTone={installationState.status === "online" ? "online" : installationState.status === "offline" ? "offline" : "unknown"}
-          to={{view:"controller"}} healthTo={{view:"health"}}
+          to={{view:"controller"}} healthTo={{view:"health"}} archive={<ProjectArchive projectId={project.id} name={project.name} />}
           creation={canCreateExperiment ? {to:{view:"new-experiment"}} : undefined} />
       ) : (
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />

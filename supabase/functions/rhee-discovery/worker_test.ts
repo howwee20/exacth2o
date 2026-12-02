@@ -36,6 +36,7 @@ let inventoryKeys = keys;
 let graphHistoryKeys:string[] = [];
 let holdRows:any[] = [];
 let pairingRows: any[] = [], scheduledRows: any[] = [], experimentRows: any[] = [], assignmentRows: any[] = [];
+let traceRows: any[] = [];
 // A second, separate machine: its own project, controller, sensors, routes and reader.
 const RHEE = { project_id: "22222222-2222-4222-8222-222222222222", device_id: "3100e37ee3205651fe3dd86dafd4dc0c" };
 const BENCH = { project_id: "ef09cfa5-2efe-49bb-b628-3272300092f7", device_id: "a3aff410ae08406cbf6a3545df4c7472" };
@@ -63,6 +64,7 @@ function reset(pots: number[], probes = keys) {
   graphHistoryKeys=[];
   holdRows=[];
   pairingRows = [];
+  traceRows = [];
   scheduledRows = [];
   experimentRows = [];
   assignmentRows = [];
@@ -115,6 +117,7 @@ const scoped = (rhee: any, bench: any) =>
   second ? [{ ...RHEE, ...rhee }, { ...BENCH, ...bench }] : [rhee];
 const tables: Record<string, () => unknown[]> = {
   rhee_discovery_runs: () => [run, ...others],
+  rhee_discovery_traces: () => traceRows,
   machine_installations: () => machineRows,
   project_control_commands: () => commands,
   sensor_readings: () => scheduledRows,
@@ -917,6 +920,25 @@ Deno.test("a registered machine without its own reader refuses AutoPair before s
   check(others.length === 0 && commands.length === 0 && piCalls.length === 0, "no run or hardware action");
 });
 
+Deno.test("AutoPair start is refused for a pot a running study holds, and the refusal names that study", options, async () => {
+  twoMachines();
+  // On the testbed, pot 1 belongs to a running study. Rhee's studies are not the testbed's.
+  experimentRows = [
+    { ...BENCH, id: "bench-study", name: "Four-Pot Testbed", status: "active", current_revision_id: "b1" },
+    { ...RHEE, id: "rhee-study", name: "Calibration Test", status: "published_sensing", current_revision_id: "r1" },
+  ];
+  assignmentRows = [
+    { ...BENCH, experiment_id: "bench-study", revision_id: "b1", pairing_name: "Sensor One", sensor_key_snapshot: "Q1:1", valve_key_snapshot: "0x20:1", pot_number: 1 },
+    { ...RHEE, experiment_id: "rhee-study", revision_id: "r1", pairing_name: "Zone1-Pot02", sensor_key_snapshot: "B1:B", valve_key_snapshot: "0x24:2", pot_number: 2 },
+  ];
+  const held = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  check(held.error === "Pot 1 is in use by Four-Pot Testbed.", "the lock names the local study: " + JSON.stringify(held));
+  check(others.length === 0 && commands.length === 0 && piCalls.length === 0 && rpcBodies.length === 0, "no run was saved, nothing was read and no valve was asked for");
+  // Pot 2 is held on Rhee only. The testbed's own pot 2 is free.
+  const free = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([2]) });
+  check(!free.error && others.length === 1, "another machine's study does not lock this machine's pot: " + free.error);
+});
+
 Deno.test("access is checked against the system that was named", options, async () => {
   twoMachines();
   accessRows = [{ project_id: RHEE.project_id, role: "researcher" }];
@@ -944,4 +966,75 @@ Deno.test("Rhee's saved record reproduces its map and protections", options, asy
   check(shown.label === "Rhee" && shown.calibration && shown.map.length === 100, "Rhee is the default system with its 100-pot map");
   check(shown.map[64].status === "protected" && shown.map[62].status === "unresolved" && shown.map[0].relayAddress === 36 && shown.map[0].channel === 1, "Pan's pots stay protected and pot 63 unresolved");
   check(shown.pulseSeconds === 3 && shown.singlePulseSeconds === 10 && shown.defaultCurve === "matts greenhouse pots", "Rhee's pulse lengths and curve are unchanged");
+});
+
+// ---- Saved Autopair runs: a finished run reopens as a record and nothing can change it ----
+const sevenProbes = ["D30GQN2D:A", "D30GQN2D:B", "D30GQN2D:C", "D30GQN2D:D", "D30GQN2D:E", "D30GQN2D:F", "D30GQN2D:G"];
+// Rhee's December 1 run as it was left: closed, pots 1–7 matched to D30GQN2D:A–G.
+function closedSevenMatches() {
+  reset([1, 2, 3, 4, 5, 6, 7], sevenProbes);
+  Object.assign(run, { status: "closed", updated_at: "2026-12-02T03:41:00.000Z" });
+  Object.assign(run.progress, {
+    phase: "review",
+    lastPot: 7,
+    message: "Seven pots matched.",
+    matches: sevenProbes.map((sensorKey, n) => ({ pot: n + 1, name: "Calibration-Pot" + (n + 1), sensorKey, valveKey: "0x24:" + (n + 1), delta: n === 5 ? 9.09 : 4 + n })),
+    evidence: Object.fromEntries(sevenProbes.map((key, n) => [n + 1, { rises: [{ key, delta: 4 + n, rawDelta: 30 }], reason: "Clear rise" }])),
+  });
+  traceRows = [1, 6].map((pot) => ({ run_id: RUN, pot, saved_at: "2026-12-02T03:00:0" + pot + "Z", trace: { pot, seconds: 10, single: true, command: "c" + pot, before: {}, after: {}, queuedAt: 1 } }));
+}
+
+Deno.test("a closed run reopens as a read-only record with its seven matches and saved traces", options, async () => {
+  closedSevenMatches();
+  check((await act({ action: "status", detail: true })).run === null, "a closed run is still not the open run");
+  const record = (await act({ action: "record" })).run;
+  check(record?.id === RUN && record.status === "closed" && record.readOnly === true, "the record opens: " + JSON.stringify(record)?.slice(0, 200));
+  check(record.matches.length === 7 && record.matches[5].pot === 6 && record.matches[5].sensorKey === "D30GQN2D:F" && record.matches[5].delta === 9.09, "all seven saved matches, pot 6 with its rise");
+  check(record.owner === false && record.canClose === false && record.trace === undefined && record.scan === undefined, "no control is offered, even to the operator who ran it");
+  check(record.closedAt === "2026-12-02T03:41:00.000Z" && JSON.stringify(record.tracedPots) === "[1,6]", "when it closed and which pots have saved traces");
+  check(record.projectId === RHEE.project_id && record.deviceId === RHEE.device_id, "the record names its own system");
+  const saved = await act({ action: "trace", pot: 6 });
+  check(saved.trace?.pot === 6 && saved.trace.command === "c6", "a saved trace reads back: " + JSON.stringify(saved));
+  check((await act({ action: "trace", pot: 9 })).error === "This pot is unavailable in the current setup.", "a pot outside the run has no trace");
+  check(piCalls.length === 0 && commands.length === 0 && rpcCalls === 0, "reading a record touches no probe and no valve");
+});
+
+Deno.test("a closed run cannot be started, pulsed, stopped or changed", options, async () => {
+  closedSevenMatches();
+  const before = JSON.stringify(run);
+  for (const action of ["stop", "close", "series", "retry", "single", "monitor", "mark", "coverage", "apply"]) {
+    const result = await act({ action, pot: 1, board: "D30GQN2D", text: "note" });
+    check(result.error === "This run has ended." && !result.run, action + " is refused: " + JSON.stringify(result));
+  }
+  check((await act({ action: "tick" })).run === null, "a tick finds no open run");
+  check((await act({ action: "graph" })).error === "Calibration setup unavailable.", "the live graph stays with open runs");
+  run.dispatch_token = crypto.randomUUID();
+  const worker = await handler(new Request("http://fn/rhee-discovery", { method: "POST", headers: { "x-rhee-ticket": run.dispatch_token }, body: JSON.stringify({ action: "dispatch", id: RUN }) }));
+  check(worker.status === 401, "the worker cannot pick a closed run up");
+  await worker.body?.cancel();
+  run.dispatch_token = null;
+  check(JSON.stringify(run) === before, "the saved run is byte for byte what it was");
+  check(piCalls.length === 0 && commands.length === 0 && rpcCalls === 0 && rpcBodies.length === 0, "no probe read, no command, no pulse");
+});
+
+Deno.test("a saved record is read with the same access as an open run, on its own system only", options, async () => {
+  twoMachines();
+  Object.assign(run, { status: "closed" });
+  traceRows = [{ run_id: RUN, pot: 1, saved_at: "2026-12-02T03:00:00Z", trace: { pot: 1, command: "c1", before: {}, after: {}, queuedAt: 1 } }];
+  accessRows = [{ project_id: BENCH.project_id, role: "researcher" }];
+  check((await act({ action: "record" })).error === "Rhee project access is required.", "no Rhee access, no Rhee record");
+  const elsewhere = await act({ action: "record", projectId: BENCH.project_id });
+  check(elsewhere.run === null && !elsewhere.error, "Rhee's run is not found under the testbed: " + JSON.stringify(elsewhere));
+  check((await act({ action: "trace", pot: 1, projectId: BENCH.project_id })).error === "This pot is unavailable in the current setup.", "nor are its traces");
+  accessRows = [{ project_id: RHEE.project_id, role: "viewer" }];
+  const viewer = (await act({ action: "record" })).run;
+  check(viewer?.id === RUN && viewer.readOnly === true, "a viewer reads the record, as a viewer reads an open run's status");
+  check((await act({ action: "record", id: "not-a-run" })).run === null, "a malformed id finds nothing");
+  check((await act({ action: "record", id: crypto.randomUUID() })).run === null, "an unknown id finds nothing");
+});
+
+Deno.test("record on an open run answers as status does and leaves it running", options, async () => {
+  reset([1]);
+  const open = (await act({ action: "record" })).run;
+  check(open?.id === RUN && open.status === "running" && open.readOnly === undefined && open.owner === true, "the open run is not turned into a record");
 });

@@ -18,6 +18,13 @@
   text-rendering: optimizeLegibility;
 }
 
+/* The deployed page also loads the public site's /site-ui.css after this stylesheet. It sets
+   body, button, input, select and textarea to var(--sans), a system stack. Point that variable
+   at the portal family so controls use Geist too. */
+html:root {
+  --sans: var(--portal-sans);
+}
+
 /* Walker Gate A: historical, system-admin-only observation. */
 .portal-launch-card.is-walker {
   border-color: #bfd8d0;

@@ -11,6 +11,7 @@ import type { DeviceRuntimeState } from "../portalTypes";
 import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted, orderHomeExperiments } from "../experimentMeasurement";
 import { MachineTile, type MachineExperiment } from "./MachineTile";
+import { ProjectArchive } from "./MachineArchive";
 import "./product.css";
 
 export { MachineHome, MachineTile } from "./MachineTile";
@@ -65,6 +66,6 @@ export function ProjectMachineTile({ projectId, name }: { projectId: string; nam
   return <MachineTile name={name} detail={detail} experiments={studies} setup={<DiscoveryTile projectId={projectId} deviceId={runtime?.device_id}/>}
     status={!statusLoaded ? "Checking controller…" : presence.status === "never" ? "Status unavailable" : presence.label}
     statusTone={presence.status === "online" ? "online" : presence.status === "offline" ? "offline" : "unknown"}
-    extra={{ project: projectId }}
+    extra={{ project: projectId }} archive={<ProjectArchive projectId={projectId} name={name} otherProject />}
     to={{view:"controller"}} healthTo={{ view: "health" }} creation={{ to: { view: "new-experiment" } }} />;
 }

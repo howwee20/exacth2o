@@ -1,3 +1,4 @@
+import { countText } from "../countText";
 import { experimentIsCompleted } from "../experimentMeasurement";
 import { appliedGroupTarget, formatMeasureValue } from "../measurementPresentation";
 import { type ReactNode, useMemo } from "react";
@@ -228,7 +229,7 @@ export function WaterlineOverview({
           <article key={line.group.id} className="px-wl-group" aria-label={line.group.label}>
             <header className="px-wl-head">
               <h2 className="px-wl-name"><GroupGlyph group={line.group} />{line.group.label}</h2>
-              {coverageWarn ? <span className="px-wl-caps is-warn">{line.reporting} of {line.potTotal} pots reporting</span> : null}
+              {coverageWarn ? <span className="px-wl-caps is-warn">{line.reporting} of {countText(line.potTotal, "pot")} reporting</span> : null}
               {target?.text ? <span className={`px-wl-caps ${target.planMismatch ? "is-warn" : ""}`}>{target.text}</span> : null}
               <span className="px-wl-now">
                 {line.latest ? (
@@ -252,8 +253,8 @@ export function WaterlineOverview({
               stepMs={line.bucketMs}
               ariaLabel={`${line.group.label}: ${info.label}${windowOverride ? ", selected time range" : ` over the last ${span.label}`}.`}
               description={line.latest
-                ? `Median now ${formatMeasureValue(line.latest.median, measure)} across ${line.latest.pots} reporting pots, range ${formatMeasureValue(line.latest.low, measure)} to ${formatMeasureValue(line.latest.high, measure)}. ${line.reporting} of ${line.potTotal} pots reporting.${target?.text ? ` ${target.text}.` : ""}`
-                : `No current reading for this group. ${line.reporting} of ${line.potTotal} pots reporting.`}
+                ? `Median now ${formatMeasureValue(line.latest.median, measure)} across ${line.latest.pots} reporting pots, range ${formatMeasureValue(line.latest.low, measure)} to ${formatMeasureValue(line.latest.high, measure)}. ${line.reporting} of ${countText(line.potTotal, "pot")} reporting.${target?.text ? ` ${target.text}.` : ""}`
+                : `No current reading for this group. ${line.reporting} of ${countText(line.potTotal, "pot")} reporting.`}
               readout={readout(line)}
             />
             <div className="px-pots" aria-label={`Pots in ${line.group.label}`}>

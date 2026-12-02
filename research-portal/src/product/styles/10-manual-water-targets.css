@@ -24,6 +24,7 @@
 .px-pot-facts dd { margin: 3px 0 0; color: var(--px-ink); font-size: 14px; overflow-wrap: anywhere; }
 .px-pot-record { justify-self: start; color: var(--px-water); font-size: 14px; font-weight: 600; text-decoration: none; }
 .px-pot-record:hover { text-decoration: underline; text-underline-offset: 4px; }
+.px-water-blocked { margin: 0; }
 .px-route-badge { justify-self: end; padding: 2px 8px; border-radius: 999px; font: 500 11.5px var(--px-sans) !important; white-space: nowrap; background: var(--px-paper-2); color: var(--px-muted) !important; }
 .px-route-badge[data-status="ready"] { background: var(--px-water-soft); color: var(--px-water) !important; }
 .px-route-badge[data-status="conflict"] { background: var(--px-red-soft); color: var(--px-red) !important; }

@@ -4,40 +4,49 @@ import { groupTones, type ExperimentGroup } from "./experimentGroups";
 import { PhysicalPotMap } from "./autocalibrate/PhysicalPotMap";
 import { physicalPairings, physicalPotRows, type FieldMapRow } from "./autocalibrate/fieldMap";
 import type { PotAvailability } from "./autocalibrate/selection";
-import type { ExperimentPotOccupancy } from "./experimentRegistry";
+import { heldLabel, listedPots, potHolders, type StudyHolds } from "../../supabase/functions/_shared/pot-availability.mjs";
 import type { PairingRow } from "./types";
 
 const noAvailability = new Map<string, PotAvailability>();
 
+/**
+ * The pot map as a study picker. A pot is free under the shared availability rule: no running
+ * study holds it, and one controller pairing identifies it. A held pot's label names its study.
+ */
+export function experimentFieldPots(
+  fieldMap: readonly FieldMapRow[] | null,
+  pairings: readonly PairingRow[],
+  holds: StudyHolds,
+) {
+  if (!fieldMap) return null;
+  const physical = physicalPairings(pairings, fieldMap);
+  const rows = physicalPotRows(fieldMap, physical, noAvailability);
+  const available = new Map<number, PairingRow | null>();
+  const occupancy = new Map<number, string>();
+  const assignable = new Set<string>();
+  const potNumbers = new Map<string, number>();
+  for (const { pot, field, owners } of rows) {
+    for (const owner of owners) potNumbers.set(owner.name, pot);
+    const held = heldLabel(potHolders(pot, holds, physical, fieldMap));
+    if (held) { occupancy.set(pot, held); continue; }
+    if (field?.status !== "verified") continue;
+    // A verified valve route can be selected even before it has a controller pairing.
+    if (!owners.length) { available.set(pot, null); continue; }
+    // Pairings on one valve are one pot, offered once under the name that identifies it.
+    const [listed] = listedPots(owners, holds);
+    if (!listed.free) { occupancy.set(pot, listed.reason ?? "Unavailable"); continue; }
+    available.set(pot, listed.pairing);
+    assignable.add(listed.pairing.name);
+  }
+  return { fieldMap, available, occupancy, assignable, potNumbers };
+}
+
 export function useExperimentFieldPots(
   fieldMap: readonly FieldMapRow[] | null,
   pairings: readonly PairingRow[],
-  occupiedByName: ReadonlyMap<string, readonly ExperimentPotOccupancy[]>,
+  holds: StudyHolds,
 ) {
-  return useMemo(() => {
-    if (!fieldMap) return null;
-    const rows = physicalPotRows(fieldMap, physicalPairings(pairings, fieldMap), noAvailability);
-    const available = new Map<number, PairingRow | null>();
-    const occupancy = new Map<number, string>();
-    const assignable = new Set<string>();
-    const potNumbers = new Map<string, number>();
-    for (const { pot, field, owners } of rows) {
-      for (const owner of owners) potNumbers.set(owner.name, pot);
-      if (field?.status !== "verified") continue;
-      const experiments = new Set(owners.flatMap(owner =>
-        (occupiedByName.get(owner.name) ?? []).map(item => item.experimentName)));
-      if(owners.length>1){occupancy.set(pot,"More than one pairing uses this valve");continue;}
-      if (experiments.size) {
-        occupancy.set(pot, "In use by " + [...experiments].join(", "));
-        continue;
-      }
-      // A verified valve route can be selected even before it has a controller pairing.
-      const pairing = owners.length === 1 ? owners[0] : null;
-      available.set(pot, pairing);
-      if (pairing) assignable.add(pairing.name);
-    }
-    return { fieldMap, available, occupancy, assignable, potNumbers };
-  }, [fieldMap, occupiedByName, pairings]);
+  return useMemo(() => experimentFieldPots(fieldMap, pairings, holds), [fieldMap, holds, pairings]);
 }
 
 type PickerProps = {

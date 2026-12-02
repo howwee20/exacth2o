@@ -44,7 +44,15 @@ export type RouteBook = {
   renewMs: number;
 };
 
-export type Destination = { kind: 'pot'; potNumber: number } | { kind: 'solenoid'; relayAddress: number; channel: number };
+/** `expected` is the valve route the operator was shown for the pot. The server refuses a start whose own route differs. */
+export type Destination = { kind: 'pot'; potNumber: number; expected?: { relayAddress: number; channel: number } } | { kind: 'solenoid'; relayAddress: number; channel: number };
+
+/** A pot as a hold destination, carrying the route this screen showed for it. */
+export function potDestination(potNumber: number, route?: { relayAddress?: number | null; channel?: number | null } | null): Destination {
+  return route?.relayAddress != null && route.channel != null
+    ? { kind: 'pot', potNumber, expected: { relayAddress: route.relayAddress, channel: route.channel } }
+    : { kind: 'pot', potNumber };
+}
 export type HoldAction = 'start' | 'renew' | 'stop' | 'status' | 'takeover';
 export type HoldReply = {
   status?: 'acquiring' | 'opening' | 'open' | 'closed' | 'fault';

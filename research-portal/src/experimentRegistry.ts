@@ -1,6 +1,7 @@
 import type { PairingRow, SensorReading, ValveEvent } from "./types";
 import type { ExperimentDraft } from "./experimentSpec";
 import { alignPairingHistory } from "./pairingHistory";
+import { pairingHolders, studyHolds, type HoldingStudy, type StudyHolds } from "../../supabase/functions/_shared/pot-availability.mjs";
 
 export type ExperimentId = string;
 export type ExperimentMode = "controlled" | "observation" | "calibration";
@@ -51,19 +52,14 @@ export type PortalExperiment = {
   recordingState?: "recording" | "paused" | "stopped";
   recordingPauses?: readonly { from: string; to?: string | null }[];
   recordingStoppedAt?: string;
+  /** Set while Pause has suspended watering. Resume restores it. See experimentState.ts. */
+  wateringPausedAt?: string;
 };
 
 export type ExperimentPotOccupancy = {
   experimentId: string;
   experimentName: string;
 };
-
-const potOccupyingStatuses = new Set<NonNullable<PortalExperiment["status"]>>([
-  "published_sensing",
-  "activating",
-  "active",
-  "activation_failed",
-]);
 
 const emptyExperiment: PortalExperiment = {
   id: "unavailable",
@@ -82,28 +78,47 @@ export function deduplicateExperimentCatalog(catalog: readonly PortalExperiment[
   return Array.from(merged.values());
 }
 
+/** The saved studies in the shape the shared availability rule reads. */
+export function holdingStudies(experiments: readonly PortalExperiment[]): HoldingStudy[] {
+  return experiments.map((experiment) => ({
+    id: experiment.databaseId ?? experiment.id,
+    name: experiment.name,
+    status: experiment.status ?? null,
+    pairing_names: experiment.pairingNames,
+    assignments: experiment.assignments ?? [],
+  }));
+}
+
+/**
+ * What every running study on this machine holds. Study creation, study editing and both
+ * AutoPair screens read pot availability from this one answer; the server applies the same rule
+ * again on submit. `exceptExperimentId` (a slug or a database id) is the study being edited.
+ */
+export function experimentPotHolds(experiments: readonly PortalExperiment[], exceptExperimentId?: string | null): StudyHolds {
+  const others = exceptExperimentId
+    ? experiments.filter((experiment) => experiment.id !== exceptExperimentId && experiment.databaseId !== exceptExperimentId)
+    : experiments;
+  return studyHolds(holdingStudies(others));
+}
+
+/**
+ * Who holds each pot, by pairing name. With the controller's pairings, a pairing is also held
+ * through its sensor, its valve, and any older pairing name on the same valve.
+ */
 export function activeExperimentPotOccupancy(
   experiments: readonly PortalExperiment[],
   excludedExperimentId?: string,
+  pairings: readonly Pick<PairingRow, "name" | "sensor_key" | "valve_key">[] = [],
 ) {
+  const holds = experimentPotHolds(experiments, excludedExperimentId);
   const occupied = new Map<string, ExperimentPotOccupancy[]>();
+  const record = (name: string, holders: readonly { id: string; name: string }[]) => {
+    if (holders.length) occupied.set(name, holders.map((holder) => ({ experimentId: holder.id, experimentName: holder.name })));
+  };
   for (const experiment of experiments) {
-    const identity = experiment.databaseId ?? experiment.id;
-    if (
-      identity === excludedExperimentId ||
-      !experiment.status ||
-      !potOccupyingStatuses.has(experiment.status)
-    ) continue;
-
-    for (const pairingName of experiment.pairingNames) {
-      const current = occupied.get(pairingName) ?? [];
-      current.push({
-        experimentId: identity,
-        experimentName: experiment.name,
-      });
-      occupied.set(pairingName, current);
-    }
+    for (const name of experiment.pairingNames) record(name, holds.names.get(name.trim().toLowerCase()) ?? []);
   }
+  for (const pairing of pairings) record(pairing.name, pairingHolders(pairing, holds, pairings));
   return occupied;
 }
 

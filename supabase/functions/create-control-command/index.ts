@@ -11,6 +11,8 @@ import { controllerCommandTypes } from "../_shared/platform-capabilities.mjs";
 import { MAX_TOPOLOGY_PAYLOAD_BYTES, validateRemapPayload, validateRestorePayload } from "./topology-policy.mjs";
 import { assertAutocalibrationRoutes } from '../_shared/installation-field-map.mjs';
 import { loadMachine, machineValveBlockReason } from '../_shared/machines.mjs';
+import { commandMachineRefusal, commandTargets, ROUTE_COMMANDS } from '../_shared/machine-scope.mjs';
+import { heldValveReason, loadHoldingStudies, reportedPairings } from '../_shared/pot-availability.mjs';
 import {
   ensureApprovedOperation,
   markOperationFailed,
@@ -515,12 +517,25 @@ serve(async (request) => {
   const autocalibrating = body.workflow === 'autocalibration' || /^Autocalibrat/i.test(operationIntent);
   const guardAutocalibration = async (commands: Array<{command_type?: string; commandType?: string; payload: Record<string, unknown>}>) => {
     await checkFieldCommands(admin, projectId, deviceId, commands);
+    const routed = commands.some(command => ROUTE_COMMANDS.includes(String(command.command_type ?? command.commandType)));
+    if (!routed && !autocalibrating) return;
+    // The machine is the project and controller this request names. Its own configuration decides
+    // which pairings and valves exist; a pairing or valve of another machine is refused here.
+    const {data, error} = await admin.from('device_config_state').select('pairings,valves,board_config').eq('project_id', projectId).eq('device_id', deviceId).maybeSingle();
+    if (error) throw new Error('The current valve map could not be checked.');
+    const refusal = commandMachineRefusal({commands, config: data});
+    if (refusal) throw new Error(refusal);
     if (!autocalibrating) return;
     const machine = await loadMachine(admin, projectId, deviceId);
     if (!machine.enabled) throw new Error(machine.reason ?? 'Calibration is not enabled on this system.');
-    const {data, error} = await admin.from('device_config_state').select('pairings').eq('project_id', projectId).eq('device_id', deviceId).maybeSingle();
-    if (error || !Array.isArray(data?.pairings)) throw new Error('The current valve map could not be checked.');
+    if (!Array.isArray(data?.pairings)) throw new Error('The current valve map could not be checked.');
     assertAutocalibrationRoutes({commands, pairings: data.pairings, blockReason: (key: unknown) => machineValveBlockReason(machine.map, key)});
+    // AutoPair never pulses or re-pairs a pot a running study holds. Putting a pot back is always allowed.
+    const touched = commandTargets(commands, data.pairings, {settings: true, skip: ['restore_pairing_settings']}).valves;
+    if (touched.length) {
+      const held = heldValveReason({studies: await loadHoldingStudies(admin, projectId, {role: String(access.role)}), pairings: reportedPairings(data.pairings), valveKeys: touched, map: machine.map});
+      if (held) throw new Error(held);
+    }
   };
 
   if (isBatchRequest) {

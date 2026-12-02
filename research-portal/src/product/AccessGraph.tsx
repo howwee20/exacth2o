@@ -1,20 +1,21 @@
+import { countText } from "../countText";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Cpu, FlaskConical, Maximize, Minus, Plus } from "lucide-react";
 import { loadTeam } from "../accountClient";
 import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted } from "../experimentMeasurement";
 import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
-import { cardSize, columns, layoutAccessGraph, worldWidth, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
+import { loadStudyOwners, loadWalkerStudyOwners } from "../studyOwnersClient";
+import { buildAccessGraph, cardSize, columns, layoutAccessGraph, worldWidth, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
 export type GraphMachine = { id: string; name: string; walker?: boolean };
-type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[] };
+type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[]; ownerGaps: string[] };
 type View = { k: number; x: number; y: number };
 
 const storageKey = "exacth2o.accessGraph.v2";
 const kindName = { machine: "System", person: "Person", experiment: "Experiment" } as const;
 const roleName = (role?: string) => role === "admin" ? "Administrator" : role ? role[0].toUpperCase() + role.slice(1) : "Access";
-const pots = (count: number) => `${count} ${count === 1 ? "pot" : "pots"}`;
 const clampZoom = (k: number) => Math.min(4, Math.max(0.3, k));
 /** Every card has its own colour, spaced the way trace colours are, so neighbours never look alike. */
 const cardColor = (index: number) => `hsl(${((index * 137.50776405) % 360).toFixed(1)} ${58 + (index % 3) * 8}% ${38 + (index % 2) * 6}%)`;
@@ -22,43 +23,19 @@ function savedPlaces(): Record<string, Point> {
   try { return JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Record<string, Point>; } catch { return {}; }
 }
 
+const settled = <T,>(result: PromiseSettledResult<T>) => result.status === "fulfilled" ? result.value : null;
 async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
-  const gaps: string[] = [], edges: GraphEdge[] = [];
-  const people = new Map<string, { roles: string[]; systems: string[] }>();
-  const perMachine = await Promise.all(machines.map(async machine => {
-    const id = `m:${machine.id}`, experiments: GraphNode[] = [];
+  return buildAccessGraph(await Promise.all(machines.map(async machine => {
     const teamRequest = machine.walker ? loadWalkerObservationTeam() : loadTeam(machine.id).then(team => team.members);
     const studiesRequest = machine.walker
       ? loadWalkerExperiments().then(studies => studies.filter(study => !study.status || study.status === "active")
-        .map(study => ({ id: study.id, name: study.name, count: study.sensor_ids.length })))
+        .map(study => ({ id: study.id, key: study.id, name: study.name, count: study.sensor_ids.length })))
       : loadPortalExperimentCatalog(machine.id).then(studies => studies.filter(study => study.status !== "archived" && !experimentIsCompleted(study, Date.now()))
-        .map(study => ({ id: study.id, name: study.name, count: study.pairingNames.length })));
-    const [team, studies] = await Promise.allSettled([teamRequest, studiesRequest]);
-    if (team.status === "rejected" || studies.status === "rejected") gaps.push(machine.name);
-    let members = 0;
-    if (team.status === "fulfilled") for (const member of team.value) {
-      const email = member.email.trim().toLowerCase();
-      if (!email) continue;
-      const person = people.get(email) ?? { roles: [], systems: [] };
-      person.roles.push(member.role); person.systems.push(machine.name);
-      people.set(email, person); members++;
-      edges.push({ from: `p:${email}`, to: id, kind: "access", label: member.role });
-    }
-    if (studies.status === "fulfilled") for (const study of studies.value) {
-      const node = `e:${machine.id}:${study.id}`;
-      experiments.push({ id: node, kind: "experiment", label: study.name, detail: pots(study.count) });
-      edges.push({ from: node, to: id, kind: "runs" });
-    }
-    const system: GraphNode = { id, kind: "machine", label: machine.name,
-      detail: [experiments.length ? `${experiments.length} ${experiments.length === 1 ? "experiment" : "experiments"}` : "No experiment",
-        team.status === "fulfilled" ? `${members} ${members === 1 ? "person" : "people"}` : null].filter(Boolean).join(" · ") };
-    return [system, ...experiments];
-  }));
-  const persons = [...people].sort(([a], [b]) => a.localeCompare(b)).map(([email, person]): GraphNode => {
-    const role = person.roles.includes("admin") ? "admin" : person.roles[0];
-    return { id: `p:${email}`, kind: "person", label: email, role, detail: `${roleName(role)} · ${person.systems.length} ${person.systems.length === 1 ? "system" : "systems"}` };
-  });
-  return { nodes: [...perMachine.flat(), ...persons], edges, gaps };
+        .map(study => ({ id: study.id, key: study.databaseId ?? "", name: study.name, count: study.pairingNames.length })));
+    const ownersRequest = machine.walker ? loadWalkerStudyOwners() : loadStudyOwners(machine.id);
+    const [team, studies, owners] = await Promise.allSettled([teamRequest, studiesRequest, ownersRequest]);
+    return { id: machine.id, name: machine.name, team: settled(team), studies: settled(studies), owners: settled(owners) };
+  })));
 }
 
 /** Administrator's map of the whole installation: who can open each system and what is running on it. */
@@ -165,7 +142,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
   const chosen = graph?.nodes.find(node => node.id === picked);
   const links = !chosen || !graph ? [] : graph.edges.filter(edge => edge.from === chosen.id || edge.to === chosen.id).map(edge => {
     const other = graph.nodes.find(node => node.id === (edge.from === chosen.id ? edge.to : edge.from));
-    const relation = edge.kind === "runs" ? (chosen.kind === "machine" ? "Running" : "Running on") : edge.kind === "owner" ? "Run by" : roleName(edge.label);
+    const relation = edge.kind === "runs" ? (chosen.kind === "machine" ? "Running" : "Running on") : edge.kind === "owner" ? (chosen.kind === "person" ? "Owns" : "Owner") : roleName(edge.label);
     return { id: other?.id ?? edge.to, relation, name: other?.label ?? "" };
   }).sort((a, b) => a.relation.localeCompare(b.relation) || a.name.localeCompare(b.name));
   const count = (kind: GraphNode["kind"]) => graph?.nodes.filter(node => node.kind === kind).length ?? 0;
@@ -173,8 +150,9 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
 
   return <section className="ag" aria-label="Systems, people and experiments">
     <div className="ag-head">
-      <p role="status">{!graph ? "Loading…" : `${count("person")} people · ${count("machine")} systems · ${count("experiment")} experiments`}
-        {graph?.gaps.length ? <span className="ag-gap"> · Not loaded: {graph.gaps.join(", ")}</span> : null}</p>
+      <p role="status">{!graph ? "Loading…" : `${countText(count("person"), "person", "people")} · ${countText(count("machine"), "system")} · ${countText(count("experiment"), "experiment")}`}
+        {graph?.gaps.length ? <span className="ag-gap"> · Not loaded: {graph.gaps.join(", ")}</span> : null}
+        {graph?.ownerGaps.length ? <span className="ag-gap"> · Owners not loaded: {graph.ownerGaps.join(", ")}</span> : null}</p>
       <div className="ag-tools">
         <button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => zoomAt(1 / 1.3, centre.x, centre.y)}><Minus size={15} aria-hidden="true" /></button>
         <span aria-label="Zoom level">{Math.round(shown.k * 100)}%</span>
@@ -218,7 +196,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
           </button>;
         })}
       </div>
-      <ul className="ag-key" aria-label="Key"><li><i className="is-admin" />Administrator</li><li><i />Researcher</li><li><i className="is-runs" />Running on</li></ul>
+      <ul className="ag-key" aria-label="Key"><li><i className="is-admin" />Administrator</li><li><i />Researcher</li><li><i className="is-runs" />Running on</li><li><i className="is-owner" />Owner</li></ul>
     </div>
     {chosen ? <aside className="ag-file" aria-label={`${kindName[chosen.kind]} ${chosen.label}`}>
         <span className="ag-file-kind"><i style={{ background: colors.get(chosen.id) }} aria-hidden="true" />{kindName[chosen.kind]}</span>

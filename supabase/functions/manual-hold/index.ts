@@ -5,6 +5,8 @@ import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import {
   boardAddresses,
+  expectedRoute,
+  expectedRouteRefusal,
   holdExpiry,
   LEASE_MS,
   potForPairing,
@@ -168,7 +170,11 @@ serve(async (request) => {
     const testbed = isTestbed(projectId, deviceId);
     const home = projectId === Deno.env.get("HEALTH_SYNC_PROJECT_ID") && deviceId === Deno.env.get("HEALTH_SYNC_DEVICE_ID");
     // Any other registered system is reached at its own address with its own secret.
-    const other = testbed || home ? null : await otherMachine(admin, projectId, deviceId, action);
+    // A project named with another machine's controller is no machine at all: refused, never guessed.
+    const other = testbed || home ? null : await otherMachine(admin, projectId, deviceId, action).catch((error) => {
+      if (!/identity changed|Choose a system/.test(String(error))) throw error;
+      return null;
+    });
     if (!testbed && !home && !other) {
       return reply({ error: "Hold-to-water is unavailable on this controller" }, 409);
     }
@@ -243,6 +249,9 @@ serve(async (request) => {
       }
       const resolved = resolveDestination(destination, { ...inventory, role, testCandidate: body.testCandidate === true }) as Resolved;
       if (!resolved.ok) return reply({ error: resolved.error }, resolved.status);
+      // The route is this machine's own, resolved here. It must also be the route the operator was shown.
+      const changed = expectedRouteRefusal(resolved, expectedRoute(body.destination));
+      if (changed) return reply({ error: changed, code: "route_changed" }, 409);
       session = { ownerId: userId, resolved, takeoverOf: null };
       sessionRoutes.set(sessionId, session);
     } else if (action === "renew") {

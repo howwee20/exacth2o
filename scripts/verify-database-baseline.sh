@@ -667,7 +667,10 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/gas_mixer_resear
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_researcher_access.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_study_plans.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_recording_access.sql" >/dev/null
+# One pot, one running study: a second claim is refused in the database and names the holder (rolled back).
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_pot_holds.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_observation_team.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/study_owner_links.sql" >/dev/null
 # Portal notes, bench layouts, comparisons, exclusions and experiment views: RLS matrix as the
 # authenticated role (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/portal_product_access.sql" >/dev/null
@@ -686,6 +689,7 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/sales_support_ac
 # helpers and direct preference updates are closed, a live autocalibration run cannot be
 # taken by a direct update, and restored function permissions match production (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_lifecycle_authorization.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_watering_lifecycle.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/revoke_public_helper_functions.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/notification_preferences_rpc_only.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_moisture_alerts.sql" >/dev/null

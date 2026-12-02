@@ -4,6 +4,7 @@
  * when the system recorded it — and says whether it was recorded or derived from readings. Pure.
  */
 import { sensorBoard } from "./benchLayout";
+import { countText } from "./countText";
 import { potNumberFromPairingName, potRangeText } from "./experimentFactors";
 import { controlCommandLabel } from "./portalFormat";
 import type { PotNote } from "./potNotesClient";
@@ -64,16 +65,56 @@ export type AssignmentRow = {
   valve_key_snapshot?: string | null;
 };
 
+/** A reviewed controller plan and the watering state it ends in (experiment_control_plans). */
+export type ControlPlanRow = { id: string; final_watering_state: string };
+
 const auditTitles: Record<string, string> = {
   legacy_imported: "Imported from the earlier experiment list",
   published_sensing: "Published for sensing",
-  activation_requested: "Watering activation requested",
-  activation_succeeded: "Watering activated on the controller",
-  activation_failed: "Watering activation failed",
   completed: "Experiment completed",
   archived: "Experiment archived",
-  restored: "Experiment restored",
+  restored: "Restored to completed history",
+  recording_paused: "Recording paused",
+  recording_resumed: "Recording resumed",
+  recording_stopped: "Recording stopped",
+  watering_started: "Automatic watering started",
+  watering_stopped: "Automatic watering stopped",
+  paused: "Paused",
+  resumed: "Resumed",
+  stopped: "Stopped",
 };
+
+// The three "activation" events are written whenever a reviewed plan is sent to the controller,
+// whether or not that plan waters. The title says which: watering on, watering off, or (when the
+// plan's end state is not on record) only that a plan was sent.
+const planEventTitles: Record<string, { on: string; off: string; unknown: string }> = {
+  activation_requested: { on: "Watering activation requested", off: "Plan sent to controller · watering off", unknown: "Plan sent to controller" },
+  activation_succeeded: { on: "Watering activated on the controller", off: "Controller applied plan · watering off", unknown: "Controller applied plan" },
+  activation_failed: { on: "Watering activation failed", off: "Controller plan failed · watering off", unknown: "Controller plan failed" },
+};
+
+function auditTitle(audit: AuditRow, plans: ReadonlyMap<string, string>) {
+  const titles = planEventTitles[audit.event_type];
+  if (!titles) return auditTitles[audit.event_type] ?? audit.event_type.replace(/_/g, " ");
+  // Newer entries carry the plan's end state themselves; earlier ones are read from their plan.
+  const state = typeof audit.details?.final_watering_state === "string" ? audit.details.final_watering_state
+    : typeof audit.details?.plan_id === "string" ? plans.get(audit.details.plan_id) : undefined;
+  return state === "controller_managed" ? titles.on : state === "off" ? titles.off : titles.unknown;
+}
+
+function auditDetail(audit: AuditRow) {
+  const details = audit.details ?? {};
+  if (typeof details.reason === "string") return details.reason;
+  const commands = typeof details.command_count === "number" ? details.command_count : undefined;
+  if (audit.event_type === "activation_requested") return commands == null ? undefined : countText(commands, "controller command");
+  // Pause, Resume, Stop and Start or Stop automatic watering say what they did to watering and recording.
+  if (!["watering_started", "watering_stopped", "paused", "resumed", "stopped"].includes(audit.event_type)) return undefined;
+  return [
+    audit.event_type === "paused" ? "Watering off · recording continues" : audit.event_type === "resumed" ? "Watering on"
+      : audit.event_type === "stopped" ? `Watering off · ${details.recording_stopped === true ? "recording stopped" : "recording already stopped"}` : null,
+    commands ? countText(commands, "controller command") : "No controller change",
+  ].filter(Boolean).join(" · ");
+}
 
 function changes<T>(previous: readonly AssignmentRow[], next: readonly AssignmentRow[], pick: (row: AssignmentRow) => T) {
   const before = new Map(previous.map((row) => [row.pairing_name, pick(row)]));
@@ -89,7 +130,8 @@ function changes<T>(previous: readonly AssignmentRow[], next: readonly Assignmen
   return moved;
 }
 
-export function planItems(revisions: readonly RevisionRow[], audits: readonly AuditRow[], assignments: readonly AssignmentRow[]): RecordItem[] {
+export function planItems(revisions: readonly RevisionRow[], audits: readonly AuditRow[], assignments: readonly AssignmentRow[], controlPlans: readonly ControlPlanRow[] = []): RecordItem[] {
+  const planWatering = new Map(controlPlans.map((plan) => [plan.id, plan.final_watering_state]));
   const byRevision = new Map<string, AssignmentRow[]>();
   for (const row of assignments) byRevision.set(row.revision_id, [...(byRevision.get(row.revision_id) ?? []), row]);
   const ordered = revisions.slice().sort((a, b) => a.version - b.version);
@@ -110,7 +152,7 @@ export function planItems(revisions: readonly RevisionRow[], audits: readonly Au
       happenedAt: Date.parse(revision.created_at),
       recordedAt: null,
       title: index ? `Plan version ${revision.version}${typeof summary === "string" ? `: ${summary}` : ""}` : `Plan version ${revision.version} recorded`,
-      detail: lines.length ? lines.join(". ") + "." : index ? "No pot-level change to targets, treatments or calibration." : `${current.length} pots in the plan.`,
+      detail: lines.length ? lines.join(". ") + "." : index ? "No pot-level changes" : `${countText(current.length, "pot")} in the plan`,
       pots: index ? Array.from(new Set(lines.length ? current.filter((row) => previous.find((old) => old.pairing_name === row.pairing_name && (old.target_vwc_percent !== row.target_vwc_percent || old.treatment !== row.treatment || old.calibration_name_snapshot !== row.calibration_name_snapshot))).map((row) => row.pairing_name) : [])) : [],
       actorId: revision.created_by,
       basis: "recorded",
@@ -118,6 +160,11 @@ export function planItems(revisions: readonly RevisionRow[], audits: readonly Au
       calibration: null,
     });
   });
+  // An entry that carries its plan's end state also titles the other entries of the same plan.
+  for (const audit of audits) {
+    const details = audit.details ?? {};
+    if (typeof details.plan_id === "string" && typeof details.final_watering_state === "string") planWatering.set(details.plan_id, details.final_watering_state);
+  }
   for (const audit of audits) {
     if (audit.event_type === "revision_created") continue;
     items.push({
@@ -125,8 +172,8 @@ export function planItems(revisions: readonly RevisionRow[], audits: readonly Au
       kind: "plan",
       happenedAt: Date.parse(audit.created_at),
       recordedAt: null,
-      title: auditTitles[audit.event_type] ?? audit.event_type.replace(/_/g, " "),
-      detail: typeof audit.details?.reason === "string" ? audit.details.reason : undefined,
+      title: auditTitle(audit, planWatering),
+      detail: auditDetail(audit),
       pots: [],
       status: audit.event_type === "activation_failed" ? "failed" : null,
       actorId: audit.actor_id,
@@ -215,7 +262,7 @@ export function settingsItems(commands: readonly CommandRow[], experimentPots: r
         : status === "expired" ? `${what} — expired before completion`
         : status === "unknown" ? `${what} — outcome unknown`
         : status === "pending" ? `${what} — awaiting controller confirmation` : what,
-      detail: [settings, command.error ? `Controller reported: ${command.error}` : null, command.command_type === "manual_water" ? "A controller command, not measured water." : null].filter(Boolean).join(". ") || undefined,
+      detail: [settings, command.error ? `Controller reported: ${command.error}` : null, command.command_type === "manual_water" ? "Controller command · not measured water" : null].filter(Boolean).join(". ") || undefined,
       pots: touched,
       status,
       actorId: command.requested_by,
@@ -243,7 +290,7 @@ export function calibrationRequestItems(rows: readonly CalibrationRequestRow[], 
     const touched = row.pairing_names.filter((name) => pots.has(name));
     if (!touched.length) return [];
     const fit = row.candidate
-      ? `${row.study_name ? `${row.study_name}, ` : ""}fit v${row.candidate.version} (${row.candidate.fit_type}${row.candidate.rmse != null ? `, RMSE ${row.candidate.rmse.toFixed(2)}` : ""}${row.candidate.sample_count != null ? `, ${row.candidate.sample_count} samples` : ""})`
+      ? `${row.study_name ? `${row.study_name}, ` : ""}fit v${row.candidate.version} (${row.candidate.fit_type}${row.candidate.rmse != null ? `, RMSE ${row.candidate.rmse.toFixed(2)}` : ""}${row.candidate.sample_count != null ? `, ${countText(row.candidate.sample_count, "sample")}` : ""})`
       : row.study_name ?? "calibration fit";
     const happened = Date.parse(row.reviewed_at ?? row.requested_at);
     const statusText: Record<string, string> = {
@@ -315,7 +362,7 @@ export function gapItems(gaps: readonly GapRow[], pairings: readonly PairingRow[
       endAt: run.ongoing ? null : run.endMs,
       ongoing: run.ongoing,
       title: `No readings from ${potsText(run.pots)}${run.board ? ` (sensor board ${run.board})` : ""} ${run.ongoing ? `since then (${hours} h so far)` : `for about ${hours} h`}`,
-      detail: "Derived from the readings: hourly stretches with no reading. Nothing was filled in.",
+      detail: "Derived from hourly readings · nothing filled in",
       pots: run.pots,
       basis: "derived" as const,
       source: "sensor_readings",
@@ -340,7 +387,7 @@ export function wateringItems(days: readonly DailyOpenings[], selectedPot?: stri
     endAt: entry.dayStartMs + 24 * hour,
     title: `${entry.openings} valve ${entry.openings === 1 ? "opening" : "openings"} ${selectedPot ? "for " + selectedPot : "across " + entry.pots + (entry.pots === 1 ? " pot" : " pots")}`,
     value: entry.openings,
-    detail: `Valves were told to open for ${Math.round(entry.commandedOpenMs / 1000)} s in total — controller events, not measured water.`,
+    detail: `${Math.round(entry.commandedOpenMs / 1000)} s commanded open · controller events, not measured water`,
     pots: selectedPot ? [selectedPot] : [],
     basis: "derived" as const,
     source: "valve_events",

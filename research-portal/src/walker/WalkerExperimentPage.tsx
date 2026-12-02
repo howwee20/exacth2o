@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { navigatePortal, usePortalQueryValue } from "../portalRoute";
 import { cachedWalkerExperiment, loadWalkerTraceExperiment, loadWalkerTraceSnapshot, rememberWalkerStudy } from "../walkerTraceCache";
-import { walkerRecording, type WalkerPortalExperiment } from "../walkerExperiments";
-import { recordingLine } from "../recording";
+import type { WalkerPortalExperiment } from "../walkerExperiments";
+import { stateLabels, stateLine, studyState, type LifecycleChoice } from "../experimentState";
+import { ConfirmDialog, LifecycleMenuItems, WateringButton } from "../product/LifecycleMenu";
 import { WalkerExperimentView } from "./WalkerExperimentView";
 import { PortalHomeButton } from "../product/PortalHomeButton";
+import { PortalLink } from "../product/PortalLink";
 import { useWalkerOverview } from "../WalkerObservationView";
 import { ExperimentPage } from "../product/ExperimentPage";
 import { WalkerStudyHistory } from "./WalkerStudyHistory";
@@ -28,6 +30,7 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
   const [error, setError] = useState(false);
   const [asking, setAsking] = useState<WalkerStudyAction | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const { experiments } = useWalkerOverview();
   useEffect(() => {
     let active = true;
@@ -37,6 +40,15 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
     if (id) void loadWalkerTraceExperiment(userId, id).then(data => { if (active) setRecord(data); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [id, userId]);
+  const setupAccess = { autoPairReady: access?.autopair_ready ?? false,
+    // One short reason beside the disabled control; the standard place for it is the same on every system.
+    reason: access?.autopair_ready ? "AutoPair is in controller setup" : "Calibration is not set up on this system" };
+  // New experiment opens as its own page, as it does on every system.
+  if (creating) return <section className="px-page px-new-experiment-page">
+    <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
+    <WalkerCreateExperiment key="new" study={null} presentation="inline" {...setupAccess}
+      onClose={() => navigatePortal({ view: "home" })} onSaved={study => { rememberWalkerStudy(userId, study); navigatePortal({ view: "walker" }, { extra: { study: study.id } }); }} />
+  </section>;
   if (id && (!record || record.id !== id)) return <section className="px-page">
     <PortalHomeButton onClick={onBack} />
     <p role={error ? "alert" : "status"}>{error ? "This Walker experiment is unavailable." : "Loading experiment…"}</p>
@@ -48,60 +60,65 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
   const status = record?.status ?? "active";
   // A completed or archived study is a record: it can be read, exported and copied, not changed.
   const canEdit = owns && status === "active";
-  const recording = record?.recording_state ?? "recording";
+  // Walker has no valves. Its state is the study's recording and record-keeping, read by the same rules as every system.
+  const state = studyState({ status, wateringState: "off", recordingState: record?.recording_state, recordingPauses: record?.recording_pauses,
+    recordingStoppedAt: record?.recording_stopped_at ?? undefined, endedAt: record?.ended_at ?? undefined }, { valves: false });
   const open = (study: string | null, setup?:string) => navigatePortal({view:"walker"}, {extra:{study,setup:setup ?? null}});
   const remember = (study: WalkerPortalExperiment) => { rememberWalkerStudy(userId,study); setRecord(study); };
+  // Pausing and resuming recording take effect at once, with a line that says it is saving and one that says it failed.
   const change = async (action: WalkerStudyAction) => {
-    if (!record) return;
-    setAsking(null); setProblem(null);
+    if (!record || saving) return;
+    setProblem(null); setSaving(true);
     try { remember(await setWalkerStudyState(record.id, action)); }
     catch (reason) { setProblem(reason instanceof Error ? reason.message : "The study was not changed."); }
+    finally { setSaving(false); }
   };
-  const questions: Partial<Record<WalkerStudyAction, string>> = {
-    stop: "Stop recording? It cannot be resumed.",
-    complete: "Complete this experiment? Its record is kept and it can no longer be edited.",
-    archive: "Archive this experiment? It leaves Home and its record is kept.",
+  // Pointer, touch and keyboard all arrive here from the same menu buttons.
+  const choose = (choice: LifecycleChoice) => {
+    if (choice === "pause_recording" || choice === "resume_recording") void change(choice === "pause_recording" ? "pause" : "resume");
+    else if (choice === "stop" || choice === "stop_recording") setAsking("stop");
+    else if (choice === "complete" || choice === "archive" || choice === "restore") setAsking(choice);
   };
+  const confirmations: Partial<Record<WalkerStudyAction, { title: string; button: string; facts: string[] }>> = {
+    stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed", "No valves on this system"] },
+    complete: { title: "Complete experiment", button: "Complete", facts: ["Recording ends", "Record kept, read only", "No more edits"] },
+    archive: { title: "Archive experiment", button: "Archive", facts: ["Leaves Home", "Record kept, read only", "Found in the system's Archive"] },
+    restore: { title: "Restore experiment", button: "Restore", facts: ["Returns to completed history", "Completion time kept", "Read only"] },
+  };
+  const confirmation = asking ? confirmations[asking] : undefined;
   return <>
-    <ExperimentPage experiment={id && record ? record : all} experiments={[all, ...choices.map(choice => choice.id === record?.id ? record : choice)]} tab="pots"
+    <ExperimentPage experiment={id && record ? record : all} experiments={[all, ...choices.map(choice => choice.id === record?.id ? record : choice)]} tab={history && id ? "record" : "pots"}
+      tabRoute={tab => ({ to: { view: "walker" }, extra: { study: id, tab: tab === "record" ? "record" : null } })}
       notice={record && id ? <>
-        {status === "archived" ? <p className="px-notice" role="status"><span>Archived · read only</span></p>
-          : status === "completed" ? <p className="px-notice" role="status"><span>Completed · read only</span></p> : null}
-        {status === "active" && recordingLine(walkerRecording(record)) ? <p className="px-notice" role="status"><span>{recordingLine(walkerRecording(record))}</span></p> : null}
-        {asking ? <p className="px-notice px-toolbar" role="alert"><span>{questions[asking]}</span>
-          <button className="px-button is-small" onClick={() => void change(asking)}>Confirm</button>
-          <button className="px-button is-small" onClick={() => setAsking(null)}>Cancel</button></p> : null}
+        {stateLine(state) ? <p className="px-notice" role="status"><span>{stateLine(state)}</span></p> : null}
+        {saving ? <p className="px-notice" role="status"><span>Saving…</span></p> : null}
         {problem ? <p className="px-notice is-bad" role="alert"><span>{problem}</span></p> : null}
       </> : undefined}
-      exceptions={[]} recordAvailable={false} shareRoute={{route:{view:"walker"},extra:{study:id,tab:history ? "record" : null}}}
+      exceptions={[]} recordAvailable={Boolean(id)} shareRoute={{route:{view:"walker"},extra:{study:id,tab:history ? "record" : null}}}
       onExperimentChange={value => open(value === all.id ? null : value)}
-      onExport={id && !history ? () => setExporting(true) : undefined}
-      actions={history ? <button className="px-button is-small" onClick={() => open(id)}>Back to traces</button> :
-        id ? <button className="px-button is-small" onClick={() => setExporting(true)}>Export</button> : undefined}
+      onExport={id ? () => setExporting(true) : undefined}
+      actions={id ? <>{owns ? <WateringButton state={state} onChoose={() => {}} /> : null}
+        <button className="px-button is-small" onClick={() => setExporting(true)}>Export</button></> : undefined}
       secondaryActions={<>
-        {id && !history && <button onClick={() => navigatePortal({view:"walker"}, {extra:{study:id,tab:"record"}})}>Experiment history</button>}
+        <button onClick={() => open(id,"create")}>Create experiment</button>
         {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
         {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}
-        {/* Recording is the study's own record. Walker has no irrigation, so none of these reach its controller. */}
-        {id && owns && status === "active" && recording !== "stopped" && <>
-          {recording === "paused" ? <button onClick={() => void change("resume")}>Resume recording</button>
-            : <button onClick={() => void change("pause")}>Pause recording</button>}
-          <button onClick={() => setAsking("stop")}>Stop recording</button>
-        </>}
-        {id && owns && status === "active" && <button onClick={() => setAsking("complete")}>Complete experiment</button>}
-        {id && owns && (status === "archived" ? <button onClick={() => void change("restore")}>Restore experiment</button>
-          : <button onClick={() => setAsking("archive")}>Archive experiment</button>)}
-        <button aria-label="Create experiment on Walker Pi" onClick={() => navigatePortal({view:"walker-new-experiment"}, {extra:{study:id}})}>New experiment</button>
+        {/* The same lifecycle menu as every system. Walker has no valves, so nothing here reaches a controller. */}
+        {id && owns && <LifecycleMenuItems state={state} onChoose={choose} />}
       </>}>
-      {history && record ? <WalkerStudyHistory key={record.id} study={record} /> :
+      {history && record && id ? <WalkerStudyHistory key={[record.id, record.plan_version, record.status, record.recording_state, record.recording_pauses?.length].join(":")}
+        study={record} userId={userId} exporting={exporting} closeExport={() => setExporting(false)} /> :
         <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
           <WalkerExperimentView key={String(userId) + ":" + (id ?? all.id)} userId={userId} experiment={id ? record : null}
             canEdit={canEdit} onEdit={() => open(id,"edit")} onSaved={remember} exporting={exporting} closeExport={() => setExporting(false)} />
         </div></div>}
     </ExperimentPage>
-    {(creating || (record && ((action === "edit" && canEdit) || action === "duplicate"))) &&
-      <WalkerCreateExperiment key={creating ? "new" : id + String(action)} study={creating ? null : record} duplicate={action === "duplicate"}
-        autoPairReady={access?.autopair_ready ?? false} reason={access?.reason ?? (access?.autopair_ready ? "AutoPair is available in controller setup." : "AutoPair readiness could not be verified.")}
+    {(action === "create" || (record && ((action === "edit" && canEdit) || action === "duplicate"))) &&
+      <WalkerCreateExperiment key={action === "create" ? "new" : id + String(action)} study={action === "create" ? null : record} duplicate={action === "duplicate"}
+        {...setupAccess}
         onClose={() => open(id)} onSaved={study => { remember(study); open(study.id); }} />}
+    {record && asking && confirmation ? <ConfirmDialog title={confirmation.title} name={`${record.name} · ${stateLabels(state).join(" · ")}`}
+      facts={confirmation.facts} confirmLabel={confirmation.button} onClose={() => setAsking(null)}
+      onConfirm={async () => { remember(await setWalkerStudyState(record.id, asking)); }} /> : null}
   </>;
 }

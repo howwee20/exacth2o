@@ -1,3 +1,4 @@
+import { fixed } from "./countText";
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
 import { Activity, CheckCircle2, FileUp, FlaskConical, Loader2, ShieldCheck, Trash2 } from "lucide-react";
 import { calibrationReadySampleCount, fitCalibration, nearestCalibrationReading } from "./calibrationFit";
@@ -88,7 +89,7 @@ function displayDate(value: string | null) {
 }
 
 function displayMetric(value: number, digits = 2) {
-  return Number.isFinite(value) ? value.toFixed(digits) : "--";
+  return Number.isFinite(value) ? fixed(value, digits) : "--";
 }
 
 function parseCsv(text: string) {

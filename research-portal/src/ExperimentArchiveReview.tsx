@@ -17,15 +17,22 @@ type ExperimentArchiveReviewProps = {
   action?: LifecycleAction;
   /** The experiment's database id and name. Stop recording needs them because it has no server-side review step. */
   record?: { id: string; name: string };
+  /** The experiment's actual state as short labels, shown in the confirmation. */
+  facts?: readonly string[];
 };
 export type LifecycleAction = "archive" | "complete" | "stop" | "restore";
 
 type Review = { experiment_id: string; experiment_slug: string; experiment_name: string; review_token: string; can_archive: boolean; reason: string };
+// "effect" is what the action does and "after" is the state it leaves, both as short labels.
 const words = {
-  archive: { title: "Archive experiment", confirm: "Archive this experiment. Keep its readings and history.", button: "Archive", done: "archived", failed: "Could not archive the experiment." },
-  complete: { title: "Complete experiment", confirm: "Complete this experiment. Its pots become available and its record is kept.", button: "Complete", done: "completed", failed: "Could not complete the experiment." },
-  stop: { title: "Stop recording", confirm: "Stop recording this experiment. Watering is not changed.", button: "Stop recording", done: "stopped recording", failed: "Could not stop recording." },
-  restore: { title: "Restore experiment", confirm: "Restore this experiment to Home.", button: "Restore", done: "restored", failed: "Could not restore the experiment." },
+  archive: { title: "Archive experiment", confirm: "Leaves Home · record kept", button: "Archive", done: "archived", failed: "Could not archive the experiment.",
+    effect: ["Leaves Home", "Record kept, read only", "Found in the system's Archive"], after: "Archived · read only" },
+  complete: { title: "Complete experiment", confirm: "Frees the pots · record kept", button: "Complete", done: "completed", failed: "Could not complete the experiment.",
+    effect: ["Frees the pots", "Recording ends", "Record kept, read only"], after: "Completed · pots released · read only" },
+  stop: { title: "Stop recording", confirm: "Stops recording · watering not changed", button: "Stop recording", done: "stopped recording", failed: "Could not stop recording.",
+    effect: ["Cannot be resumed", "Pots stay reserved until Complete", "Watering not changed"], after: "Recording stopped · watering not changed" },
+  restore: { title: "Restore experiment", confirm: "Restore to completed history", button: "Restore", done: "restored", failed: "Could not restore the experiment.",
+    effect: ["Returns to completed history", "Completion time kept", "Pots stay released", "Watering not restarted"], after: "Completed · read only · watering not restarted" },
 } as const;
 
 export function ExperimentArchiveReview({
@@ -35,6 +42,7 @@ export function ExperimentArchiveReview({
   onArchived,
   action = "archive",
   record,
+  facts,
 }: ExperimentArchiveReviewProps) {
   const text = words[action];
   const [review, setReview] = useState<Review | null>(null);
@@ -51,7 +59,7 @@ export function ExperimentArchiveReview({
     void (action === "stop"
       // Stopping recording changes no watering and sends nothing to the controller, so there is nothing to check first.
       ? Promise.resolve<Review>({ experiment_id: record?.id ?? "", experiment_slug: experiment, experiment_name: record?.name ?? experiment, review_token: "",
-        can_archive: Boolean(record?.id), reason: "Recording ends now and cannot be resumed. The pots stay reserved until the experiment is completed." })
+        can_archive: Boolean(record?.id), reason: "" })
       : action === "complete" || action === "restore"
       ? preflightExperimentLifecycle(projectId, experiment, action).then((result): Review => ({ ...result, can_archive: result.can_apply }))
       : preflightExperimentArchive(projectId, experiment))
@@ -114,7 +122,7 @@ export function ExperimentArchiveReview({
             <span><Check size={18} /></span>
             <div>
               <strong>{review.experiment_name} {text.done}</strong>
-              <p>Its readings and history remain saved.</p>
+              <p>{text.after}</p>
             </div>
             <button type="button" className="settings-secondary-button" onClick={onClose}>
               Done
@@ -126,16 +134,17 @@ export function ExperimentArchiveReview({
               <span><Archive size={18} /></span>
               <div>
                 <strong>{review.experiment_name}</strong>
-                <p>{review.reason}</p>
+                {facts?.length ? <p>{facts.join(" · ")}</p> : null}
               </div>
             </div>
             {!review.can_archive ? (
               <div className="settings-callout is-error">
                 <AlertTriangle size={17} />
-                <p>No change was made.</p>
+                <p>{review.reason ? `${review.reason} · no change` : "No change"}</p>
               </div>
             ) : (
               <>
+                <ul className="px-fact-list" aria-label="What changes">{text.effect.map(fact => <li key={fact}>{fact}</li>)}</ul>
                 <label className="settings-assistant-confirm">
                   <input
                     type="checkbox"

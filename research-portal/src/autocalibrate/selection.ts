@@ -3,6 +3,8 @@ import type { PotBinding } from "../benchClient";
 import { commissioningIntervalSeconds, isWateringDisabled } from "../commissioning/topologyPlan";
 import type { SelectedPot } from "../commissioning/types";
 import type { PairingRow } from "../types";
+import { heldLabel, pairingHolders, potHolders, type StudyHolds } from "../../../supabase/functions/_shared/pot-availability.mjs";
+import { fieldSelectionBlockReason, type FieldMapRow } from "./fieldMap";
 
 // Which pots can take part in an autocalibration run, and the selection itself.
 //
@@ -85,6 +87,25 @@ export function potAvailability(input: {
     out.set(pairing.name, { available: !reason, reason, notes, lastReadingAtMs: last });
   }
   return out;
+}
+
+/**
+ * Why AutoPair may not take this pot on this machine, or null. A pot a running study holds is
+ * named first ("In use by Calibration Test"); then the machine's own map decides.
+ * `pairings` carry physical pot numbers when the machine has a map.
+ */
+export function autopairBlockReason(
+  pairing: PairingRow,
+  pairings: readonly PairingRow[],
+  holds: StudyHolds,
+  fieldMap: readonly FieldMapRow[] | null,
+): string | null {
+  const holders = [
+    ...(fieldMap && Number.isFinite(pairing.pot_number) ? potHolders(pairing.pot_number, holds, pairings, fieldMap) : []),
+    ...pairingHolders(pairing, holds, pairings),
+  ];
+  const unique = [...new Map(holders.map((holder) => [holder.id, holder])).values()];
+  return heldLabel(unique) ?? fieldSelectionBlockReason([pairing], fieldMap);
 }
 
 const isAvailable = (availability: ReadonlyMap<string, PotAvailability>, name: string) => availability.get(name)?.available !== false;

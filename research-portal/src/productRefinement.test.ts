@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { portalBasePath, parsePortalRoute, portalRouteSearch } from "./portalRoute";
 import { portalExperimentById, type PortalExperiment } from "./experimentRegistry";
 import { experimentBriefHtml, experimentReadingsCsv, reportReadings, type ExperimentReportInput } from "./experimentReport";
-import { latestQualityIssues, vwcQuality } from "./readingQuality";
+import { latestQualityIssues, vwcQuality, vwcText } from "./readingQuality";
 import type { SensorReading } from "./types";
 
 const day=86_400_000;
@@ -56,13 +56,46 @@ describe("experiment exports",()=>{
   const scope={...experiment,pairingNames:["Pot1","Retired pot"]};
   const report={...input,experiment:scope,currentExperiment:experiment,readings:[reading(end-10),reading(end-5,"Retired pot")],preserveRecordedLabels:true};
   const brief=experimentBriefHtml(report);
-  expect(brief).toContain("1 current pots");
-  expect(brief).toContain("1 historical labels");
+  expect(brief).toContain("<span>1 pot</span>");
+  expect(brief).toContain("1 earlier label: Retired pot");
+  expect(brief).not.toMatch(/\b1 (pots|readings|labels)\b/);
   expect(experimentReadingsCsv(report)).toContain("Retired pot");
+ });
+ it("counts flagged readings in the singular and plural and names the pots once",()=>{
+  const pairing={id:12,name:"Pot1",zone:1,pot_number:12,source_sensor_id:1,sensor_key:"sensor:1",source_valve_id:1,valve_key:"0x20:1",wtc_percent_limit:-1000,valve_open_time_ms:2000,measurement_interval_ms:600000} as ExperimentReportInput["pairings"][number];
+  const one=experimentBriefHtml({...input,pairings:[pairing],readings:[reading(end-20,"Pot1",31),reading(end-10,"Pot1",-0.04)]});
+  expect(one).toContain('<p class="notice">1 reading outside 0–100% VWC · pot 12</p>');
+  expect(one).toContain("<p class=\"muted\">2 readings · Stored readings</p>");
+  expect(one).not.toContain("readings need review");
+  const two=experimentBriefHtml({...input,pairings:[pairing],readings:[reading(end-20,"Pot1",-3),reading(end-10,"Pot1",104)]});
+  expect(two).toContain("2 readings outside 0–100% VWC · pot 12");
+  const acknowledged=experimentBriefHtml({...input,pairings:[pairing],readings:[{...reading(end-10,"Pot1",40),sensor_frame:"sdi12_acknowledgement"} as SensorReading]});
+  expect(acknowledged).toContain("1 reading flagged in CSV quality_note · pot 12");
+  expect(experimentBriefHtml({...input,readings:[reading(end-10,"Pot1",40)]})).not.toContain('class="notice">1 reading');
+ });
+ it("never prints negative zero, and an out-of-range value still reads as out of range",()=>{
+  const pairing={id:12,name:"Pot1",zone:1,pot_number:12,source_sensor_id:1,sensor_key:"sensor:1",source_valve_id:1,valve_key:"0x20:1",wtc_percent_limit:-1000,valve_open_time_ms:2000,measurement_interval_ms:600000} as ExperimentReportInput["pairings"][number];
+  const brief=experimentBriefHtml({...input,pairings:[pairing],readings:[reading(end-20,"Pot1",0.02),reading(end-10,"Pot1",-0.04)]});
+  expect(brief).not.toContain("-0.0%");expect(brief).not.toMatch(/>-0\.0</);
+  expect(brief).toContain("<td>-0.04%<br><span class=\"quality\">Review calibration</span></td>");
+  expect(vwcText(-0.04)).toBe("-0.04");expect(vwcText(-0.004)).toBe("-0.004");expect(vwcText(0.04)).toBe("0.0");expect(vwcText(-0)).toBe("0.0");
+  expect(vwcText(-1.26)).toBe("-1.3");expect(vwcText(100.04)).toBe("100.04");expect(vwcText(31.25,2)).toBe((31.25).toFixed(2));expect(vwcText(-0.000001)).toBe("0.0");
+ });
+ it("shows plan watering once, as its own column",()=>{
+  const off={...experiment,currentVersion:2,currentSpec:{assignments:[{pairing_name:"Pot1",watering_enabled:false}]}} as unknown as PortalExperiment;
+  const brief=experimentBriefHtml({...input,experiment:off});
+  expect(brief).toContain("<th>Plan target</th><th>Plan watering</th><th>Controller now</th>");
+  expect(brief).toContain("<td>—</td><td>Off</td><td>Not available</td>");
+  expect(brief).not.toContain("Plan watering off");
+  expect(brief).toContain("Plan revision 2 · controller values as of export");
+  expect(experimentBriefHtml(input)).not.toContain("Plan watering");
  });
  it("states unavailable sources, reporting scope and historical plan boundaries",()=>{
   const brief=experimentBriefHtml({...input,problems:["Notes unavailable"]});
-  expect(brief).toContain("Notes unavailable");expect(brief).toContain("UTC");expect(brief).toContain("not necessarily the complete experiment");expect(brief).toContain("not historical settings at each reading");
+  expect(brief).toContain("Notes unavailable");expect(brief).toContain("UTC");expect(brief).toContain("2 readings · Stored readings");expect(brief).toContain("Plan revision not recorded · controller values as of export");
+  // The brief is a record: labels and numbers. The removed paragraphs do not return.
+  for(const removed of ["not necessarily the complete experiment","Each line is one pot","All timestamps use UTC","Valve openings are controller records","check the CSV quality_note column"])expect(brief).not.toContain(removed);
+  expect(brief).toContain("<footer><p>Generated 2026-10-06 00:00:00 UTC</p></footer>");
  });
 });
 describe("measurement quality",()=>{

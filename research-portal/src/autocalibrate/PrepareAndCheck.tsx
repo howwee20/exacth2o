@@ -1,3 +1,4 @@
+import { countText } from "../countText";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Play, RefreshCw, ShieldCheck } from "lucide-react";
 import { summarizeBaseline } from "../commissioning/analysis";
@@ -67,7 +68,7 @@ export function PrepareStep({ ctx }: { ctx: WorkspaceContext }) {
       </div>
       <p className="settings-muted">
         Original settings saved at {formatWhen(ctx.session.started_at)}. Restore them when the session ends.
-        {ctx.record.carriedForward.length ? ` Original settings carried forward for ${ctx.record.carriedForward.length} pots from an earlier run.` : ""}
+        {ctx.record.carriedForward.length ? ` Original settings carried forward for ${countText(ctx.record.carriedForward.length, "pot")} from an earlier run.` : ""}
       </p>
       {!ctx.controllerOnline ? <p className="ac-notice">The controller is offline. A change queued now waits until it reconnects and confirms it.</p> : null}
       {state.notPrepared.length === 0 && !batch ? (
@@ -91,7 +92,7 @@ export function PrepareStep({ ctx }: { ctx: WorkspaceContext }) {
           </label>
           <div className="ac-actions">
             <button type="button" className="settings-primary-button" disabled={!ack || busy || ctx.controlBusy || !ctx.configHash} onClick={() => void queue()}>
-              {busy ? "Queuing…" : `Queue the change: prepare ${needing.length || names.length} pots`}
+              {busy ? "Queuing…" : `Queue the change: prepare ${countText(needing.length || names.length, "pot")}`}
             </button>
             {!ctx.configHash ? <p className="settings-error-line">The controller configuration copy is unavailable, so settings cannot be changed right now.</p> : null}
           </div>
@@ -317,7 +318,7 @@ export function CheckStep({ ctx, staleRun }: { ctx: WorkspaceContext; staleRun: 
         {mode === "real" ? (
           <>
             <p className="commission-real-banner"><AlertTriangle size={16} aria-hidden="true" /> <strong>Real valves.</strong>
-              {" "}Opens {resumable && result ? pots.length - result.completedValves.length : pots.length} valves one at a time for {config.pulseSeconds} s each, about {formatDuration(estimate.typicalMinutes)} in all.
+              {" "}Opens {countText(resumable && result ? pots.length - result.completedValves.length : pots.length, "valve")} one at a time for {config.pulseSeconds} s each, about {formatDuration(estimate.typicalMinutes)} in all.
               Stay reachable: you can stop it from any page of the portal, and closing this tab stops it before its next pulse.</p>
             <label className="commission-confirm">
               <span>Type <code>{phrase}</code> to confirm</span>

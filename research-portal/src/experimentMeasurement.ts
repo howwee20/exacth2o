@@ -1,3 +1,4 @@
+import { countText } from "./countText";
 import { calibrationReference } from "./calibrationReference";
 import { type ExperimentGraphGroup, type Treatment } from "./experimentPresentation";
 import { isObservationOnlyExperiment, type PortalExperiment } from "./experimentRegistry";
@@ -144,7 +145,7 @@ export function groupTarget(
   const unwatered = groupPairings.filter(pairingWateringDisabled).length;
   if (unwatered > 0 && !allDisabled && presentation.kind !== "sensing_only" && presentation.kind !== "completed") {
     label = `${label} · ${unwatered} ${unwatered === 1 ? "pot" : "pots"} unwatered`;
-    detail = `${detail} Automatic watering is disabled for ${unwatered} of ${groupPairings.length} pots in this group.`;
+    detail = `${detail} Automatic watering is disabled for ${unwatered} of ${countText(groupPairings.length, "pot")} in this group.`;
   }
   return { ...presentation, label, detail, planMismatch };
 }

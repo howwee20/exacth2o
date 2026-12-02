@@ -100,12 +100,11 @@ if (missingMarkerColorSource.length) {
   throw new Error("Portal source is missing per-pot watering marker colors.");
 }
 
-// The current builder hides occupied pots unless requested, and always disables
-// them when shown. Check that behavior rather than retired explanatory copy.
+// Held pots cannot be added. A stale selection may still be removed.
 const requiredOccupiedPotSource = [
-  'const occupancy = occupiedByName.get(pairing.name) ?? [];',
-  'const occupied = occupancy.length > 0;',
-  'disabled={occupied}',
+  'const occupancy = occupiedByName.get(pairing.name);',
+  'if (occupancy?.length && !selectedNames.has(pairing.name))',
+  'disabled={occupied && !selected}',
 ];
 if (requiredOccupiedPotSource.some((value) => !appSource.includes(value))) {
   throw new Error("Portal source is missing occupied-pot selection protection.");

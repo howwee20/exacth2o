@@ -1,3 +1,4 @@
+import { vwcText } from "../readingQuality";
 import { type PortalExperiment } from "../experimentRegistry";
 import { freshnessThresholds, validCadenceMs } from "../measurementFreshness";
 import { colorForPairing, metricValue, plantGroupForPairing, treatmentForPairing } from "../portalPresentation";
@@ -63,12 +64,12 @@ export function seriesSummary(series: ChartSeries, window?: TimeBounds | null) {
 
 /** "31.2%" for a measured value; an em dash, never zero, when there is no reading. */
 export function formatVwcReading(value: number | null | undefined, digits = 1) {
-  return value == null || !Number.isFinite(value) ? "—" : `${value.toFixed(digits)}%`;
+  return value == null || !Number.isFinite(value) ? "—" : `${vwcText(value, digits)}%`;
 }
 
 /** Spoken form for labels: "31.2 percent VWC" or "no reading". */
 export function describeVwcReading(value: number | null | undefined) {
-  return value == null || !Number.isFinite(value) ? "no reading" : `${value.toFixed(1)} percent VWC`;
+  return value == null || !Number.isFinite(value) ? "no reading" : `${vwcText(value)} percent VWC`;
 }
 
 export type GroupComparison = {

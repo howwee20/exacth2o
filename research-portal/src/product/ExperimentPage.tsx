@@ -15,8 +15,8 @@ export function ExperimentNotFound({ id, loading }: { id: string; loading: boole
         <p className="px-empty" role="status">Loading the experiment…</p>
       ) : (
         <div className="px-empty" role="alert">
-          <p><b>No experiment “{id}” is visible to this account.</b></p>
-          <p>It may belong to another project, be archived, or be limited to other roles. Open your system from Home to see its experiments.</p>
+          <p><b>Experiment “{id}”</b></p>
+          <p>Not available to this account</p>
         </div>
       )}
     </section>
@@ -35,6 +35,7 @@ export function ExperimentPage({
   actions,
   secondaryActions,
   shareRoute,
+  tabRoute,
   notice,
   children,
 }: {
@@ -48,6 +49,8 @@ export function ExperimentPage({
   actions?: ReactNode;
   secondaryActions?: ReactNode;
   shareRoute?: { route: PortalRoute; extra: Record<string, string | null> };
+  /** Where the traces and the history of this experiment live, for a system that keeps them under its own view. */
+  tabRoute?: (tab: "pots" | "record") => { to: PortalRoute; extra?: Record<string, string | null> };
   /** A line about the experiment's own state, such as paused recording, shown above the graph. */
   notice?: ReactNode;
   children: ReactNode;
@@ -89,8 +92,8 @@ export function ExperimentPage({
             {actions}
             <DisclosureMenu className="px-menu px-more-actions">
               <summary>More</summary><div className="px-menu-panel" onClick={(event) => { if ((event.target as HTMLElement).closest("a,button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
-              {tab === "record" ? <PortalLink to={{ view: "experiment", experiment: experiment.id, tab: "pots", pot: null }}>Back to traces</PortalLink>
-                : recordAvailable ? <PortalLink to={{ view: "experiment", experiment: experiment.id, tab: "record", pot: null }}>Experiment history</PortalLink> : null}
+              {tab === "record" ? <PortalLink {...(tabRoute?.("pots") ?? { to: { view: "experiment", experiment: experiment.id, tab: "pots", pot: null } })}>Back to traces</PortalLink>
+                : recordAvailable ? <PortalLink {...(tabRoute?.("record") ?? { to: { view: "experiment", experiment: experiment.id, tab: "record", pot: null } })}>Experiment history</PortalLink> : null}
               {secondaryActions}
               <button type="button" onClick={() => void copy(shareRoute?.route ?? { view: "experiment", experiment: experiment.id, tab, pot: null }, "Link copied", shareRoute?.extra)}>{copied ?? "Copy link"}</button>
               </div>

@@ -55,7 +55,7 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   await page.reload();
   await page.locator('.px-more-actions > summary').click();
-  await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
+  await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true })).toBeVisible();
   await page.locator('.px-more-actions > summary').click();
   const pots = page.getByRole('button', {name:'Pots', exact:true});
   if (await pots.getAttribute('aria-expanded') !== 'true') await pots.click();
@@ -78,7 +78,8 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect(page.getByRole('heading',{name:'Walker group references'})).toBeVisible();
   await expect(page.getByRole('slider',{name:/^(Control|Drought) target$/})).toHaveCount(2);
   await page.getByRole('button',{name:'Watering',exact:true}).click();
-  await expect(page.getByText(/Watering history is unavailable/)).toBeVisible();
+  await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Watering activity', exact: true }).getByRole('status')).toHaveText('0 openings');
   expect(writes).toHaveLength(1);
   await page.goto('/portal?view=controller');
   await expect(page.locator('.px-system-tile-name')).toHaveText(['Walker Pi']);

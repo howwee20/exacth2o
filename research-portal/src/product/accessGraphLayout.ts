@@ -11,6 +11,67 @@ export const columns = { person: 136, machine: 500, experiment: 876 } as const;
 export const worldWidth = 1012;
 const top = 76, gap = 14;
 
+export type GraphMachineData = {
+  id: string;
+  name: string;
+  /** People who can open the system; null when that could not be read. */
+  team: readonly { email: string; role: string }[] | null;
+  /** `key` is the study's database id, the only thing an owner record is matched on. */
+  studies: readonly { id: string; key: string; name: string; count: number }[] | null;
+  /** The recorded creator of each study; null when that could not be read. */
+  owners: readonly { study_id: string; owner_email: string | null; visible_to_roles?: readonly string[] | null }[] | null;
+};
+const roleName = (role?: string) => role === "admin" ? "Administrator" : role ? role[0].toUpperCase() + role.slice(1) : "Access";
+const potCount = (count: number) => `${count} ${count === 1 ? "pot" : "pots"}`;
+
+/**
+ * Cards and links from what each system reported. A person is linked to a study only by the owner
+ * record for that study's id: never by a name, and never because they can open the system.
+ */
+export function buildAccessGraph(machines: readonly GraphMachineData[]) {
+  const gaps: string[] = [], ownerGaps: string[] = [], edges: GraphEdge[] = [];
+  const people = new Map<string, { roles: string[]; systems: string[] }>();
+  const owned = new Map<string, number>();
+  const perMachine = machines.map(machine => {
+    const id = `m:${machine.id}`, experiments: GraphNode[] = [];
+    if (!machine.team || !machine.studies) gaps.push(machine.name);
+    let members = 0;
+    for (const member of machine.team ?? []) {
+      const email = member.email.trim().toLowerCase();
+      if (!email) continue;
+      const person = people.get(email) ?? { roles: [], systems: [] };
+      person.roles.push(member.role); person.systems.push(machine.name);
+      people.set(email, person); members++;
+      edges.push({ from: `p:${email}`, to: id, kind: "access", label: member.role });
+    }
+    if (machine.studies?.length && !machine.owners) ownerGaps.push(machine.name);
+    const ownerOf = new Map((machine.owners ?? []).map(row => [row.study_id, row]));
+    for (const study of machine.studies ?? []) {
+      const node = `e:${machine.id}:${study.id}`, record = ownerOf.get(study.key);
+      const adminsOnly = record?.visible_to_roles != null && !record.visible_to_roles.includes("researcher");
+      experiments.push({ id: node, kind: "experiment", label: study.name, detail: [potCount(study.count), adminsOnly ? "Admins only" : null].filter(Boolean).join(" · ") });
+      edges.push({ from: node, to: id, kind: "runs" });
+      const email = record?.owner_email?.trim().toLowerCase();
+      if (!email) continue;
+      if (!people.has(email)) people.set(email, { roles: [], systems: [] });
+      owned.set(email, (owned.get(email) ?? 0) + 1);
+      edges.push({ from: `p:${email}`, to: node, kind: "owner" });
+    }
+    const system: GraphNode = { id, kind: "machine", label: machine.name,
+      detail: [experiments.length ? `${experiments.length} ${experiments.length === 1 ? "experiment" : "experiments"}` : "No experiment",
+        machine.team ? `${members} ${members === 1 ? "person" : "people"}` : null].filter(Boolean).join(" · ") };
+    return [system, ...experiments];
+  });
+  const persons = [...people].sort(([a], [b]) => a.localeCompare(b)).map(([email, person]): GraphNode => {
+    const role = person.roles.includes("admin") ? "admin" : person.roles[0];
+    const studies = owned.get(email) ?? 0;
+    return { id: `p:${email}`, kind: "person", label: email, role,
+      detail: [person.systems.length ? `${roleName(role)} · ${person.systems.length} ${person.systems.length === 1 ? "system" : "systems"}` : "No system access",
+        studies ? `owns ${studies}` : null].filter(Boolean).join(" · ") };
+  });
+  return { nodes: [...perMachine.flat(), ...persons], edges, gaps, ownerGaps };
+}
+
 export function layoutAccessGraph(nodes: readonly GraphNode[], edges: readonly GraphEdge[]): { places: Map<string, Point>; height: number } {
   const places = new Map<string, Point>();
   const machines = nodes.filter(node => node.kind === "machine");
@@ -29,7 +90,9 @@ export function layoutAccessGraph(nodes: readonly GraphNode[], edges: readonly G
   const height = y;
   // People sit level with the systems they can open, then spread just enough not to overlap.
   const people = nodes.filter(node => node.kind === "person").map(node => {
-    const reach = linkedTo(node.id, "access").map(id => places.get(id)?.y).filter((value): value is number => value != null);
+    const level = (kind: GraphEdge["kind"]) => linkedTo(node.id, kind).map(id => places.get(id)?.y).filter((value): value is number => value != null);
+    // Someone who only owns a study, with no system of their own, sits level with that study.
+    const reach = level("access").length ? level("access") : level("owner");
     return { node, want: reach.length ? reach.reduce((sum, value) => sum + value, 0) / reach.length : height / 2 };
   }).sort((a, b) => a.want - b.want || a.node.id.localeCompare(b.node.id));
   const step = cardSize.person.height + gap;

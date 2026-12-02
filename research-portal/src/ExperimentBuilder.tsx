@@ -1,8 +1,9 @@
 import { navigatePortal, usePortalQueryValue } from "./portalRoute";
-import { DiscoveryPanel, discoveryRequest, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
+import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
 import { controllerLibrary } from "./benchCalibration/model";
 import {
   Component,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -34,6 +35,7 @@ import {
 } from "./experimentSpec";
 import {
   activeExperimentPotOccupancy,
+  experimentPotHolds,
   pairingsForExperiment,
   type PortalExperiment,
 } from "./experimentRegistry";
@@ -50,6 +52,7 @@ import { potRanges } from "./product/directExperimentModel";
 import { installationFieldMap, potCount } from "./autocalibrate/fieldMap";
 import { MoistureAlerts, type AlertEditor } from "./phoneAlerts/MoistureAlerts";
 import { ExperimentPotPicker, useExperimentFieldPots } from "./ExperimentPotPicker";
+import { listedPots } from "../../supabase/functions/_shared/pot-availability.mjs";
 import {
   assignmentInGroup,
   groupTones,
@@ -79,6 +82,10 @@ type ExperimentBuilderProps = {
   experiment?: PortalExperiment | null;
   template?: PortalExperiment | null;
   experiments?: readonly PortalExperiment[];
+  /** The saved studies could not be read, so which pots are in use is not known. */
+  experimentsUnavailable?: boolean;
+  /** Reads the saved studies again. The pot picker waits for it: a tab left open never offers a pot from an old list. */
+  refreshExperiments?: () => Promise<unknown>;
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
@@ -119,7 +126,7 @@ class ExperimentBuilderErrorBoundary extends Component<{
         >
           <AlertTriangle size={24} aria-hidden="true" />
           <h2 id="experiment-builder-recovery-title">This experiment could not be opened</h2>
-          <p>The portal kept your experiment unchanged. Close this screen and reload before trying again.</p>
+          <p>Experiment unchanged · close and reload to retry</p>
           <button type="button" className="is-primary" onClick={this.props.onClose}>
             Close editor
           </button>
@@ -150,6 +157,8 @@ function ExperimentBuilderContent({
   experiment = null,
   template = null,
   experiments = noPortalExperiments,
+  experimentsUnavailable = false,
+  refreshExperiments,
   presentation = "modal",
   systemName,
   renderCalibration,
@@ -218,6 +227,15 @@ function ExperimentBuilderContent({
   const [autocalibrate, setAutocalibrate] = useState(false);
   const [calibratedPots, setCalibratedPots] = useState<string | null>(null);
   const [attemptedReview, setAttemptedReview] = useState(false);
+  // Which pots are in use is read again when this screen opens, and again after the server refuses a pot.
+  const [occupancyChecked, setOccupancyChecked] = useState(!refreshExperiments);
+  const readExperiments = useRef(refreshExperiments);
+  readExperiments.current = refreshExperiments;
+  const recheckOccupancy = useCallback(async () => {
+    try { await readExperiments.current?.(); } finally { setOccupancyChecked(true); }
+  }, []);
+  useEffect(() => { void recheckOccupancy(); }, [recheckOccupancy]);
+  const occupancyKnown = occupancyChecked && !experimentsUnavailable;
 
   useEffect(() => {
     if (presentation !== "modal") return;
@@ -252,15 +270,15 @@ function ExperimentBuilderContent({
     () => new Set(draft.assignments.map((assignment) => assignment.pairing_name)),
     [draft.assignments],
   );
+  // One availability rule for both pickers: the pot map of a new study and the pot list of an edited one.
+  const editedExperimentId = experiment?.databaseId ?? experiment?.id;
+  const holds = useMemo(() => experimentPotHolds(experiments, editedExperimentId), [editedExperimentId, experiments]);
   const occupiedByName = useMemo(
-    () => activeExperimentPotOccupancy(
-      experiments,
-      experiment?.databaseId ?? experiment?.id,
-    ),
-    [experiment?.databaseId, experiment?.id, experiments],
+    () => activeExperimentPotOccupancy(experiments, editedExperimentId, pairings),
+    [editedExperimentId, experiments, pairings],
   );
   const fieldMap = editing || recordingOnly ? null : (machine ? (machine.calibration ? machine.map : null) : builtInMap);
-  const fieldPots = useExperimentFieldPots(fieldMap, pairings, occupiedByName);
+  const fieldPots = useExperimentFieldPots(fieldMap, pairings, holds);
   useEffect(()=>{
     if(!fieldMap)return;
     let mounted=true;
@@ -268,6 +286,17 @@ function ExperimentBuilderContent({
     return ()=>{mounted=false};
   },[fieldMap,requestedRun,scope]);
   const openRun=(id:string|null)=>navigatePortal({view:"new-experiment"},{replace:true,extra:{discovery:id}});
+  // A link to a finished Autopair run opens its record, read only. The open run keeps its own screen.
+  const [savedRun,setSavedRun]=useState<DiscoveryRun|null>(null);
+  useEffect(()=>{
+    if(!requestedRun||!deviceId||recordingOnly||editing){setSavedRun(null);return;}
+    let mounted=true;
+    // Only a run that is not the open one is asked for as a record.
+    void discoveryRequest("status",{},scope).then(open=>open?.id===requestedRun?null:savedDiscovery(requestedRun,scope))
+      .then(run=>{if(mounted)setSavedRun(run)}).catch(()=>{if(mounted)setSavedRun(null)});
+    return ()=>{mounted=false};
+  },[requestedRun,deviceId,recordingOnly,editing,scope]);
+  const savedRecord=savedRun&&savedRun.id===requestedRun&&discovery?.id!==requestedRun?savedRun:null;
   useEffect(()=>{
     if(!discovery || usingRun || discoveryBusy || (requestedRun!==discovery.id && !["running","applying"].includes(discovery.status)))return;
     let mounted=true;
@@ -277,23 +306,29 @@ function ExperimentBuilderContent({
     },4000);
     return ()=>{mounted=false;window.clearTimeout(timer)};
   },[discovery,usingRun,discoveryBusy,requestedRun,scope]);
-  const fieldSelectionBlocked = fieldPots !== null && (unpairedPots.size > 0 || draft.assignments.some(
+  const fieldSelectionBlocked = (fieldPots !== null && (unpairedPots.size > 0 || draft.assignments.some(
     assignment => !fieldPots.assignable.has(assignment.pairing_name),
-  ));
-  const availablePairingCount = useMemo(
-    () => sortedPairings.filter((pairing) => !occupiedByName.has(pairing.name)).length,
-    [occupiedByName, sortedPairings],
-  );
-  const visiblePairings = sortedPairings.filter((pairing) => showOccupied || !occupiedByName.has(pairing.name));
-  const freePairings = visiblePairings.filter((pairing) => !occupiedByName.has(pairing.name));
+  ))) || draft.assignments.some((assignment) => occupiedByName.has(assignment.pairing_name));
+  // The pot list shows each physical pot once. Older pairing names on the same valve are that pot, under the
+  // name this study already uses; they are not second choices.
+  const ownNames = useMemo(() => [...selectedNames, ...(experiment?.pairingNames ?? [])], [experiment?.pairingNames, selectedNames]);
+  const listedPairings = useMemo(() => listedPots(sortedPairings, holds, { keep: ownNames }), [holds, ownNames, sortedPairings]);
+  const availablePairingCount = listedPairings.filter((pot) => pot.free).length;
+  const lockedPairingCount = listedPairings.length - availablePairingCount;
+  // A pot this draft still holds stays listed after another study takes it, so it can be removed.
+  const visiblePairings = listedPairings.filter((pot) => showOccupied || pot.free || selectedNames.has(pot.pairing.name));
+  const heldSelection = draft.assignments.filter((assignment) => occupiedByName.has(assignment.pairing_name));
+  const freePairings = listedPairings.filter((pot) => pot.free).map((pot) => pot.pairing);
   const allSelected = freePairings.length > 0 && freePairings.every((pairing) => selectedNames.has(pairing.name));
-  // Two inventory entries can carry the same pot number; those are told apart by name.
+  // Two different pots can carry the same pot number; those are told apart by name.
   const repeatedNumbers = useMemo(() => {
     const seen = new Set<number>(); const repeated = new Set<number>();
-    for (const pairing of pairings) (seen.has(pairing.pot_number) ? repeated : seen).add(pairing.pot_number);
+    for (const { pairing } of listedPairings) (seen.has(pairing.pot_number) ? repeated : seen).add(pairing.pot_number);
     return repeated;
-  }, [pairings]);
-  const shownModes = recordingOnly ? [observationOption, modeOptions[1]] : offerObservation ? [...modeOptions, observationOption] : modeOptions;
+  }, [listedPairings]);
+  // A system without valves keeps Control in its usual place, switched off, and records observations instead.
+  const shownModes = recordingOnly || offerObservation ? [...modeOptions, observationOption] : modeOptions;
+  const noValves = "No valves on this system";
   const modeLabel = [...modeOptions, observationOption].find(([mode]) => mode === draft.mode)?.[1] ?? "Control";
   const confirming = Boolean(controlPlan);
   const potsKey = JSON.stringify([...selectedNames].sort().map(name => {
@@ -353,16 +388,14 @@ function ExperimentBuilderContent({
   const togglePairing = (pairing: PairingRow) => {
     if (fieldPots && !fieldPots.assignable.has(pairing.name)) return;
     const occupancy = occupiedByName.get(pairing.name);
-    if (occupancy?.length) {
-      setError(
-        `Pot ${pairing.pot_number} is currently used by ${
-          occupancy.map((item) => item.experimentName).join(", ")
-        }. Remove it from that experiment before selecting it here.`,
-      );
+    if (occupancy?.length && !selectedNames.has(pairing.name)) {
+      setError(`Pot ${pairing.pot_number} is in use by ${occupancy.map((item) => item.experimentName).join(", ")}.`);
       return;
     }
     clearReview();
-    const leaving = selectedNames.has(pairing.name) && groupByPot[pairing.name] === activeGroup.id;
+    setError(null);
+    // A pot another study has since taken can only leave this draft.
+    const leaving = selectedNames.has(pairing.name) && (Boolean(occupancy?.length) || groupByPot[pairing.name] === activeGroup.id);
     setGroupByPot((current) => {
       const next = { ...current };
       if (leaving) delete next[pairing.name]; else next[pairing.name] = activeGroup.id;
@@ -456,6 +489,30 @@ function ExperimentBuilderContent({
     updateDraft("assignments", [...draft.assignments, ...joining.map((pairing) => inGroup(pairing, activeGroup, draft.mode))]);
   };
 
+  // Without a valve map the same range entry works on the pot list: "1–12" or "1, 4, 7" joins the active group.
+  const addListRange = () => {
+    const highest = Math.max(0, ...pairings.map((pairing) => pairing.pot_number));
+    const requested = new Set<number>();
+    for (const token of potRange.trim().split(/\s*,\s*/)) {
+      const match = /^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$/.exec(token);
+      const first = Number(match?.[1]), last = Number(match?.[2] ?? match?.[1]);
+      if (!match || first < 1 || first > last || last > highest) { setError(`Enter pots from 1 to ${highest}, for example 1–12 or 1, 4, 7.`); return; }
+      for (let n = first; n <= last; n++) requested.add(n);
+    }
+    const free = new Map<number, PairingRow>();
+    for (const pairing of sortedPairings) if (!occupiedByName.has(pairing.name) && !free.has(pairing.pot_number)) free.set(pairing.pot_number, pairing);
+    const blocked = [...requested].filter((n) => !free.has(n));
+    if (blocked.length) { setError(`Unavailable pots: ${blocked.join(", ")}. Edit the range to continue.`); return; }
+    const joining = [...requested].map((n) => free.get(n)!);
+    const names = new Set(joining.map((pairing) => pairing.name));
+    setGroupByPot({ ...groupByPot, ...Object.fromEntries(joining.map((pairing) => [pairing.name, activeGroup.id])) });
+    updateDraft("assignments", [
+      ...draft.assignments.filter((assignment) => !names.has(assignment.pairing_name)),
+      ...joining.map((pairing) => inGroup(pairing, activeGroup, draft.mode, draft.assignments.find((assignment) => assignment.pairing_name === pairing.name))),
+    ]);
+    setPotRange(""); setError(null);
+  };
+
   const clearSelection = () => {
     setGroupByPot({});
     updateDraft("assignments", []);
@@ -504,6 +561,7 @@ function ExperimentBuilderContent({
       setDraftInventoryUpdatedAt(result.inventory_updated_at);
     } catch (nextError) {
       setError(nextError instanceof Error ? nextError.message : "Could not check the experiment.");
+      void recheckOccupancy();
     } finally {
       setBusy(false);
     }
@@ -564,6 +622,7 @@ function ExperimentBuilderContent({
           ? "Could not save the experiment."
           : "Could not create the experiment.",
       );
+      void recheckOccupancy();
     } finally {
       setBusy(false);
     }
@@ -635,7 +694,7 @@ function ExperimentBuilderContent({
       const pairing=fieldPots.available.get(c.pot);
       const match=discovery.matches.find(m=>m.pot===c.pot);
       if(!pairing || (match && (pairing.name!==match.name || pairing.sensor_key!==match.sensorKey))){
-        setError("Refreshing the new controller pairings. Tap Continue again when the inventory has loaded.");await refreshInventory?.();return;
+        setError("Refreshing pairings · tap Continue when loaded");await refreshInventory?.();return;
       }
       assignments.push(assignmentInGroup(assignmentForMode(pairing,discovery.setup.mode),{id:c.group,name:c.group,target:c.target,tone:0},discovery.setup.mode,1));
     }
@@ -669,7 +728,7 @@ function ExperimentBuilderContent({
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}
       >
-        {discovery && requestedRun === discovery.id && !usingRun ? null : <header className="experiment-builder-header">
+        {savedRecord || (discovery && requestedRun === discovery.id && !usingRun) ? null : <header className="experiment-builder-header">
           <div>
             <h2 id="experiment-builder-title">
               {discovery && requestedRun===discovery.id && !usingRun ? discovery.setup.name : editing ? `Edit ${experiment?.name ?? "experiment"}` : template ? "Duplicate experiment" : "New experiment"}
@@ -681,11 +740,12 @@ function ExperimentBuilderContent({
           </button>
         </header>}
 
-        {discovery&&requestedRun===discovery.id&&!usingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={()=>void continueWithMatches()} />{error&&<p role="alert">{error}</p>}</div> : step === "setup" ? (
+        {savedRecord ? <div className="experiment-builder-review"><DiscoveryRecord run={savedRecord} onClose={()=>openRun(null)} /></div>
+        : discovery&&requestedRun===discovery.id&&!usingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={()=>void continueWithMatches()} />{error&&<p role="alert">{error}</p>}</div> : step === "setup" ? (
           <>
             <div className="experiment-builder-review">
               <fieldset className="experiment-builder-editable" disabled={busy || confirming}>
-                {template ? <p className="settings-muted">Copied from {template.name}. Choose its pots.</p> : null}
+                {template ? <p className="settings-muted">Copied from {template.name} · choose pots</p> : null}
                 <div className="xb-top">
                   <label className="xb-name">
                     Experiment name
@@ -707,7 +767,8 @@ function ExperimentBuilderContent({
                           className={draft.mode === mode ? "is-selected" : ""}
                           key={mode}
                           aria-pressed={draft.mode === mode}
-                          title={description}
+                          disabled={recordingOnly && mode === "controlled"}
+                          title={recordingOnly && mode === "controlled" ? noValves : description}
                           onClick={() => updateMode(mode)}
                         >
                           {label}
@@ -717,15 +778,18 @@ function ExperimentBuilderContent({
                   </fieldset>
                 </div>
 
-                {recordingOnly && <p className="settings-muted">Group targets are VWC references. This study records sensor readings.</p>}
+                {recordingOnly && <p className="settings-muted">Recording only · targets are reference lines</p>}
                 {experiment && !recordingOnly && <ExperimentSoilCalibration
                   experiment={experiment} projectId={projectId} deviceId={deviceId ?? undefined}
                   config={config} pairings={pairingsForExperiment(pairings, experiment)}
                 />}
 
+                {recordingOnly && draft.mode === "calibration" && <section className="xb-section bench-calibration" aria-label="Soil calibration worksheet">
+                  <div className="xb-heading"><h3>Soil calibration</h3><span>Not set up on this system</span></div>
+                </section>}
                 {!unpairedPots.size && benchOpened && renderBenchCalibration && <div hidden={draft.mode !== "calibration"}>{renderBenchCalibration(draft, name => updateDraft("bench_calibration_name", name))}</div>}
 
-                {unpairedPots.size>0 && <section className="xb-section"><label>Soil calibration <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Autopair will find the sensor for each unpaired pot by measuring its moisture rise.</p></section>}
+                {unpairedPots.size>0 && <section className="xb-section"><label>Soil calibration <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Finds each pot's sensor by its moisture rise</p></section>}
                 <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Groups</h3>
@@ -781,7 +845,13 @@ function ExperimentBuilderContent({
                 </section>
 
                 {fieldPots && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addPotRange}>Add to group</button></div>}
-                {fieldPots ? <ExperimentPotPicker
+                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addListRange}>Add to group</button></div>}
+                {!occupancyKnown ? <section className="xb-section">
+                  <div className="xb-heading"><h3>Pots</h3></div>
+                  {occupancyChecked
+                    ? <p className="experiment-builder-error" role="alert">Pots in use unavailable <button type="button" className="xb-link" onClick={() => { setOccupancyChecked(false); void recheckOccupancy(); }}>Retry</button></p>
+                    : <p className="settings-muted" role="status">Checking pots in use…</p>}
+                </section> : fieldPots ? <ExperimentPotPicker
                   model={fieldPots}
                   selected={selectedNames}
                   unpairedPots={unpairedPots}
@@ -796,15 +866,14 @@ function ExperimentBuilderContent({
                     <div className="xb-heading-tools">
                       {freePairings.length && !allSelected ? <button type="button" className="xb-link" onClick={selectAll}>Select all</button> : null}
                       {draft.assignments.length ? <button type="button" className="xb-link" onClick={clearSelection}>Clear selection</button> : null}
-                      {occupiedByName.size ? <label className="xb-check"><input type="checkbox" checked={showOccupied} onChange={(event) => setShowOccupied(event.target.checked)} />Show pots in use ({occupiedByName.size})</label> : null}
+                      {lockedPairingCount ? <label className="xb-check"><input type="checkbox" checked={showOccupied} onChange={(event) => setShowOccupied(event.target.checked)} />Show pots in use ({lockedPairingCount})</label> : null}
                     </div>
                   </div>
                   {!visiblePairings.length ? <p className="settings-muted">All pots are in use.</p> : null}
                   <div className="xb-pots">
-                    {visiblePairings.map((pairing) => {
+                    {visiblePairings.map(({ pairing, free, reason }) => {
                       const selected = selectedNames.has(pairing.name);
-                      const occupancy = occupiedByName.get(pairing.name) ?? [];
-                      const occupied = occupancy.length > 0;
+                      const occupied = !free;
                       const repeated = repeatedNumbers.has(pairing.pot_number);
                       const group = selected ? groups.find((item) => item.id === groupByPot[pairing.name]) : undefined;
                       const groupName = group ? group.name.trim() || "Unnamed group" : "";
@@ -818,17 +887,15 @@ function ExperimentBuilderContent({
                           ].filter(Boolean).join(" ")}
                           key={pairing.name}
                           onClick={() => togglePairing(pairing)}
-                          disabled={occupied}
+                          disabled={occupied && !selected}
                           aria-pressed={selected}
                           aria-label={occupied
-                            ? `Pot ${pairing.pot_number}, used by ${
-                              occupancy.map((item) => item.experimentName).join(", ")
-                            }`
+                            ? `Pot ${pairing.pot_number}, ${reason}${selected ? ", selected" : ""}`
                             : `Pot ${pairing.pot_number}${repeated ? ` (${pairing.name})` : ""}${
                               selected ? `, ${groupName}` : ""
                             }`}
                           title={occupied
-                            ? `Used by ${occupancy.map((item) => item.experimentName).join(", ")}`
+                            ? reason ?? undefined
                             : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}`}
                         >
                           {pairing.pot_number}
@@ -838,7 +905,11 @@ function ExperimentBuilderContent({
                   </div>
                 </section>}
 
-                {phoneAlerts && deviceId && <MoistureAlerts ref={alerts} projectId={projectId} deviceId={deviceId}
+                {recordingOnly && <section className="xb-section moisture-alerts" aria-label="Moisture alerts">
+                  <div className="xb-heading"><h3>Moisture alerts</h3><span>Not set up on this system</span></div>
+                  <fieldset disabled><label className="xb-check xb-autocal"><input type="checkbox" disabled />Monitor pots in this experiment</label></fieldset>
+                </section>}
+                {phoneAlerts && deviceId && !recordingOnly && <MoistureAlerts ref={alerts} projectId={projectId} deviceId={deviceId}
                   experimentId={experiment?.databaseId} targets={draft.assignments.flatMap(a => a.target_vwc_percent == null || a.target_vwc_percent < 0 || a.target_vwc_percent > 100 ? [] : [a.target_vwc_percent])} />}
                 <details className="experiment-builder-details">
                   <summary>More options</summary>
@@ -912,8 +983,10 @@ function ExperimentBuilderContent({
                 </label> : null}
               </fieldset>
               {error ? <p className="experiment-builder-error" role="alert">{error}</p> : null}
-              {fieldSelectionBlocked && !unpairedPots.size ? <p className="settings-muted" role="status">Remove unavailable pots and pots that need a controller pairing before continuing.</p> : null}
-              {calibrationRunning ? <p className="settings-muted" role="status">Autopair is running. Finish or stop it first.</p> : null}
+              {heldSelection.length && !error ? <p className="experiment-builder-error" role="alert">{heldSelection.map((assignment) =>
+                `${assignmentLabel(assignment.pairing_name)} is in use by ${occupiedByName.get(assignment.pairing_name)!.map((item) => item.experimentName).join(", ")}`).join(" · ")}</p>
+                : fieldSelectionBlocked && !unpairedPots.size && !heldSelection.length ? <p className="settings-muted" role="status">Remove unavailable and unpaired pots</p> : null}
+              {calibrationRunning ? <p className="settings-muted" role="status">Autopair running · finish or stop it first</p> : null}
               {attemptedReview && !error && validationIssues.length ? (
                 <p className="experiment-builder-error" role="alert">
                   {validationIssues.map((issue) => issue.message).join(" ")}
@@ -923,9 +996,9 @@ function ExperimentBuilderContent({
 
             {unpairedPots.size>0 ? <footer className="experiment-builder-actions">
               {machine && !machine.singleProbe && <p role="status">{machine.label} needs a probe reader before AutoPair can start.</p>}
-              {discoveryReview && <p>Autopair measures a baseline before the first pulse. This can take several minutes. Each of the {unpairedPots.size} selected outlets opens for {machine?.pulseSeconds??3} seconds, one at a time. You can follow the readings from the machine tile.</p>}
-              {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Enter an experiment name and choose the soil curve to review Autopair.</p>}
-              {discovery && <p>There is an existing Autopair setup on {discovery.system??machine?.label??"this system"}. <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
+              {discoveryReview && <p>{unpairedPots.size} {unpairedPots.size===1?"outlet":"outlets"} · {machine?.pulseSeconds??3} s each, one at a time · baseline first</p>}
+              {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Name and soil curve needed</p>}
+              {discovery && <p>Autopair setup open on {discovery.system??machine?.label??"this system"} · <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
               <button type="button" className="is-primary" disabled={!!discovery||discoveryBusy||!draft.name.trim()||!selectedCurve||calibrationRunning||machine?.singleProbe===false} onClick={()=>discoveryReview?void discoveryAction("start"):setDiscoveryReview(true)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
             </footer> : controlPlan ? (
               <footer className="experiment-builder-actions is-confirming">
@@ -934,7 +1007,7 @@ function ExperimentBuilderContent({
                   <p>
                     {draft.assignments.length} {draft.assignments.length === 1 ? "pot" : "pots"} · {modeLabel}{draft.start_date ? ` · Record starts ${draft.start_date.slice(0, 10)}` : " · Starts today"}
                     {" · "}
-                    {recordingOnly ? "Recording only · targets are VWC references" : controlPlan.change_count
+                    {recordingOnly ? "Recording only · targets are reference lines" : controlPlan.change_count
                       ? `${controlPlan.change_count} pot setting${controlPlan.change_count === 1 ? "" : "s"} will change`
                       : "Current controller settings already match"}
                   </p>
@@ -961,7 +1034,7 @@ function ExperimentBuilderContent({
                   {controlPlan.requires_controller_stop ? (
                     <p className="xb-confirm-note">
                       <AlertTriangle size={15} aria-hidden="true" />
-                      The controller will pause, apply these settings, then resume. If a step fails, it stays stopped.
+                      Controller pauses to apply · stays stopped if a step fails
                     </p>
                   ) : null}
                 </div>
@@ -1023,7 +1096,7 @@ function ExperimentBuilderContent({
             </h3>
             <p>
               {launchStatus === "activation_failed"
-                ? "Open the saved experiment to review its status before retrying."
+                ? "Review the saved experiment before retrying"
                 : `Opening ${draft.name}…`}
             </p>
             {error ? <p className="experiment-builder-error" role="alert">{error}</p> : null}

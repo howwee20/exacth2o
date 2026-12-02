@@ -1,3 +1,5 @@
+import { fixed } from "../countText";
+import { vwcText } from "../readingQuality";
 import type { TargetGeometry } from '../product/TargetControl';
 import { timeTicks, timeZoneLabel } from "../timeAxis";
 import { Loader2 } from "lucide-react";
@@ -666,11 +668,11 @@ function SensorCanvasChartComponent({
             {wateringTooltip.value == null ? (
               <b>VWC unavailable near event</b>
             ) : (
-              <b>{wateringTooltip.value.toFixed(1)}% VWC {wateringTooltip.exactValue ? "measured" : "interpolated"}</b>
+              <b>{vwcText(wateringTooltip.value)}% VWC {wateringTooltip.exactValue ? "measured" : "interpolated"}</b>
             )}
             {wateringTooltip.before && wateringTooltip.after && !wateringTooltip.exactValue ? (
               <small>
-                Between readings at {formatMeasurementTime(wateringTooltip.before.timestampMs)} ({wateringTooltip.before.value.toFixed(1)}%) and {formatMeasurementTime(wateringTooltip.after.timestampMs)} ({wateringTooltip.after.value.toFixed(1)}%)
+                Between readings at {formatMeasurementTime(wateringTooltip.before.timestampMs)} ({vwcText(wateringTooltip.before.value)}%) and {formatMeasurementTime(wateringTooltip.after.timestampMs)} ({vwcText(wateringTooltip.after.value)}%)
               </small>
             ) : null}
           </div>
@@ -712,7 +714,7 @@ function SensorCanvasChartComponent({
                 {tooltip.seriesKind === "pot" ? "" : " median"}
               </span>
             ) : null}
-            <b>{tooltip.point.value.toFixed(measurement ? 2 : 1)}{measurement ? " " + measurement.unit : "% VWC"}</b>
+            <b>{measurement ? fixed(tooltip.point.value, 2) : vwcText(tooltip.point.value)}{measurement ? " " + measurement.unit : "% VWC"}</b>
             {tooltipTarget ? <span>{tooltipTarget}</span> : null}
             {tooltipGapBefore ? <small>No readings for {formatDuration(tooltipGapBefore)} before this one</small> : null}
           </div>

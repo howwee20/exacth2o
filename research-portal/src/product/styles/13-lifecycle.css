@@ -1,0 +1,32 @@
+/* Lifecycle: the confirmations, the watering review and each system's archive on Home. Built from the shared
+   dialog, table, notice and study-row pieces; only their arrangement is set here. */
+.px-confirm-dialog > form { display: grid; gap: 14px; padding: 20px 22px; }
+.px-confirm-dialog h2 { margin: 0; font-size: 19px; }
+.px-confirm-name { margin: -8px 0 0; color: var(--px-muted); font-size: 13.5px; }
+.px-fact-list { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.px-fact-list li { padding: 4px 9px; border: 1px solid var(--px-rule); border-radius: 999px; background: var(--px-paper); font-size: 12.5px; line-height: 1.4; }
+.px-confirm-dialog .px-notice { margin: 0; }
+.px-confirm-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.px-watering-dialog { width: min(640px, calc(100% - 32px)); }
+.px-watering-dialog .px-table-wrap { max-height: min(46dvh, 420px); overflow: auto; border: 1px solid var(--px-rule); border-radius: 8px; }
+.px-table.px-watering-table th:nth-child(n), .px-table.px-watering-table td { padding: 7px 10px; vertical-align: middle; white-space: nowrap; text-align: left; }
+.px-watering-table thead th { position: sticky; top: 0; }
+.px-watering-table input, .px-watering-all input { width: 76px; min-height: 32px; padding: 4px 8px; border: 1px solid var(--px-rule-strong); border-radius: 6px; background: var(--px-white); font: inherit; font-variant-numeric: tabular-nums; }
+.px-watering-all { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+.px-menu-hint { color: var(--px-muted); font-size: 12px; font-weight: 400; }
+
+.px-machine-archive { border-top: 1px solid rgba(16, 31, 26, .12); background: #fff; }
+.px-machine-archive > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 8px 16px 8px 20px; list-style: none; color: var(--px-muted); font-size: 13px; cursor: pointer; }
+.px-machine-archive > summary::-webkit-details-marker { display: none; }
+.px-machine-archive > summary:hover, .px-machine-archive > summary:focus-visible { background: #f5f9f7; color: var(--px-text); }
+.px-machine-archive > summary:focus-visible { outline: 2px solid var(--px-water); outline-offset: -2px; }
+.px-machine-archive[open] > summary svg { transform: rotate(180deg); }
+.px-machine-archive .px-study-list { max-height: 320px; overflow-y: auto; }
+.px-machine-archive p.px-study-row { margin: 0; }
+@media (max-width: 520px) {
+  .px-confirm-dialog > form { padding: 16px; }
+  .px-confirm-actions > .px-button { flex: 1 1 auto; }
+  .px-machine-archive a.px-study-row { flex-wrap: wrap; row-gap: 2px; }
+  .px-machine-archive a.px-study-row .px-study-text { flex: 1 1 100%; }
+  .px-machine-archive a.px-study-row .px-study-meta { flex: 1 1 0; white-space: normal; }
+}

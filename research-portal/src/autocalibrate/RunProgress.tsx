@@ -1,3 +1,4 @@
+import { vwcText } from "../readingQuality";
 import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, ShieldCheck, Square } from "lucide-react";
 import { PhysicalPotMap } from './PhysicalPotMap';
@@ -106,7 +107,7 @@ function LiveRun({ ctx, live }: { ctx: WorkspaceContext; live: LiveRunView }) {
               const match = matches.find(item => item.proposedSensorKey === pot.sensorKey);
               return <tr key={pot.sensorKey}>
                 <td>{potName(pot.potNumber, pot.pairingName)}</td>
-                <td>{reading ? `${reading.vwc.toFixed(1)}%` : "Waiting"}</td>
+                <td>{reading ? `${vwcText(reading.vwc)}%` : "Waiting"}</td>
                 <td>{reading ? formatClock(reading.atMs) : "—"}</td>
                 <td>{match ? `Valve ${valveLabel(match.valveKey)}` : "Unmatched"}</td>
               </tr>;

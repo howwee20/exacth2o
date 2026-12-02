@@ -1,3 +1,4 @@
+import { countText, fixed } from "../countText";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
 import type { DeviceConfigState, QueueSettingsPlan } from "../portalTypes";
@@ -224,9 +225,9 @@ export function BenchCalibration({
 
   async function save() {
     const curveName = (name || experimentName).trim();
-    if (!curveName || !fit.coefficients.length) throw new Error("Name the calibration and complete its equation.");
+    if (!curveName || !fit.coefficients.length) throw new Error("Name and equation needed");
     if (names.some((n) => n.toLowerCase() === curveName.toLowerCase()))
-      throw new Error("That calibration name already exists. Choose a new name.");
+      throw new Error("Name already in use");
     const result = await supabase
       .from("soil_bench_calibrations")
       .insert({
@@ -254,7 +255,7 @@ export function BenchCalibration({
         !isWorksheet(row.worksheet) ||
         worksheetIdentity(row.worksheet) !== worksheetIdentity(sheet)
       ) {
-        throw new Error("That calibration name is already saved. Choose a new name.");
+        throw new Error("Name already in use");
       }
       stored = row;
     } else if (result.error) throw new Error(result.error.message);
@@ -296,24 +297,24 @@ export function BenchCalibration({
       hash,
     );
     if (result && mounted.current)
-      setMessage("Calibration assignment queued. Follow the controller status below.");
+      setMessage("Assignment queued");
   }
 
   const assignNote = !admin
-    ? "Administrator access is required to assign a calibration."
+    ? "Administrator access needed"
     : conflict
-      ? "The controller has a different equation under this name. Save the worksheet with a new name."
+      ? "Controller has a different equation under this name · save with a new name"
       : !targets.length
-        ? "Select pots below to assign this curve."
+        ? "No pots selected"
         : !controllerState
-          ? "Waiting for current controller status."
-          : `Assign to the ${targets.length} pot${targets.length === 1 ? "" : "s"} selected below.`;
+          ? "Waiting for controller status"
+          : `${countText(targets.length, "pot")} selected`;
 
   return (
     <section className="xb-section bench-calibration" aria-label="Soil calibration worksheet">
       <div className="xb-heading">
         <h3>Soil calibration</h3>
-        {creating && <span>Read every probe in the same reference sample.</span>}
+        {creating && <span>Same reference sample for every probe</span>}
         {names.length > 0 && (
           <div className="xb-heading-tools">
             <label className="bench-curve">
@@ -545,7 +546,7 @@ export function BenchCalibration({
                   <code>{equation(fit.coefficients)}</code>
                   {fit.r2 !== null && (
                     <span>
-                      R² {fit.r2.toFixed(4)} · {fit.points.length} reference samples
+                      R² {fixed(fit.r2, 4)} · {countText(fit.points.length, "reference sample")}
                     </span>
                   )}
                 </div>
@@ -631,8 +632,8 @@ export function BenchCalibration({
                 <p>{targets.join(", ")}</p>
                 <p>
                   {controllerState === "running"
-                    ? "The controller will briefly stop, apply the curve to these pots, then restart."
-                    : "The controller will apply the curve to these pots while stopped."}
+                    ? "Controller stops briefly to apply the curve"
+                    : "Controller is stopped · curve applies now"}
                 </p>
               </div>
               <div className="bench-actions">

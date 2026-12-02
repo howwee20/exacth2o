@@ -53,6 +53,7 @@ declare
     'member_project_ids()',
     'portal_admin_project_ids()',
     'portal_project_ids()',
+    'portal_study_owners(uuid)', -- Only project administrators can read study owners.
     'portal_team_snapshot(uuid)',
     'publish_sensing_experiment(uuid, jsonb, timestamp with time zone, text, text, text)',
     'reconcile_autocalibration_bindings(uuid, text, text, jsonb)',
@@ -66,6 +67,7 @@ declare
     'set_notification_preference(uuid, text, boolean, text, text[])',
     'set_walker_study_state(uuid, text)', -- Walker access plus study ownership or installation admin required.
     'walker_study_setup_access()', -- Walker observe grant required. Returns only readiness and edit capability.
+    'walker_study_owners()', -- Requires the Walker installation administrator grant.
     'walker_export_readings(text[], timestamp with time zone, timestamp with time zone, timestamp with time zone, bigint)', -- Checks the Walker observe grant.
     'walker_latest_recorded_snapshot(uuid, text, integer, integer)',
     'walker_live_observation_snapshot(uuid, text, integer, integer)',

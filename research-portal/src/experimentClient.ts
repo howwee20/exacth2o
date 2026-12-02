@@ -83,10 +83,14 @@ async function readExperiments(view: "portal_experiment_catalog" | "portal_exper
     const query = supabase.from(view).select(columns).eq("project_id", projectId);
     return (slug ? query.eq("slug", slug) : query).order("created_at", { ascending: true });
   };
+  // Whether watering is paused is read beside the catalog. Without it the experiments still load, as not paused.
+  const pausedRead = supabase.from("portal_experiment_lifecycle").select("id,watering_paused_at").eq("project_id", projectId).not("watering_paused_at", "is", null)
+    .then(found => new Map(((found.error ? [] : found.data ?? []) as { id: string; watering_paused_at: string }[]).map(row => [row.id, row.watering_paused_at])), () => new Map<string, string>());
   let result = await read(catalogColumns + recordingColumns);
   // Until the recording columns exist in the database the experiments still load, as always recording.
   if (result.error && /recording_/.test(result.error.message ?? "")) result = await read(catalogColumns);
   if (result.error) throw result.error;
+  const paused = await pausedRead;
 
   return ((result.data ?? []) as unknown as (CatalogRow & RecordingRow)[]).map<PortalExperiment>((row) => ({
     id: row.slug,
@@ -107,7 +111,55 @@ async function readExperiments(view: "portal_experiment_catalog" | "portal_exper
     recordingState: row.recording_state ?? "recording",
     recordingPauses: Array.isArray(row.recording_pauses) ? row.recording_pauses : [],
     recordingStoppedAt: row.recording_stopped_at ?? undefined,
+    wateringPausedAt: paused.get(row.id),
   }));
+}
+
+export type FinishedExperiment = { id: string; slug: string; name: string; status: "completed" | "archived"; endedAt: string | null; potCount: number };
+/** A system's completed and archived experiments, newest first, for its archive on Home. */
+export async function loadFinishedExperiments(projectId: string): Promise<FinishedExperiment[]> {
+  // Finished means completed, archived, or past its recorded end.
+  const { data, error } = await supabase.from("portal_experiment_lifecycle").select("id,slug,name,status,ended_at,pot_count")
+    .eq("project_id", projectId).or(`status.in.(completed,archived),ended_at.lte.${new Date().toISOString()}`).order("ended_at", { ascending: false });
+  if (!error) {
+    return ((data ?? []) as { id: string; slug: string; name: string; status: string; ended_at: string | null; pot_count: number | null }[])
+      .map(row => ({ id: row.id, slug: row.slug, name: row.name, status: row.status === "archived" ? "archived" : "completed", endedAt: row.ended_at, potCount: row.pot_count ?? 0 }));
+  }
+  // Before that view exists the same records are read from the catalog and the archive.
+  const [catalog, archive] = await Promise.all([readExperiments("portal_experiment_catalog", projectId), readExperiments("portal_experiment_archive", projectId)]);
+  const nowMs = Date.now();
+  return [...catalog, ...archive]
+    .filter(item => item.status === "completed" || item.status === "archived" || (item.endedAt != null && Date.parse(item.endedAt) <= nowMs))
+    .map(item => ({ id: item.databaseId ?? item.id, slug: item.id, name: item.name, status: item.status === "archived" ? "archived" as const : "completed" as const,
+      endedAt: item.endedAt ?? null, potCount: item.pairingNames.length }))
+    .sort((a, b) => Date.parse(b.endedAt ?? "") - Date.parse(a.endedAt ?? "") || a.name.localeCompare(b.name));
+}
+
+export type WateringAction = "start_watering" | "stop_watering" | "pause" | "resume" | "stop";
+export type WateringReviewPot = {
+  pairing_name: string; pot_number: number; watering_before: boolean; target_before: number | null; watering_after: boolean;
+  target_after: number | null; planned_target: number | null; valve_open_seconds: number | null; changes: boolean;
+  /** How the pot's sensor was assigned: a saved measured response, by order, or not recorded. */
+  sensor: "matched" | "by_order" | "not_recorded";
+};
+export type WateringReview = {
+  experiment_id: string; experiment_slug: string; experiment_name: string; watering_action: WateringAction;
+  can_apply: boolean; reason: string; command_count: number; controller_pauses: boolean; watering_changes: boolean;
+  recording_stops: boolean; watering_after: "on" | "off"; pots: WateringReviewPot[]; review_token: string;
+};
+
+/** What a watering change would do. Nothing is changed and nothing is sent to a controller. */
+export function reviewExperimentWatering(projectId: string, experimentId: string, action: WateringAction, targets?: Record<string, number | null>) {
+  return invokeExperimentBuilder<WateringReview>({ action: "watering_preflight", project_id: projectId, experiment_id: experimentId, watering_action: action, targets });
+}
+
+/** Applies the reviewed watering change. The controller receives it as a reviewed plan, the same way an edit does. */
+export function applyExperimentWatering({ projectId, experimentId, action, targets, reviewToken }: {
+  projectId: string; experimentId: string; action: WateringAction; targets?: Record<string, number | null>; reviewToken: string;
+}) {
+  return invokeExperimentBuilder<{ experiment_id: string; command_count: number; status: "applying" | "applied"; recording_state: string }>({
+    action: "watering_apply", project_id: projectId, experiment_id: experimentId, watering_action: action, targets, review_token: reviewToken, confirm: true,
+  });
 }
 
 export function loadPortalExperimentCatalog(projectId: string) {
@@ -145,6 +197,7 @@ export type ExperimentLifecyclePreflight = {
   experiment_slug: string;
   experiment_name: string;
   lifecycle_action: "complete" | "restore";
+  ended_at?: string | null;
   can_apply: boolean;
   reason: string;
   review_token: string;

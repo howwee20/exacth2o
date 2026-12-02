@@ -10,6 +10,7 @@ import { healthDateWithAge } from "./healthValues";
 import { HealthLineChart } from "./health/HealthLineChart";
 import { Card, Stat } from "./health/HealthParts";
 import { MachineTile } from "./product/MachineHome";
+import { MachineArchive } from "./product/MachineArchive";
 import { PortalHomeButton } from "./product/PortalHomeButton";
 import { loadWalkerTraceSnapshot, rememberWalkerExperiments } from "./walkerTraceCache";
 
@@ -46,6 +47,7 @@ export function useWalkerOverview() {
 }
 
 export function WalkerMachineTile({ userId }: { userId?: string }) {
+  const machineName = "Walker Pi";
   const { status, experiments, loading, visible, failed, catalogFailed } = useWalkerOverview();
   const connection = walkerConnection(status, usePageClock());
   const preparedUser = useRef<string | null>(null);
@@ -59,7 +61,7 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
   }, [experiments, loading, userId, visible]);
   if (!visible) return null;
   return <MachineTile
-    name="Walker Pi"
+    name={machineName}
     experiments={experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker"},
       extra: {study: study.id}, meta: `${study.sensor_ids.length} ${study.sensor_ids.length === 1 ? "pot" : "pots"}` }))}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
@@ -70,6 +72,10 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
     creation={{ to: { view: "walker-new-experiment" } }}
+    archive={<MachineArchive name={machineName} load={async () => (await loadWalkerExperiments()).filter(study => study.status === "completed" || study.status === "archived")
+      .sort((a, b) => Date.parse(b.ended_at ?? b.created_at) - Date.parse(a.ended_at ?? a.created_at))
+      .map(study => ({ id: study.id, name: study.name, status: study.status as "completed" | "archived", endedAt: study.ended_at ?? null,
+        potCount: study.sensor_ids.length, to: { view: "walker" }, extra: { study: study.id } }))} />}
   />;
 }
 

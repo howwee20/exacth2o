@@ -1,3 +1,4 @@
+import { vwcText } from "../readingQuality";
 import { observedCadenceMs } from "../seriesStatistics";
 import { useEffect, useMemo } from "react";
 import { experimentIsCompleted, pairingTargetText } from "../experimentMeasurement";
@@ -26,8 +27,8 @@ export function potReadingSentence(input: {
   target: string | null;
 }) {
   if (input.value == null || input.measuredAt == null) return `Pot ${input.potNumber} has no reading in the loaded window.`;
-  if (vwcQuality(input.value)) return `Pot ${input.potNumber}: invalid VWC reading ${input.value.toFixed(1)}%. ${vwcQuality(input.value)}.${input.target ? ` ${input.target}.` : ""}`;
-  const reading = `${input.value.toFixed(1)}% VWC at ${formatMeasurementTime(input.measuredAt)}`;
+  if (vwcQuality(input.value)) return `Pot ${input.potNumber}: invalid VWC reading ${vwcText(input.value)}%. ${vwcQuality(input.value)}.${input.target ? ` ${input.target}.` : ""}`;
+  const reading = `${vwcText(input.value)}% VWC at ${formatMeasurementTime(input.measuredAt)}`;
   const state = input.freshnessState === "current" ? "current" : input.freshnessDetail.replace(/\.$/, "").toLowerCase();
   return `Pot ${input.potNumber}: ${reading} (${state}).${input.target ? ` ${input.target}.` : ""}`;
 }
@@ -40,6 +41,7 @@ export function PotPage({
   loadedWindowMs,
   backTo,
   record,
+  targetLabel,
 }: {
   match: PotMatch;
   /** Readings for this pot (any experiment). */
@@ -47,7 +49,9 @@ export function PotPage({
   nowMs: number;
   asOfMs: number | null;
   loadedWindowMs: number;
-  backTo: { label: string; route: Parameters<typeof PortalLink>[0]["to"] };
+  backTo: { label: string; route: Parameters<typeof PortalLink>[0]["to"]; extra?: Record<string, string | null> };
+  /** Replaces the watering line on a system whose controller state is not known to the portal. */
+  targetLabel?: string;
   /** Given for a completed experiment: the readings are that experiment's record, over its own dates, not the last few days. */
   record?: { startMs: number | null; endMs: number | null; loading: boolean };
 }) {
@@ -82,15 +86,15 @@ export function PotPage({
   const sensingPlan = experiment ? isObservationOnlyExperiment(experiment) : false;
   const disabled = pairingWateringDisabled(pairing);
   const plan = assignment?.target_vwc_percent ?? null;
-  const targetText = completed
+  const targetText = targetLabel ?? (completed
     ? `Experiment complete${plan != null ? ` · recorded target ${plan}% VWC` : ""}`
     : disabled
       ? `Watering off${plan != null ? ` · plan target ${plan}% VWC` : ""}`
-      : `${experiment ? pairingTargetText(pairing, experiment) : `Controller target ${pairing.wtc_percent_limit}% VWC`}${!sensingPlan && plan != null && Math.abs(plan - pairing.wtc_percent_limit) > 0.001 ? ` · plan ${plan}%` : ""}`;
+      : `${experiment ? pairingTargetText(pairing, experiment) : `Controller target ${pairing.wtc_percent_limit}% VWC`}${!sensingPlan && plan != null && Math.abs(plan - pairing.wtc_percent_limit) > 0.001 ? ` · plan ${plan}%` : ""}`);
   const info = measures[measure];
   const points = (trace?.points ?? []).filter((point) => point.timestampMs >= window.startMs && (!recorded || point.timestampMs <= window.endMs));
   const values = points.map((point) => point.value);
-  const showTarget = measure === "vwc" && !disabled && !completed;
+  const showTarget = measure === "vwc" && !disabled && !completed && targetLabel == null;
   const lo = Math.min(...values, ...(showTarget ? [pairing.wtc_percent_limit] : []));
   const hi = Math.max(...values, ...(showTarget ? [pairing.wtc_percent_limit] : []));
   const yDomain: [number, number] = Number.isFinite(lo) && Number.isFinite(hi)
@@ -101,30 +105,30 @@ export function PotPage({
 
   return (
     <section className="px-page is-wide px-pot-page" aria-label={`Pot ${pairing.pot_number}`}>
-      <PortalLink className="px-crumb" to={backTo.route}>← {backTo.label}</PortalLink>
+      <PortalLink className="px-crumb" to={backTo.route} extra={backTo.extra}>← {backTo.label}</PortalLink>
       <h1 className="px-title">Pot {pairing.pot_number}</h1>
       <div className="px-pot-grid is-reading-only">
         <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
           <div className={`px-card px-reading ${latestVwc && freshness.state !== "stale" && freshness.state !== "unknown" ? "" : "is-silent"}`}>
-            {measuredInterval != null && <span>Recent readings {Number((measuredInterval / 60000).toFixed(1))} min apart (median).</span>}
-            {record ? (latestVwc ? <strong>{latestVwc.value.toFixed(1)}<small>% VWC</small></strong>
-              : <strong>{record.loading ? "Loading the experiment record…" : "No reading recorded"}</strong>)
+            {measuredInterval != null && <span>Median interval {Number((measuredInterval / 60000).toFixed(1))} min</span>}
+            {record ? (latestVwc ? <strong>{vwcText(latestVwc.value)}<small>% VWC</small></strong>
+              : <strong>{record.loading ? "Loading…" : "No reading recorded"}</strong>)
             : quality ? <strong>Invalid VWC reading</strong> : latestVwc ? (
               freshness.state === "stale" ? (
                 <strong>No current reading</strong>
               ) : (
-                <strong>{latestVwc.value.toFixed(1)}<small>% VWC</small></strong>
+                <strong>{vwcText(latestVwc.value)}<small>% VWC</small></strong>
               )
-            ) : <strong>No reading in the loaded {Math.round(loadedWindowMs / hour)} h</strong>}
+            ) : <strong>No reading in {Math.round(loadedWindowMs / hour)} h</strong>}
             <span className="px-muted">
               {record ? (latestVwc ? `Last recorded ${formatMeasurementTime(latestVwc.timestampMs)}` : "")
-                : latestVwc ? `Measured ${formatMeasurementTime(latestVwc.timestampMs)} · ${freshness.detail}` : "The controller has not reported this pot in the loaded window."}
+                : latestVwc ? `Measured ${formatMeasurementTime(latestVwc.timestampMs)} · ${freshness.detail}` : ""}
             </span>
             {!record && latestVwc && freshness.state === "stale" ? (
-              <span className="px-muted">Last value {latestVwc.value.toFixed(1)}% VWC — kept for reference, not a current reading.</span>
+              <span className="px-muted">Last value {vwcText(latestVwc.value)}% VWC · not current</span>
             ) : null}
             <span>{targetText}</span>
-            {quality ? <span className="px-quality-link">Reported {latestReading?.calibrated_value.toFixed(1)}% VWC. {quality}. Review the raw signal and calibration.</span> : null}
+            {quality ? <span className="px-quality-link">Reported {latestReading ? vwcText(latestReading.calibrated_value) : "—"}% VWC · {quality} · review raw signal and calibration</span> : null}
           </div>
 
           <div className="px-card" style={{ padding: "12px 14px", display: "grid", gap: 10 }}>

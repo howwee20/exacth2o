@@ -5,6 +5,7 @@ import {
   controllerCommandChannelIssue,
   experimentDraftSchema,
   inventoryFromDeviceConfig,
+  occupancyRefusal,
   responseOutputText,
   systemInstructions,
   userDraftInput,
@@ -64,6 +65,8 @@ import {
   scheduleInputForNormalization,
   sha256,
 } from "./request-utils.mjs";
+import { handleWateringAction } from "./watering-action.ts";
+import { practiceContext } from "./watering-policy.mjs";
 
 const allowedOrigins = new Set([
   "https://exacth2o.com",
@@ -153,6 +156,8 @@ Deno.serve(async (request) => {
       body.action === "monitor_create" ||
       body.action === "lifecycle_preflight" ||
       body.action === "lifecycle_apply" ||
+      body.action === "watering_preflight" ||
+      body.action === "watering_apply" ||
       body.action === "automation_cancel"
     )
     ? body.action
@@ -289,12 +294,23 @@ Deno.serve(async (request) => {
     if (commandError) {
       return response({ error: "Experiment activity is unavailable." }, 503, origin);
     }
+    const { data: archivePots, error: archivePotsError } = await admin
+      .from("experiment_assignments")
+      .select("pairing_name")
+      .eq("revision_id", experiment.current_revision_id);
+    if (archivePotsError) {
+      return response({ error: "Experiment activity is unavailable." }, 503, origin);
+    }
+    const archivePotNames = new Set((archivePots ?? []).map((item) => item.pairing_name));
     const decision = experimentArchiveDecision({
       experiment,
       revisionSource: revision.source,
       role: access.role,
       userId: userData.user.id,
       activeCommandCount: activeCommandCount ?? 0,
+      // Watering as the controller has it for this experiment's own pots.
+      controllerWatering: inventory.some((item: { name: string; wtc_percent_limit: number }) =>
+        archivePotNames.has(item.name) && item.wtc_percent_limit > -1_000),
     });
     const reviewedState = [
       experiment.id,
@@ -444,7 +460,7 @@ Deno.serve(async (request) => {
     const { data: experimentRows, error: experimentError } = await admin
       .from("experiments")
       .select(
-        "id,project_id,slug,name,mode,status,watering_state,current_revision_id,created_by,updated_at,visible_to_roles",
+        "id,project_id,slug,name,mode,status,watering_state,current_revision_id,created_by,updated_at,visible_to_roles,ended_at",
       )
       .eq("project_id", projectId);
     if (experimentError) {
@@ -480,17 +496,16 @@ Deno.serve(async (request) => {
     let reason = "";
     if (lifecycleAction === "complete") {
       if (experiment.watering_state !== "off") {
-        reason = "Turn watering off through a separate reviewed settings plan first.";
-      } else if ((activeCommandCount ?? 0) > 0) {
-        reason = "Wait for active experiment commands to finish.";
+        reason = "Watering on · stop it first";
+      } else if ((activeCommandCount ?? 0) > 0 || experiment.status === "activating") {
+        reason = "Settings applying";
       } else if (!["published_sensing", "active", "activation_failed"].includes(experiment.status)) {
-        reason = "This experiment cannot be completed from its current state.";
+        reason = "Already completed";
       } else {
         canApply = true;
-        reason = "Completion records the end time and preserves the tile, readings, and history.";
       }
-    } else if (experiment.status !== "archived" || experiment.watering_state !== "off") {
-      reason = "Only a safely archived sensing experiment can be restored.";
+    } else if (experiment.status !== "archived") {
+      reason = "Not archived";
     } else if (
       !["manual", "natural_language"].includes(revision.source) ||
       (
@@ -498,10 +513,10 @@ Deno.serve(async (request) => {
         experiment.created_by !== userData.user.id
       )
     ) {
-      reason = "Only the creator or an administrator can restore this portal-created experiment.";
+      reason = "Creator or administrator only";
     } else {
+      // Restore returns the record to completed history. It does not reserve pots or change watering.
       canApply = true;
-      reason = "Restoration returns the sensing-only tile without changing controller settings.";
     }
 
     const reviewedState = JSON.stringify({
@@ -523,6 +538,7 @@ Deno.serve(async (request) => {
         lifecycle_action: lifecycleAction,
         status: experiment.status,
         watering_state: experiment.watering_state,
+        ended_at: experiment.ended_at ?? null,
         can_apply: canApply,
         reason,
         review_token: reviewToken,
@@ -596,10 +612,57 @@ Deno.serve(async (request) => {
       experiment_id: appliedRow?.experiment_id ?? experiment.id,
       experiment_slug: appliedRow?.experiment_slug ?? experiment.slug,
       status: appliedRow?.experiment_status ??
-        (lifecycleAction === "restore" ? "published_sensing" : "completed"),
+        "completed",
       lifecycle_action: lifecycleAction,
       history_preserved: true,
     }, 200, origin);
+  }
+
+  if (action === "watering_preflight" || action === "watering_apply") {
+    const answer = await handleWateringAction({
+      admin,
+      body,
+      projectId,
+      role: access.role,
+      userId: userData.user.id,
+      configState,
+      inventory,
+      ledger: { ensureApprovedOperation, linkOperationResource, markOperationCompleted, markOperationFailed },
+      // One reviewed step, queued the way an experiment edit queues it.
+      enqueue: async (command, link) => {
+        const commandResponse = await fetch(`${supabaseUrl}/functions/v1/create-control-command`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${jwt}`,
+            apikey: anonKey,
+            "content-type": "application/json",
+            origin: origin && allowedOrigins.has(origin) ? origin : "https://exacth2o.com",
+          },
+          body: JSON.stringify({
+            project_id: projectId,
+            device_id: configState.device_id,
+            client_request_id: command.client_request_id,
+            command_type: command.command_type,
+            payload: command.payload,
+            confirm: command.confirm,
+            depends_on_command_id: link.dependsOnCommandId,
+            batch_id: link.batchId,
+            experiment_id: link.experimentId,
+            operation_id: link.operationId,
+            operation_intent: link.intent,
+          }),
+        });
+        const commandBody = record(await commandResponse.json().catch(() => ({})));
+        const commandId = clean(record(commandBody.command).id, 80);
+        return commandResponse.ok && commandId
+          ? { id: commandId, error: null }
+          : {
+            id: null,
+            error: clean(commandBody.error, 300) || `Controller command could not be queued (${commandResponse.status}).`,
+          };
+      },
+    });
+    return response(answer.body, answer.status, origin);
   }
 
   if (action === "automation_cancel") {
@@ -916,10 +979,8 @@ Deno.serve(async (request) => {
 
     const compiled = compileControlPlan(body.draft, inventory);
     const { draft, messages, plan } = compiled;
-    const preflightMessages = [
-      ...messages,
-      ...validatePracticeDraft(draft.name, draft, inventory),
-    ];
+    // A reviewed plan is judged by what it does. Its name ("Calibration Test") never limits its watering.
+    const preflightMessages = [...messages];
     if (preflightMessages.length) {
       return response({
         error: "Review the draft.",
@@ -977,7 +1038,7 @@ Deno.serve(async (request) => {
 
     const { data: occupancyRows, error: occupancyError } = await admin
       .from("portal_experiment_catalog")
-      .select("id,name,status,pairing_names,visible_to_roles")
+      .select("id,name,status,pairing_names,assignments,visible_to_roles")
       .eq("project_id", projectId);
     if (occupancyError) {
       return response({ error: "Current experiment assignments are unavailable." }, 503, origin);
@@ -986,6 +1047,7 @@ Deno.serve(async (request) => {
       occupancyRows,
       draft.assignments.map((assignment: { pairing_name: string }) => assignment.pairing_name),
       existingExperiment?.id ?? "",
+      inventory,
     );
     if (occupancyConflicts.length) {
       const visibleExperimentIds = new Set(
@@ -1004,7 +1066,7 @@ Deno.serve(async (request) => {
       }));
       const firstConflict = safeConflicts[0];
       return response({
-        error: `${firstConflict.pairing_name} is already used by ${firstConflict.experiment_name}. Remove it from that experiment before selecting it here.`,
+        error: occupancyRefusal(firstConflict, inventory),
         occupancy_conflicts: safeConflicts,
       }, 409, origin);
     }
@@ -2268,14 +2330,12 @@ Deno.serve(async (request) => {
 
     const { draft, messages } = validateDraft(parsed, inventory);
     const currentDraft = record(body.current_draft);
-    const practiceContext = [
-      prompt,
-      clean(currentDraft.name, 120),
-      clean(currentDraft.description, 300),
-      draft.name,
-      draft.description,
-    ].join(" ");
-    const practiceMessages = validatePracticeDraft(practiceContext, draft, inventory);
+    // Only the researcher's own request can ask for a practice run. Experiment names are left out of that reading.
+    const practiceMessages = validatePracticeDraft(
+      practiceContext(prompt, [clean(currentDraft.name, 120), draft.name]),
+      draft,
+      inventory,
+    );
     const reviewedDraft = practiceMessages.length
       ? {
         ...draft,

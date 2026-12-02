@@ -19,13 +19,15 @@ export type MachineExperiment = {
   pairingNames?: readonly string[];
 };
 
-export function MachineTile({ name, detail, status, statusTone = "unknown", to, extra, traceExtra, healthTo, creation, onPrepare, experiments, setup }: {
+export function MachineTile({ name, detail, status, statusTone = "unknown", to, extra, traceExtra, healthTo, creation, onPrepare, experiments, setup, archive }: {
   name: string;
   /** What the card says when nothing is running on the machine. */
   detail?: string;
   experiments?: readonly MachineExperiment[];
   /** A setup in progress on this machine. It takes a row of its own under the experiments. */
   setup?: ReactNode;
+  /** This machine's completed and archived experiments, opened from the foot of the card. */
+  archive?: ReactNode;
   status?: ReactNode;
   statusTone?: "online" | "warning" | "offline" | "unknown";
   to: PortalRoute;
@@ -73,6 +75,7 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
           <ArrowRight size={15} aria-hidden="true"/>
         </PortalLink>}
       </div>
+      {archive}
     </div>
   </div>;
 }

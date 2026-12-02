@@ -1,3 +1,4 @@
+import { fixed } from "../countText";
 import { findUnclaimedSensors, measureResponse, proposeTopology, summarizeBaseline } from "./analysis";
 import { ReadingStore } from "./readingStore";
 import type {
@@ -549,7 +550,7 @@ export class CommissioningRun {
     }
 
     this.baselines.forEach((item) => this.write("baseline", item.valid
-      ? `Sensor ${item.sensorKey}: baseline ${item.medianVwc?.toFixed(1)}% VWC, noise ±${item.noiseSigma?.toFixed(2)}.`
+      ? `Sensor ${item.sensorKey}: baseline ${item.medianVwc == null ? undefined : fixed(item.medianVwc)}% VWC, noise ±${item.noiseSigma?.toFixed(2)}.`
       : `Sensor ${item.sensorKey}: not usable. ${item.reason}`, { ...item }));
     const unusable = this.baselines.filter((item) => !item.valid);
     if (unusable.length && this.mode === "real") {
@@ -849,7 +850,7 @@ export class CommissioningRun {
     const responders = evidence.responses.filter((response) => response.detected);
     this.recentResponders = new Set(responders.map((response) => response.sensorKey));
     this.write("observation", responders.length
-      ? `Valve ${pot.valveKey}: measured a rise on ${responders.map((response) => `${response.sensorKey} (+${response.deltaVwc.toFixed(1)}%)`).join(", ")} over ${evidence.observedSeconds}s.`
+      ? `Valve ${pot.valveKey}: measured a rise on ${responders.map((response) => `${response.sensorKey} (+${fixed(response.deltaVwc)}%)`).join(", ")} over ${evidence.observedSeconds}s.`
       : `Valve ${pot.valveKey}: no selected sensor rose within ${evidence.observedSeconds}s.`, {
       step: evidence.step,
       responses: evidence.responses.filter((response) => response.detected || response.deltaVwc >= this.config.minDeltaVwc * 0.5),

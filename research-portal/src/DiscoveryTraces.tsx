@@ -23,7 +23,8 @@ const reasonText: Record<string, string> = { silent: "no answer", busy: "reader 
 const boardOf = (key: string) => key.slice(0, key.lastIndexOf(":"));
 type Unit = "raw" | "v";
 const palette = ["#087451", "#3669ae", "#aa6415", "#855aaa", "#487680", "#a74868"];
-const fmt = (v: number, unit: Unit) => v.toLocaleString(undefined, { maximumFractionDigits: unit === "raw" ? 2 : 4 });
+// Rounded first, so a change too small to show reads "0", not "-0".
+const fmt = (v: number, unit: Unit) => { const digits = unit === "raw" ? 2 : 4; return (Number(v.toFixed(digits)) === 0 ? 0 : v).toLocaleString(undefined, { maximumFractionDigits: digits }); };
 const signed = (v: number, unit: Unit) => (v > 0 ? "+" : "") + fmt(v, unit);
 const clock = (ms: number) => new Date(ms).toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit"});
 const address = (key: string) => key.slice(key.lastIndexOf(":") + 1);
@@ -153,7 +154,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
   const active=run.status==="running"&&run.pot===pot;
   const phase=active?run.phase:"";
   const step=active?({baseline:0,pulse:1,receipt:1,soak:2,observe:2}[phase]??0):match||evidence?3:-1;
-  const state=match?"Matched":active?"In progress":evidence?"Unresolved":trace?.queuedAt?"Stopped":"Pending";
+  const state=match?"Matched":active?"In progress":evidence?"Unresolved":trace?.queuedAt?"Stopped":run.readOnly?"Not tested":"Pending";
   // Coverage belongs to the readings on screen: the live run for its current pot, the saved trace otherwise.
   const coverage=current?run.coverage??null:saved?.pot===pot?saved.coverage??null:null;
   const blind=(coverage?.boards??[]).filter(b=>coverage!.blind.includes(b.board));
