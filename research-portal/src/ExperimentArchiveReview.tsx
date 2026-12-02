@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, Archive, Check, Loader2, X } from "lucide-react";
 import {
+  applyExperimentLifecycle,
   archiveExperiment,
   preflightExperimentArchive,
-  type ExperimentArchivePreflight,
+  preflightExperimentLifecycle,
 } from "./experimentClient";
 
 type ExperimentArchiveReviewProps = {
@@ -11,15 +12,25 @@ type ExperimentArchiveReviewProps = {
   experiment: string;
   onClose: () => void;
   onArchived: () => Promise<void>;
+  /** Archive takes the experiment off Home. Complete ends it and frees its pots, and it stays on Home as a record. */
+  action?: "archive" | "complete";
 };
+
+type Review = { experiment_id: string; experiment_slug: string; experiment_name: string; review_token: string; can_archive: boolean; reason: string };
+const words = {
+  archive: { title: "Archive experiment", confirm: "Archive this experiment. Keep its readings and history.", button: "Archive", done: "archived", failed: "Could not archive the experiment." },
+  complete: { title: "Complete experiment", confirm: "Complete this experiment. Its pots become available and its record is kept.", button: "Complete", done: "completed", failed: "Could not complete the experiment." },
+} as const;
 
 export function ExperimentArchiveReview({
   projectId,
   experiment,
   onClose,
   onArchived,
+  action = "archive",
 }: ExperimentArchiveReviewProps) {
-  const [review, setReview] = useState<ExperimentArchivePreflight | null>(null);
+  const text = words[action];
+  const [review, setReview] = useState<Review | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [archiving, setArchiving] = useState(false);
@@ -30,7 +41,9 @@ export function ExperimentArchiveReview({
     let active = true;
     setLoading(true);
     setError(null);
-    void preflightExperimentArchive(projectId, experiment)
+    void (action === "complete"
+      ? preflightExperimentLifecycle(projectId, experiment, "complete").then((result): Review => ({ ...result, can_archive: result.can_apply }))
+      : preflightExperimentArchive(projectId, experiment))
       .then((result) => {
         if (active) setReview(result);
       })
@@ -49,24 +62,21 @@ export function ExperimentArchiveReview({
     return () => {
       active = false;
     };
-  }, [experiment, projectId]);
+  }, [action, experiment, projectId]);
 
   const removeExperiment = async () => {
     if (!review || !review.can_archive || !confirmed) return;
     setArchiving(true);
     setError(null);
     try {
-      await archiveExperiment({
-        projectId,
-        experiment: review.experiment_slug,
-        experimentId: review.experiment_id,
-        reviewToken: review.review_token,
-      });
+      const approved = { projectId, experiment: review.experiment_slug, experimentId: review.experiment_id, reviewToken: review.review_token };
+      if (action === "complete") await applyExperimentLifecycle({ ...approved, lifecycleAction: "complete" });
+      else await archiveExperiment(approved);
       setArchived(true);
       await onArchived();
     } catch (nextError) {
       setError(
-        nextError instanceof Error ? nextError.message : "Could not archive the experiment.",
+        nextError instanceof Error ? nextError.message : text.failed,
       );
     } finally {
       setArchiving(false);
@@ -76,8 +86,8 @@ export function ExperimentArchiveReview({
   return (
     <section className="portal-inline-settings experiment-archive-review">
       <header>
-        <h2>Archive experiment</h2>
-        <button type="button" onClick={onClose} aria-label="Close archive review">
+        <h2>{text.title}</h2>
+        <button type="button" onClick={onClose} aria-label="Close">
           <X size={17} />
         </button>
       </header>
@@ -91,7 +101,7 @@ export function ExperimentArchiveReview({
           <div className="experiment-archive-complete">
             <span><Check size={18} /></span>
             <div>
-              <strong>{review.experiment_name} archived</strong>
+              <strong>{review.experiment_name} {text.done}</strong>
               <p>Its readings and history remain saved.</p>
             </div>
             <button type="button" className="settings-secondary-button" onClick={onClose}>
@@ -120,7 +130,7 @@ export function ExperimentArchiveReview({
                     checked={confirmed}
                     onChange={(event) => setConfirmed(event.target.checked)}
                   />
-                  Archive this experiment. Keep its readings and history.
+                  {text.confirm}
                 </label>
                 <button
                   type="button"
@@ -130,8 +140,8 @@ export function ExperimentArchiveReview({
                 >
                   {archiving
                     ? <Loader2 className="chart-loading-spinner" size={15} />
-                    : <Archive size={15} />}
-                  Archive
+                    : action === "complete" ? <Check size={15} /> : <Archive size={15} />}
+                  {text.button}
                 </button>
               </>
             )}

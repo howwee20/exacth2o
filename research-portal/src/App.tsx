@@ -183,6 +183,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [experimentCatalog, setExperimentCatalog] = useState<PortalExperiment[]>([]);
   const [experimentBuilderOpen, setExperimentBuilderOpen] = useState(false);
   const [archivingExperiment, setArchivingExperiment] = useState<PortalExperiment | null>(null);
+  const [lifecycleAction, setLifecycleAction] = useState<"archive" | "complete">("archive");
   const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
@@ -1161,8 +1162,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       {content}
       {!newExperimentPage ? experimentBuilder : null}
       {archivingExperiment && canCreateExperiment ? <FeatureBoundary name="Archive experiment"><ArchiveExperimentDialog
-        projectId={activeProjectId} experiment={archivingExperiment.id}
-        onClose={() => setArchivingExperiment(null)}
+        projectId={activeProjectId} experiment={archivingExperiment.id} action={lifecycleAction}
+        onClose={() => { setArchivingExperiment(null); if (lifecycleAction === "archive" && route.view === "experiment" && !availableExperiments.some(item => item.id === route.experiment)) navigatePortal({ view: "home" }); }}
         onArchived={loadExperimentCatalog}
       /></FeatureBoundary> : null}
       {settingsPanel}
@@ -1289,10 +1290,14 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         </section>
       );
     }
+    const record = experimentContext && experimentContext.id === selectedExperiment.id && experimentIsCompleted(experimentContext, clockNowMs)
+      ? readingsForPairings(experimentReadings, [match.pairing]) : null;
     return (
       <FeatureBoundary name="Pot" fallback={<FeatureLoading name="Pot" />}><PotPage
         match={match}
-        readings={readingsForPairings(data.readings, [match.pairing])}
+        readings={record ?? readingsForPairings(data.readings, [match.pairing])}
+        record={record ? { loading: experimentArchive.loading, endMs: experimentContext?.endedAt ? Date.parse(experimentContext.endedAt) : null,
+          startMs: experimentContext?.startedAt ? Date.parse(experimentContext.startedAt) : null } : undefined}
         nowMs={clockNowMs}
         asOfMs={lastGoodCheckAt}
         loadedWindowMs={rollingExperimentHistoryMs}
@@ -1354,9 +1359,16 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         secondaryActions={canUseExperimentSettings ? <>
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Create experiment</button>
           {savedExperiment ? <>
+          {/* A completed experiment is a record. It can be copied, not changed. */}
+          {experimentIsCompleted(routeExperiment, clockNowMs) ? null : <>
           <button onClick={() => { setEditingExperiment(routeExperiment);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Edit experiment</button>
           <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
+          </>}
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
+          {/* Completing ends the experiment and frees its pots; archiving takes it off Home. Both keep the record. */}
+          {experimentIsCompleted(routeExperiment, clockNowMs) ? null
+            : <button onClick={() => { setLifecycleAction("complete"); setArchivingExperiment(routeExperiment); }}>Complete experiment</button>}
+          <button onClick={() => { setLifecycleAction("archive"); setArchivingExperiment(routeExperiment); }}>Archive experiment</button>
           </> : null}
         </> : null}
         actions={<>

@@ -5,17 +5,23 @@ import type { PortalExperiment } from "../experimentRegistry";
 import { loadRecordSources } from "../recordClient";
 import { calibrationRequestItems, gapItems, noteItems, planItems, settingsItems, wateringItems, type RecordItem } from "../recordModel";
 import type { PairingRow, SensorReading } from "../types";
+import { minuteInputEnd, usableWindow } from "./exportWindow";
+export { minuteInputEnd } from "./exportWindow";
 
 export function ExperimentExport({experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, onClose}: {
   experiment: PortalExperiment; pairings: readonly PairingRow[]; readings: readonly SensorReading[]; projectId: string; deviceId: string;
   loadPlanRecord?: () => Promise<RecordItem[]>;
   nowMs: number; loadedWindowMs: number; initialNames?: string[]; initialWindow?: {startMs:number;endMs:number}; onClose: () => void;
 }) {
+  // A graph that is still loading, or an experiment with no start on record, can hand over a window that is not a
+  // real span of time. The export then starts from the experiment's own dates instead of failing.
+  const opened = usableWindow(initialWindow);
+  const recordedEnd = experiment.endedAt ? Date.parse(experiment.endedAt) : Number.NaN;
   const [selectedNames] = useState(initialNames);
   const [selectionOnly,setSelectionOnly] = useState(Boolean(initialNames));
-  const [spanHours,setSpanHours] = useState(initialWindow ? -1 : Math.min(72,loadedWindowMs / 3_600_000));
-  const [customStart,setCustomStart] = useState(initialWindow ? new Date(initialWindow.startMs).toISOString().slice(0,16) : experiment.startedAt?.slice(0,16) ?? new Date(nowMs-14*86400000).toISOString().slice(0,16));
-  const [customEnd,setCustomEnd] = useState(minuteInputEnd(initialWindow?.endMs ?? nowMs));
+  const [spanHours,setSpanHours] = useState(opened ? -1 : Math.min(72,loadedWindowMs / 3_600_000));
+  const [customStart,setCustomStart] = useState(opened ? new Date(opened.startMs).toISOString().slice(0,16) : experiment.startedAt?.slice(0,16) ?? new Date((Number.isFinite(recordedEnd) ? recordedEnd : nowMs)-14*86400000).toISOString().slice(0,16));
+  const [customEnd,setCustomEnd] = useState(minuteInputEnd(opened?.endMs ?? (Number.isFinite(recordedEnd) ? recordedEnd : nowMs)));
   const [progress,setProgress] = useState(0);
   const [firstReadingAt,setFirstReadingAt] = useState<number | null>(null);
 
@@ -110,6 +116,3 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
  * The minute-precision end shown in the custom range, rounded up so the newest reading inside the
  * chart window (which rarely falls on a whole minute) is still exported.
  */
-export function minuteInputEnd(endMs: number) {
-  return new Date(Math.ceil(endMs / 60_000) * 60_000).toISOString().slice(0, 16);
-}

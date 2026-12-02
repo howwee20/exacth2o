@@ -116,6 +116,32 @@ export function draftExperiment(
   });
 }
 
+export type ExperimentLifecyclePreflight = {
+  experiment_id: string;
+  experiment_slug: string;
+  experiment_name: string;
+  lifecycle_action: "complete" | "restore";
+  can_apply: boolean;
+  reason: string;
+  review_token: string;
+};
+
+/** Checks whether an experiment can be completed (or an archived one restored) and returns the token that approves it. */
+export function preflightExperimentLifecycle(projectId: string, experiment: string, lifecycleAction: "complete" | "restore") {
+  return invokeExperimentBuilder<ExperimentLifecyclePreflight>({
+    action: "lifecycle_preflight", project_id: projectId, experiment, lifecycle_action: lifecycleAction,
+  });
+}
+
+export function applyExperimentLifecycle({ projectId, experiment, experimentId, reviewToken, lifecycleAction }: {
+  projectId: string; experiment: string; experimentId: string; reviewToken: string; lifecycleAction: "complete" | "restore";
+}) {
+  return invokeExperimentBuilder<{ experiment_id: string; status: string }>({
+    action: "lifecycle_apply", project_id: projectId, experiment, experiment_id: experimentId,
+    review_token: reviewToken, lifecycle_action: lifecycleAction, confirm: true,
+  });
+}
+
 export function preflightExperimentArchive(
   projectId: string,
   experiment: string,

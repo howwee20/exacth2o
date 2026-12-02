@@ -39,6 +39,7 @@ export function PotPage({
   asOfMs,
   loadedWindowMs,
   backTo,
+  record,
 }: {
   match: PotMatch;
   /** Readings for this pot (any experiment). */
@@ -47,6 +48,8 @@ export function PotPage({
   asOfMs: number | null;
   loadedWindowMs: number;
   backTo: { label: string; route: Parameters<typeof PortalLink>[0]["to"] };
+  /** Given for a completed experiment: the readings are that experiment's record, over its own dates, not the last few days. */
+  record?: { startMs: number | null; endMs: number | null; loading: boolean };
 }) {
   const { pairing, current: experiment, assignment } = match;
   const measureParam = usePortalQueryValue("measure") as Measure | null;
@@ -54,7 +57,17 @@ export function PotPage({
   const measure: Measure = measureParam && available.includes(measureParam) ? measureParam : available[0] ?? "vwc";
   const trace = useMemo(() => potTraces(readings, [pairing], measure).get(pairing.name), [measure, pairing, readings]);
   const vwcTrace = useMemo(() => potTraces(readings, [pairing], "vwc").get(pairing.name), [pairing, readings]);
-  const window = { startMs: nowMs - loadedWindowMs, endMs: nowMs };
+  // A completed experiment is drawn over its own span: its recorded dates where it has them, otherwise its first and last reading.
+  const recorded = useMemo(() => {
+    if (!record) return null;
+    const times = readings.map(reading => Date.parse(reading.device_recorded_at)).filter(Number.isFinite);
+    const first = times.length ? Math.min(...times) : null, last = times.length ? Math.max(...times) : null;
+    const startMs = record.startMs != null && Number.isFinite(record.startMs) ? record.startMs : first;
+    const endMs = record.endMs != null && Number.isFinite(record.endMs) ? record.endMs : last;
+    return startMs != null && endMs != null && endMs > startMs ? { startMs, endMs } : null;
+  }, [record, readings]);
+  const window = recorded ?? { startMs: nowMs - loadedWindowMs, endMs: nowMs };
+  const span = recorded ? `${formatMeasurementTime(recorded.startMs)} to ${formatMeasurementTime(recorded.endMs)}` : `Last ${Math.round(loadedWindowMs / hour)} hours`;
   const measuredInterval = useMemo(() => observedCadenceMs(vwcTrace?.points.slice(-25) ?? []), [vwcTrace]);
   const latestVwc = vwcTrace?.points.length ? vwcTrace.points[vwcTrace.points.length - 1] : null;
   const latestReading = readings.slice().sort((a, b) => Date.parse(b.device_recorded_at) - Date.parse(a.device_recorded_at))[0] ?? null;
@@ -75,7 +88,7 @@ export function PotPage({
       ? `Watering off${plan != null ? ` · plan target ${plan}% VWC` : ""}`
       : `${experiment ? pairingTargetText(pairing, experiment) : `Controller target ${pairing.wtc_percent_limit}% VWC`}${!sensingPlan && plan != null && Math.abs(plan - pairing.wtc_percent_limit) > 0.001 ? ` · plan ${plan}%` : ""}`;
   const info = measures[measure];
-  const points = (trace?.points ?? []).filter((point) => point.timestampMs >= window.startMs);
+  const points = (trace?.points ?? []).filter((point) => point.timestampMs >= window.startMs && (!recorded || point.timestampMs <= window.endMs));
   const values = points.map((point) => point.value);
   const showTarget = measure === "vwc" && !disabled && !completed;
   const lo = Math.min(...values, ...(showTarget ? [pairing.wtc_percent_limit] : []));
@@ -94,7 +107,9 @@ export function PotPage({
         <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
           <div className={`px-card px-reading ${latestVwc && freshness.state !== "stale" && freshness.state !== "unknown" ? "" : "is-silent"}`}>
             {measuredInterval != null && <span>Recent readings {Number((measuredInterval / 60000).toFixed(1))} min apart (median).</span>}
-            {quality ? <strong>Invalid VWC reading</strong> : latestVwc ? (
+            {record ? (latestVwc ? <strong>{latestVwc.value.toFixed(1)}<small>% VWC</small></strong>
+              : <strong>{record.loading ? "Loading the experiment record…" : "No reading recorded"}</strong>)
+            : quality ? <strong>Invalid VWC reading</strong> : latestVwc ? (
               freshness.state === "stale" ? (
                 <strong>No current reading</strong>
               ) : (
@@ -102,9 +117,10 @@ export function PotPage({
               )
             ) : <strong>No reading in the loaded {Math.round(loadedWindowMs / hour)} h</strong>}
             <span className="px-muted">
-              {latestVwc ? `Measured ${formatMeasurementTime(latestVwc.timestampMs)} · ${freshness.detail}` : "The controller has not reported this pot in the loaded window."}
+              {record ? (latestVwc ? `Last recorded ${formatMeasurementTime(latestVwc.timestampMs)}` : "")
+                : latestVwc ? `Measured ${formatMeasurementTime(latestVwc.timestampMs)} · ${freshness.detail}` : "The controller has not reported this pot in the loaded window."}
             </span>
-            {latestVwc && freshness.state === "stale" ? (
+            {!record && latestVwc && freshness.state === "stale" ? (
               <span className="px-muted">Last value {latestVwc.value.toFixed(1)}% VWC — kept for reference, not a current reading.</span>
             ) : null}
             <span>{targetText}</span>
@@ -113,7 +129,7 @@ export function PotPage({
 
           <div className="px-card" style={{ padding: "12px 14px", display: "grid", gap: 10 }}>
             <div className="px-toolbar">
-              <h2 className="px-section-label">Last {Math.round(loadedWindowMs / hour)} hours</h2>
+              <h2 className="px-section-label">{span}</h2>
               <span className="px-spacer" />
               {available.length > 1 ? (
                 <div className="px-segmented" role="group" aria-label="Measure">
@@ -130,7 +146,7 @@ export function PotPage({
               yDomain={yDomain}
               height={300}
               responsive
-              ariaLabel={`Pot ${pairing.pot_number} ${info.label}, last ${Math.round(loadedWindowMs / hour)} hours.`}
+              ariaLabel={`Pot ${pairing.pot_number} ${info.label}, ${recorded ? span : `last ${Math.round(loadedWindowMs / hour)} hours`}.`}
               description={potReadingSentence({
                 potNumber: pairing.pot_number,
                 value: latestVwc?.value ?? null,
