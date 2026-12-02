@@ -1,3 +1,4 @@
+import { calibrationReference, usesCalibrationReferences } from '../calibrationReference';
 import { experimentDraftFromPortalExperiment, type ExperimentDraft } from '../experimentSpec';
 import type { PortalExperiment } from '../experimentRegistry';
 import type { PairingRow } from '../types';
@@ -10,6 +11,14 @@ export function targetDraft(experiment: PortalExperiment, pairings: PairingRow[]
   const selected = new Set(names);
   if (!selected.size || names.some(name => !experiment.pairingNames.includes(name))) throw new Error('Choose pots in this experiment.');
   const draft = experimentDraftFromPortalExperiment(experiment, pairings);
+  if (usesCalibrationReferences(experiment)) {
+    if (draft.assignments.some(a => a.watering_enabled) || names.some(name => {
+      const pot = pairings.find(p => p.name === name);
+      return !pot || calibrationReference(experiment, pot) == null || !draft.assignments.some(a => a.pairing_name === name);
+    })) throw new Error('Refresh the experiment before changing its reference.');
+    draft.assignments = draft.assignments.map(a => selected.has(a.pairing_name) ? { ...a, target_vwc_percent: target } : a);
+    return { ...draft, controller_changes_requested: false };
+  }
   // Baseline every control from the current inventory, so changing a subgroup cannot replay stale settings elsewhere.
   draft.assignments = draft.assignments.map(a => {
     const p = pairings.find(p => p.name === a.pairing_name);
@@ -28,25 +37,28 @@ export function commandOutcome(ids: string[], rows: {id: string; status: string}
   return ids.length > 0 && states.every(s => s === 'succeeded') ? 'applied' : 'pending';
 }
 
-/** Pots sharing one current target. Independent crop targets each get their own control. */
+/** Controller targets group by value. Calibration references retain each treatment’s editing scope. */
 export type TargetGroup = { key: string; value: number; names: string[]; crops: string[]; treatments?: string[] };
 
 export function targetGroups(experiment: PortalExperiment, pairings: readonly PairingRow[]): TargetGroup[] {
-  const byValue = new Map<number, TargetGroup>();
+  const reference = usesCalibrationReferences(experiment);
+  const groups = new Map<string, TargetGroup>();
   for (const name of experiment.pairingNames) {
     const pairing = pairings.find(p => p.name === name);
-    if (!pairing || pairing.wtc_percent_limit < 0 || pairing.valve_open_time_ms <= 0) continue;
-    const value = pairing.wtc_percent_limit;
-    const group = byValue.get(value) ?? { key: `target-${value}`, value, names: [], crops: [], treatments: [] };
-    group.names.push(name);
+    if (!pairing) continue;
+    const value = reference ? calibrationReference(experiment, pairing) : pairing.wtc_percent_limit;
+    if (value == null || value < 0 || (!reference && pairing.valve_open_time_ms <= 0)) continue;
     const assignment = experiment.assignments?.find(a => a.pairing_name === name);
     const crop = assignment?.crop;
     const treatment = assignment?.treatment?.trim() ?? '';
+    const key = reference ? JSON.stringify([treatment.toLowerCase(), value]) : `target-${value}`;
+    const group = groups.get(key) ?? { key, value, names: [], crops: [], treatments: [] };
+    group.names.push(name);
     if (!group.treatments!.includes(treatment)) group.treatments!.push(treatment);
     if (crop && !group.crops.includes(crop)) group.crops.push(crop);
-    byValue.set(value, group);
+    groups.set(key, group);
   }
-  return [...byValue.values()].sort((a, b) => b.value - a.value);
+  return [...groups.values()].sort((a, b) => b.value - a.value);
 }
 
 /** Pill text: "25% target", with the crop only when several targets need telling apart. */

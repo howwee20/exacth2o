@@ -983,7 +983,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
                 >
                   VWC
                 </button>
-                {(!isObservationOnlyExperiment(selectedExperiment) || experimentWateringEvents.length > 0 || visibleTargetLines.length > 0) ? (
+                {(selectedExperiment.mode === "calibration" || !isObservationOnlyExperiment(selectedExperiment) || experimentWateringEvents.length > 0 || visibleTargetLines.length > 0) ? (
                   <>
                     <button
                       type="button"
@@ -1055,7 +1055,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
               onApply={(names, window) => { const included = new Set(names); setHiddenPots(new Set(sortedPairings.filter(p => !included.has(p.name)).map(p => p.name))); setTimeWindow(window); setSelectedSeriesName(null); }} />
             </div>
             {selectedExperimentGraphGroups.length > 1 ? <div className="preset-buttons research-presets">
-              {selectedExperimentGraphGroups.map((group) => <button key={group.id} type="button" className={`preset-filter ${group.pairingNames.every(name => !hiddenPots.has(name)) ? "is-selected" : ""}`} aria-pressed={group.pairingNames.every(name => !hiddenPots.has(name))} onClick={() => toggleExperimentGraphGroup(group.id)}>{group.treatment === "observation" ? levelLabel(group.crop) : group.label}</button>)}
+              {selectedExperimentGraphGroups.map((group) => <button key={group.id} type="button" className={`preset-filter ${group.pairingNames.every(name => !hiddenPots.has(name)) ? "is-selected" : ""}`} aria-pressed={group.pairingNames.every(name => !hiddenPots.has(name))} onClick={() => toggleExperimentGraphGroup(group.id)}>{group.treatment === "observation" && group.crop ? levelLabel(group.crop) : group.label}</button>)}
             </div> : null}
           </section>
 

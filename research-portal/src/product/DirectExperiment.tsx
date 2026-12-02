@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { usesCalibrationReferences } from '../calibrationReference';
+import { pairingWateringDisabled } from '../targetPresentation';
+import { experimentIsCompleted } from '../experimentMeasurement';
 import { launchExperiment, preflightExperiment } from '../experimentClient';
 import { experimentDraftFromPortalExperiment, type ExperimentDraft } from '../experimentSpec';
 import type { PortalExperiment } from '../experimentRegistry';
@@ -28,7 +31,14 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
   canEdit: boolean; demo: boolean; onRefresh: () => Promise<unknown>; children: (state: DirectChartState) => ReactNode;
 }) {
   const [demoTargets, setDemoTargets] = useState<Record<string, number>>({});
-  const effectivePairings = useMemo(() => demo ? pairings.map(p => ({...p, wtc_percent_limit: demoTargets[p.name] ?? p.wtc_percent_limit})) : pairings, [demo, demoTargets, pairings]);
+  const reference = usesCalibrationReferences(experiment);
+  const displayedExperiment = useMemo(() => {
+    if (!demo || !reference) return experiment;
+    return { ...experiment, assignments: experiment.assignments?.map(a => ({
+      ...a, target_vwc_percent: demoTargets[a.pairing_name] ?? a.target_vwc_percent,
+    })) };
+  }, [demo, reference, experiment, demoTargets]);
+  const effectivePairings = useMemo(() => demo && !reference ? pairings.map(p => ({...p, wtc_percent_limit: demoTargets[p.name] ?? p.wtc_percent_limit})) : pairings, [demo, reference, demoTargets, pairings]);
   const [edit, setEdit] = useState<Edit | null>(null);
   const [dragging, setDragging] = useState(false);
   const [popover, setPopover] = useState(false);
@@ -40,15 +50,20 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   useEffect(() => { if (!flash) return undefined; const timer = window.setTimeout(() => setFlash(null), 4000); return () => window.clearTimeout(timer); }, [flash]);
 
-  const groups = useMemo(() => targetGroups(experiment, effectivePairings), [effectivePairings, experiment]);
+  const groups = useMemo(() => targetGroups(displayedExperiment, effectivePairings), [effectivePairings, displayedExperiment]);
   const enabledNames = useMemo(() => groups.flatMap(g => g.names), [groups]);
-  const current = useCallback((name: string) => effectivePairings.find(p => p.name === name)?.wtc_percent_limit, [effectivePairings]);
+  const current = useCallback((name: string) => groups.find(group => group.names.includes(name))?.value, [groups]);
   const crops = useMemo(() => [...new Set(enabledNames.map(n => experiment.assignments?.find(a => a.pairing_name === n)?.crop).filter((c): c is string => Boolean(c)))], [enabledNames, experiment.assignments]);
   const potNumber = (name: string) => effectivePairings.find(p => p.name === name)?.pot_number ?? 0;
   const cropOf = (name: string) => experiment.assignments?.find(a => a.pairing_name === name)?.crop ?? null;
-  const live = experiment.mode === 'controlled' && !['completed', 'archived'].includes(experiment.status ?? '');
-  const editable = (canEdit || demo) && experiment.mode === 'controlled' && (experiment.status === 'active' || demo);
+  const live = (experiment.mode === 'controlled' || (reference && effectivePairings.every(pairingWateringDisabled))) && !experimentIsCompleted(experiment);
+  const editable = (canEdit || demo) && live && (experiment.status === 'active' || demo);
   const distinguish = groups.length > 1;
+
+  const groupLabel = (group: TargetGroup) => {
+    const label = targetLabel(group.value, group, distinguish);
+    return reference ? label.replace(/ target$/, '') + ' reference' : label;
+  };
 
   // Scope comes only from experiment assignments and live targets, never from which traces are visible.
   const scopeNames = (e: Edit): string[] => {
@@ -87,7 +102,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
     if (!canEdit || !inventoryUpdatedAt || !experiment.databaseId || !experiment.currentRevisionId) throw new Error('Refresh this experiment before making changes.');
     const checked = await preflightExperiment({projectId, draft, inventoryUpdatedAt, experimentId: experiment.databaseId, expectedRevisionId: experiment.currentRevisionId});
     // An inline edit must never widen the reviewed scope or change other controls.
-    if (!control && checked.plan.change_count) throw new Error('This edit would change controller settings. Use the full experiment editor.');
+    if (!control && (checked.plan.change_count || checked.plan.commands.length)) throw new Error('This edit would change controller settings. Use the full experiment editor.');
     if (control && checked.plan.changes.some(c => c.pairing_names.some(n => !scope.has(n)))) throw new Error('Other pots changed since this view loaded. Refresh and try again.');
     return launchExperiment({projectId, draft: checked.draft, inventoryUpdatedAt: checked.inventory_updated_at, source: 'manual', model: null, promptFingerprint: null,
       reviewedConfigHash: checked.config_hash, experimentId: experiment.databaseId, expectedRevisionId: experiment.currentRevisionId});
@@ -98,19 +113,19 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
     const group = groups.find((item) => item.key === edit.anchor);
     const label = group?.treatments?.length === 1 && group.treatments[0] ? group.treatments[0] : 'moisture';
     setPopover(false);
-    setConfirmation({ label, names: [...names], previous: names.map(current), value: edit.value });
+    setConfirmation({ label, reference, names: [...names], previous: names.map(current), value: edit.value });
   }
 
   async function apply(review: TargetReview) {
     if (!edit || busy || !changed || applying.current) return;
     setConfirmation(null);
-    if (review.value !== edit.value || review.names.join('|') !== names.join('|') || review.previous.some((value, i) => value !== current(review.names[i]))) {
+    if (review.reference !== reference || review.value !== edit.value || review.names.join('|') !== names.join('|') || review.previous.some((value, i) => value !== current(review.names[i]))) {
       setEdit({ ...edit, phase: 'failed', message: 'Targets changed while you were reviewing. Check the values and confirm again.' });
       return;
     }
     const value = edit.value, scope = new Set(names);
     let draft: ExperimentDraft;
-    try { draft = targetDraft(experiment, effectivePairings, names, value); }
+    try { draft = targetDraft(displayedExperiment, effectivePairings, names, value); }
     catch (error) { setEdit({ ...edit, phase: 'failed', message: error instanceof Error ? error.message : 'Could not apply.' }); return; }
     applying.current = true;
     setPopover(false);
@@ -123,7 +138,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
       return;
     }
     try {
-      const result = await save(draft, true, scope);
+      const result = await save(draft, !reference, scope);
       if (result.command_ids.length) {
         if (mounted.current) setEdit(old => old && { ...old, phase: 'waiting', message: 'Waiting for controller…' });
         let outcome: 'pending' | 'applied' | 'failed' = 'pending';
@@ -138,7 +153,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
       } else await onRefresh();
       if (!mounted.current) return;
       setEdit(null);
-      setFlash({ value, text: result.command_ids.length ? 'Applied · controller confirmed' : 'Already at this target' });
+      setFlash({ value, text: reference ? 'Reference saved' : result.command_ids.length ? 'Applied · controller confirmed' : 'Already at this target' });
     } catch (error) {
       await onRefresh().catch(() => undefined);
       if (mounted.current) setEdit(old => old && { ...old, phase: 'failed', message: error instanceof Error ? error.message : 'Could not apply.' });
@@ -170,7 +185,12 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
     return () => document.removeEventListener('keydown', onKey);
   }, [cancel, edit, popover]);
 
-  const lines: ChartTargetLine[] = live ? groups.map(g => ({ value: g.value, label: targetLabel(g.value, g, distinguish), tone: 'neutral' })) : [];
+  const lines: ChartTargetLine[] = [];
+  if (live) for (const group of groups) {
+    const shared = lines.find(line => line.value === group.value);
+    if (shared) shared.label = `${group.value}% reference`;
+    else lines.push({ value: group.value, label: groupLabel(group), tone: 'neutral' });
+  }
 
   const targetLayer = live && groups.length ? (geometry: TargetGeometry) => {
     const anchor = edit ? groups.find(g => g.key === edit.anchor) ?? null : null;
@@ -178,7 +198,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
       const editing = anchor?.key === group.key && edit;
       const value = editing ? edit.value : group.value;
       // While editing, the chip names the pots, so the pill shows only the value.
-      const label = editing ? (distinguish ? `${value}%` : `${value}% target`) : targetLabel(value, group, distinguish);
+      const label = editing ? (distinguish ? `${value}%` : `${value}% target`) : groupLabel(group);
       return { group, value, label, editing: Boolean(editing), y: geometry.yScale(value) };
     });
     const offsets = pillOffsets(shown.map(item => ({ key: item.group.key, y: item.y, width: pillWidth(item.label) + (item.editing && changed ? 150 : 0) })));
@@ -186,7 +206,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
       {edit && changed ? <div className="px-tline" style={{ top: geometry.yScale(edit.value), left: geometry.left, width: geometry.right - geometry.left }} /> : null}
       {shown.map(({ group, value, editing, y }) => <div key={`band-${group.key}`}>
         <TargetBand value={value} top={y} left={geometry.left} right={geometry.right} pixelsPerPercent={geometry.pixelsPerPercent} low={geometry.low} high={geometry.high}
-          disabled={!editable || busy || Boolean(edit && !editing)} onStart={() => { begin(group); setDragging(true); }} onPreview={preview} onEnd={() => setDragging(false)} />
+          disabled={!editable || busy || Boolean(edit && !editing) || groups.some(other => other !== group && other.value === group.value)} onStart={() => { begin(group); setDragging(true); }} onPreview={preview} onEnd={() => setDragging(false)} />
       </div>)}
       {shown.map(({ group, value, label, editing, y }) => {
         const left = geometry.left + 8 + (offsets.get(group.key) ?? 0);

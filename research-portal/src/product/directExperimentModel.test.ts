@@ -1,4 +1,6 @@
 import {describe,it,expect} from 'vitest';
+import { experimentGraphGroups } from '../experimentPresentation';
+import { pairingTargetText, targetLinesForPairings } from '../experimentMeasurement';
 import {targetDraft,commandOutcome,targetGroups,targetLabel} from './directExperimentModel';
 import type {PairingRow} from '../types';
 import type {PortalExperiment} from '../experimentRegistry';
@@ -20,3 +22,37 @@ describe('direct target changes',()=>{
  expect(groups[0].names).toEqual(['Pot65','Pot66','Pot69','Pot70','Pot73','Pot74']);
  expect(groups[1].names).toEqual(['Pot67','Pot68','Pot71','Pot72','Pot75','Pot76']);
  });
+
+describe('sensing-only calibration references', () => {
+  const pots = pairings.map(p => ({...p, wtc_percent_limit: -999999}));
+  const calibration: PortalExperiment = {
+    ...experiment, mode: 'calibration', wateringState: 'off',
+    assignments: experiment.assignments!.map((a, i) => ({
+      ...a, crop: null, target_vwc_percent: 10, treatment: i ? 'Drought' : 'Control',
+      sensor_key_snapshot: pots[i].sensor_key,
+    })),
+  };
+  it('draws a shared reference with independently selectable treatment groups', () => {
+    expect(targetLinesForPairings(pots, () => 'unknown', calibration)).toEqual([
+      { value: 10, label: '10% VWC reference', tone: 'neutral' },
+    ]);
+    expect(targetGroups(calibration, pots).map(g => [g.value, g.names])).toEqual([
+      [10, ['Pot65']], [10, ['Pot66', 'Pot67']],
+    ]);
+    expect(experimentGraphGroups(calibration).map(g => g.label)).toEqual(['Control', 'Drought']);
+    expect(pairingTargetText(pots[0], calibration)).toBe('10% VWC reference · Watering off');
+  });
+  it('edits only the selected reference and requests zero controller changes', () => {
+    const draft = targetDraft(calibration, pots, ['Pot66'], 0);
+    expect(draft.assignments.map(a => a.target_vwc_percent)).toEqual([10, 0, 10]);
+    expect(draft.assignments.every(a => !a.watering_enabled)).toBe(true);
+    expect(draft.controller_changes_requested).toBe(false);
+    expect(calibration.assignments![1].target_vwc_percent).toBe(10);
+  });
+  it('does not attach references to replacement sensors or active valves', () => {
+    const swapped = pots.map(p => ({ ...p, sensor_key: 'replacement' }));
+    expect(targetGroups(calibration, swapped)).toEqual([]);
+    expect(() => targetDraft(calibration, swapped, ['Pot66'], 25)).toThrow();
+    expect(() => targetDraft(calibration, pairings, ['Pot66'], 25)).toThrow();
+  });
+});

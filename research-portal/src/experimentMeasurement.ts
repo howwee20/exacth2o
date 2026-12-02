@@ -1,3 +1,4 @@
+import { calibrationReference } from "./calibrationReference";
 import { type ExperimentGraphGroup, type Treatment } from "./experimentPresentation";
 import { isObservationOnlyExperiment, type PortalExperiment } from "./experimentRegistry";
 import { type Freshness, measurementFreshness, validCadenceMs } from "./measurementFreshness";
@@ -155,14 +156,12 @@ const treatmentTone: Record<Treatment, ChartTargetLine["tone"]> = {
 };
 
 /**
- * Reference lines for the pots on a chart: one per treatment whose pots share
- * one applied target. Mixed or disabled targets draw no line rather than a
- * misleading one.
+ * Plot applied irrigation targets by treatment and saved calibration references by value.
  */
 export function targetLinesForPairings(
   pairings: readonly PairingRow[],
   treatmentOf: (pairing: PairingRow) => Treatment,
-  experiment: Pick<PortalExperiment, "status" | "wateringState" | "mode" | "endedAt">,
+  experiment: Pick<PortalExperiment, "status" | "wateringState" | "mode" | "endedAt" | "assignments">,
 ): ChartTargetLine[] {
   if (experimentIsCompleted(experiment)) return [];
   const byTreatment = new Map<Treatment, PairingRow[]>();
@@ -173,6 +172,11 @@ export function targetLinesForPairings(
   const planNote = isObservationOnlyExperiment(experiment as PortalExperiment) ? " · plan sensing only" : "";
   const named = byTreatment.size > 1;
   const lines: ChartTargetLine[] = [];
+  const references = new Set<number>();
+  for (const pairing of pairings) {
+    const value = calibrationReference(experiment, pairing);
+    if (value != null) references.add(value);
+  }
   for (const [treatment, group] of byTreatment) {
     const targets = distinctTargets(group);
     if (targets.length !== 1 || group.some(pairingWateringDisabled)) continue;
@@ -183,14 +187,17 @@ export function targetLinesForPairings(
   }
   // Two treatments with the same target share one line.
   if (lines.length === 2 && lines[0].value === lines[1].value) {
-    return [{ value: lines[0].value, label: `Current target ${formatVwc(lines[0].value)?.replace(" VWC", "")}${planNote}`, tone: "neutral" }];
+    lines.splice(0, 2, { value: lines[0].value, label: `Current target ${formatVwc(lines[0].value)?.replace(" VWC", "")}${planNote}`, tone: "neutral" });
   }
+  for (const value of references) lines.push({ value, label: `${formatVwc(value)} reference`, tone: "neutral" });
   return lines;
 }
 
 /** Tooltip text for one pot's target. */
-export function pairingTargetText(pairing: PairingRow | undefined, experiment: Pick<PortalExperiment, "status" | "wateringState" | "mode" | "endedAt">) {
+export function pairingTargetText(pairing: PairingRow | undefined, experiment: Pick<PortalExperiment, "status" | "wateringState" | "mode" | "endedAt" | "assignments">) {
   if (!pairing) return null;
+  const reference = calibrationReference(experiment, pairing);
+  if (reference != null) return `${formatVwc(reference)} reference · Watering off`;
   if (pairingWateringDisabled(pairing)) return "Watering disabled";
   if (isObservationOnlyExperiment(experiment as PortalExperiment)) return `Controller target ${formatVwc(pairing.wtc_percent_limit)} · plan sensing only`;
   return `Target ${formatVwc(pairing.wtc_percent_limit)}`;

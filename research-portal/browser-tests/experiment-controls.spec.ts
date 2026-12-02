@@ -25,6 +25,25 @@ for (const group of [{ name: 'Control', old: 30 }, { name: 'Drought', old: 10 }]
   });
 }
 
+test('calibration reference handles keep independent scopes at the same VWC', async ({ page }) => {
+  const requests: string[] = [];
+  page.on('request', request => { if (request.url().includes('supabase.co')) requests.push(request.url()); });
+  await page.goto(harness + '?references');
+  const control = page.getByRole('slider', { name: 'Control target', exact: true });
+  const drought = page.getByRole('slider', { name: 'Drought target', exact: true });
+  await expect(page.getByLabel('Applied targets')).toHaveText('10% reference');
+  await control.focus();
+  await control.press('ArrowUp');
+  await page.getByRole('button', {name: 'Apply 11% target to 1 pot'}).click();
+  const dialog = page.getByRole('dialog', {name: 'Change Control reference?'});
+  await expect(dialog).toContainText('Pot 66');
+  await dialog.getByRole('button', {name: 'Confirm target'}).click();
+  await expect(control).toHaveAttribute('aria-valuenow', '11');
+  await expect(drought).toHaveAttribute('aria-valuenow', '10');
+  await expect(page.getByLabel('Applied targets')).toContainText('Drought 10% reference');
+  expect(requests).toEqual([]);
+});
+
 test('range pills stay beneath the slider and work on long experiments at mobile width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(harness);

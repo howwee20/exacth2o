@@ -99,7 +99,7 @@ export function experimentGraphGroups(
   for (const assignment of experiment?.assignments ?? []) {
     const crop = normalized(assignment.crop);
     const treatment = normalized(assignment.treatment);
-    if (!crop || !treatment) continue;
+    if (!treatment || (!crop && experiment?.mode !== "calibration")) continue;
     const key = `${crop}\u0000${treatment}`;
     const current = groups.get(key) ?? [];
     current.push(assignment);
@@ -118,7 +118,7 @@ export function experimentGraphGroups(
         : null;
       return {
         id: slug(`${crop}-${treatment}`),
-        label: `${title(crop)} ${title(treatment)}`,
+        label: [crop, treatment].filter(Boolean).map(title).join(" "),
         crop,
         treatment,
         target,
