@@ -103,7 +103,8 @@ test('unpaired pots explain a missing reader before a trial can start', async ({
   await page.getByRole('button', {name:'Calibration', exact:true}).click();
   await page.getByRole('button', {name:/^Pot 1,/}).click();
   await expect(page.getByText(/needs a probe reader before AutoPair can start/)).toBeVisible();
-  await expect(page.getByRole('button', {name:'Review Autopair'})).toBeDisabled();
+  await page.getByRole('button', {name:'Review Autopair'}).click();
+  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeDisabled();
   expect(seen.some(request => request.action === 'start')).toBe(false);
 });
 

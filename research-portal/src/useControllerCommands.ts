@@ -144,7 +144,7 @@ export function useControllerCommands({ canUseExperimentSettings, activeProjectI
     ],
   );
 
-  const queueSettingsPlan: QueueSettingsPlan = async (plan, reviewedConfigHash) => {
+  const queueSettingsPlan: QueueSettingsPlan = async (plan, reviewedConfigHash, workflow) => {
       if (!canUseExperimentSettings || !activeProjectId || !activeDeviceId) {
         setControlError("Experiment settings access is required for portal controls.");
         return null;
@@ -154,7 +154,7 @@ export function useControllerCommands({ canUseExperimentSettings, activeProjectI
         return null;
       }
       for (const command of plan.commands) {
-        if (!isAdmin && adminOnlyControlCommandTypes.has(command.command_type)) {
+        if (!isAdmin && !workflow && adminOnlyControlCommandTypes.has(command.command_type)) {
           setControlError("Administrator access is required for this controller command.");
           return null;
         }
@@ -276,6 +276,7 @@ export function useControllerCommands({ canUseExperimentSettings, activeProjectI
               expected_controller_state: reviewedControllerState,
               batch_commands: batchCommands,
               operation_intent: plan.summary,
+              ...(workflow ? { workflow } : {}),
               ...(/^Autocalibrat/i.test(plan.summary) ? { workflow: "autocalibration" } : {}),
             },
             signal,

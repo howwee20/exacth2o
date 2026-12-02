@@ -7,7 +7,7 @@ import { isRecordedAt, type Recording } from "./recording";
 
 export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id">;
 type StudyAssignment = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent"> & { sensor_id: number };
-export type WalkerPlan = {mode: "observation" | "calibration"; description: string; assignments: StudyAssignment[]};
+export type WalkerPlan = {mode: "observation" | "calibration"; description: string; bench_calibration_name?: string; assignments: StudyAssignment[]};
 
 export type WalkerPortalExperiment = {
   created_by?: string;
@@ -98,7 +98,7 @@ export function walkerStudyModel(study: WalkerPortalExperiment, inventory: Pairi
     endedAt: study.ended_at ?? undefined, ...walkerRecording(study), recordingStoppedAt: study.recording_stopped_at ?? undefined,
     shortDescription: description, startedAt: study.started_at, currentVersion: study.plan_version ?? 0,
     pairingNames: rows.map(p => p.name), groupNames: [...new Set(assignments.flatMap(a => a.treatment ? [a.treatment] : []))],
-    assignments, currentSpec: { ...emptyExperimentDraft(), mode, description, name: study.name, start_date: study.started_at, assignments } };
+    assignments, currentSpec: { ...emptyExperimentDraft(), mode, description, bench_calibration_name: study.plan?.bench_calibration_name, name: study.name, start_date: study.started_at, assignments } };
 }
 
 export function walkerStudyPlan(draft: ExperimentDraft, inventory: PairingRow[]): WalkerPlan {
@@ -110,5 +110,6 @@ export function walkerStudyPlan(draft: ExperimentDraft, inventory: PairingRow[])
       throw new Error("Choose a Walker sensor with recording-only settings.");
     return { sensor_id, crop: a.crop, treatment: a.treatment, block: a.block, substrate: a.substrate, notes: a.notes, target_vwc_percent: a.target_vwc_percent };
   });
-  return {mode: draft.mode, description: draft.description, assignments};
+  return {mode: draft.mode, description: draft.description, assignments,
+    ...(draft.mode === "calibration" && draft.bench_calibration_name ? {bench_calibration_name: draft.bench_calibration_name} : {})};
 }

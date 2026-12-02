@@ -40,9 +40,7 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
     if (id) void loadWalkerTraceExperiment(userId, id).then(data => { if (active) setRecord(data); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [id, userId]);
-  const setupAccess = { autoPairReady: access?.autopair_ready ?? false,
-    // One short reason beside the disabled control; the standard place for it is the same on every system.
-    reason: access?.autopair_ready ? "AutoPair is in controller setup" : "Calibration is not set up on this system" };
+  const setupAccess = { autoPairReady: access?.autopair_ready ?? false };
   // New experiment opens as its own page, as it does on every system.
   if (creating) return <section className="px-page px-new-experiment-page">
     <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>

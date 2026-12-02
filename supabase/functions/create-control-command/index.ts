@@ -538,6 +538,7 @@ serve(async (request) => {
     }
   };
 
+  const studyCurveBatch = isBatchRequest && body.workflow === "experiment_calibration";
   if (isBatchRequest) {
     const expectedConfigHash = clean(body.expected_config_hash, 128);
     const expectedControllerState = clean(body.expected_controller_state, 24).toLowerCase();
@@ -566,7 +567,7 @@ serve(async (request) => {
         if (!type || !commandTypes.has(type)) throw new Error("Unsupported settings command type");
         const item = validateCommand(type, rawCommand.payload);
         const decision = commandAccessDecision(access.role, item.commandType);
-        if (!decision.allowed) throw new Error(decision.error || "Settings command is not allowed");
+        if (!decision.allowed && !(studyCurveBatch && ["create_calibration", "apply_calibration"].includes(item.commandType))) throw new Error(decision.error || "Settings command is not allowed");
         if (item.requiresConfirmation && rawCommand.confirm !== true) {
           throw new Error("Every destructive settings command requires explicit confirmation");
         }
@@ -620,7 +621,7 @@ serve(async (request) => {
       return jsonResponse({ error: errorMessage(error) }, 500, origin);
     }
     const { data: commandRows, error: insertError } = await admin.rpc(
-      "enqueue_portal_control_command_batch",
+      studyCurveBatch ? "enqueue_experiment_curve_batch" : "enqueue_portal_control_command_batch",
       {
         command_project_id: projectId,
         command_device_id: deviceId,

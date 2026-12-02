@@ -43,9 +43,9 @@ type Props = {
   pairings: PairingRow[];
   targets: string[];
   config: DeviceConfigState | null;
-  admin: boolean;
+  loggedReading?: (pairing: PairingRow) => Promise<{raw_value: number; device_recorded_at: string} | null>;
   controllerState: string | null;
-  queue: QueueSettingsPlan;
+  queue?: QueueSettingsPlan;
   commandBusy: boolean;
   commandError: string | null;
   progress: CommandProgress | null;
@@ -95,7 +95,7 @@ export function BenchCalibration({
   pairings,
   targets,
   config,
-  admin,
+  loggedReading,
   controllerState,
   queue,
   commandBusy,
@@ -156,7 +156,7 @@ export function BenchCalibration({
       }
     }
     void load();
-    void supabase.functions
+    if (!loggedReading) void supabase.functions
       .invoke("bench-sensor-read", { body: { projectId, deviceId, capabilities: true } })
       .then(({ data }) => {
         if (current) setCanRead(data?.singleProbe === true);
@@ -165,7 +165,7 @@ export function BenchCalibration({
       current = false;
       mounted.current = false;
     };
-  }, [projectId, deviceId]);
+  }, [projectId, deviceId, loggedReading]);
 
   function setCell(rowId: string, key: string, cell: Cell) {
     setSheet((prev) => ({
@@ -202,7 +202,8 @@ export function BenchCalibration({
       if (mounted.current)
         setCell(rowId, key, { value: String(data.rawValue), source: "direct", capturedAt: data.capturedAt });
     } else {
-      const { data, error } = await supabase
+      const pairing = pairings.find(row => row.sensor_key === key);
+      const { data, error } = loggedReading ? {data: pairing ? await loggedReading(pairing) : null, error: null} : await supabase
         .from("sensor_readings")
         .select("raw_value,device_recorded_at")
         .eq("project_id", projectId)
@@ -269,7 +270,7 @@ export function BenchCalibration({
   }
 
   async function apply() {
-    if (!reviewOpen || !chosenCoefficients || !admin || !targets.length || conflict || !hash) return;
+    if (!reviewOpen || !chosenCoefficients || !queue || !targets.length || conflict || !hash) return;
     setReview("");
     setSubmitted(true);
     const create = !deviceCurve;
@@ -295,14 +296,13 @@ export function BenchCalibration({
         questions: [],
       },
       hash,
+      "experiment_calibration",
     );
     if (result && mounted.current)
       setMessage("Assignment queued");
   }
 
-  const assignNote = !admin
-    ? "Administrator access needed"
-    : conflict
+  const assignNote = conflict
       ? "Controller has a different equation under this name · save with a new name"
       : !targets.length
         ? "No pots selected"
@@ -625,14 +625,14 @@ export function BenchCalibration({
               )}
             </div>
           </div>
-          {reviewOpen ? (
+          {!queue ? <p className="bench-note">Selected for this study’s calibration record.</p> : reviewOpen ? (
             <div className="bench-confirm">
               <div>
                 <strong>Apply {choice}?</strong>
                 <p>{targets.join(", ")}</p>
                 <p>
                   {controllerState === "running"
-                    ? "Controller stops briefly to apply the curve"
+                    ? "The shared controller pauses while this curve is assigned"
                     : "Controller is stopped · curve applies now"}
                 </p>
               </div>
@@ -652,12 +652,11 @@ export function BenchCalibration({
             </div>
           ) : (
             <div className="bench-assign">
-              <p role={admin && conflict ? "alert" : undefined}>{assignNote}</p>
+              <p role={conflict ? "alert" : undefined}>{assignNote}</p>
               <button
                 type="button"
                 className="is-secondary"
                 disabled={
-                  !admin ||
                   !targets.length ||
                   !controllerState ||
                   !hash ||

@@ -666,6 +666,7 @@ psql "$db_url" \
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/gas_mixer_researcher_access.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_researcher_access.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_study_plans.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_calibration_setup.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_recording_access.sql" >/dev/null
 # One pot, one running study: a second claim is refused in the database and names the holder (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_pot_holds.sql" >/dev/null

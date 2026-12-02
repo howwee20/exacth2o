@@ -34,6 +34,15 @@ export async function discoveryRequest(action:string,body:Record<string,unknown>
   }
   return run;
 }
+export async function listSetAsideReviews(project: string, device: string): Promise<{id:string;name:string}[]> {
+  const {data,error} = await supabase.rpc("parked_autopair_reviews",{project,device});
+  if (error) throw error;
+  return Array.isArray(data) ? data : [];
+}
+export async function setReviewAside(project: string, device: string, id: string, aside: boolean) {
+  const {error} = await supabase.rpc("set_autopair_review_aside",{project,device,run_id:id,put_aside:aside});
+  if (error) throw error;
+}
 /** What this system allows: whether calibration is on, its valve map and its pulse lengths. */
 export async function systemMachine(scope:DiscoveryScope):Promise<ShownMachine|null> {
   const {data,error}=await supabase.functions.invoke<{machine:ShownMachine|null}>("rhee-discovery",{body:{action:"machine",...scoped(scope)}});
@@ -55,6 +64,7 @@ export function useSystemMachine(projectId:string,deviceId:string|null|undefined
 const singleSeconds=(run:DiscoveryRun)=>run.pulse?.single??10;
 const pulseSeconds=(run:DiscoveryRun)=>run.pulse?.seconds??3;
 function stateLabel(run:DiscoveryRun) {
+  if(run.readOnly && run.status==='parked')return 'Review set aside';
   if(run.readOnly)return run.status==='failed'?'Failed · read only':'Closed · read only';
   if(run.status==='review')return 'Needs review';
   if(run.status==='ready')return 'Ready to create';

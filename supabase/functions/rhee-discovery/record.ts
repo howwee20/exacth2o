@@ -1,7 +1,7 @@
 // A finished Autopair run is a record. Whoever may read a machine's open run may read its
 // finished ones; nothing here can start, pulse or change a run.
 export const OPEN_STATUSES = ["running", "review", "applying", "ready"] as const;
-export const SAVED_STATUSES = ["closed", "failed"] as const;
+export const SAVED_STATUSES = ["closed", "failed", "parked"] as const;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const isRunId = (value: unknown): value is string =>

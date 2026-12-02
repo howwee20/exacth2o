@@ -66,6 +66,9 @@ declare
     'set_experiment_recording(uuid, uuid, text)', -- Project role and study visibility required.
     'set_notification_preference(uuid, text, boolean, text, text[])',
     'set_walker_study_state(uuid, text)', -- Walker access plus study ownership or installation admin required.
+    'parked_autopair_reviews(uuid, text)', -- Only the operator's reviews or their installation administrator.
+    'set_autopair_review_aside(uuid, text, uuid, boolean)', -- Project operator, idle review only; resuming checks ownership.
+    'walker_latest_bench_reading(text)', -- Walker installation observation grant required.
     'walker_study_setup_access()', -- Walker observe grant required. Returns only readiness and edit capability.
     'walker_study_owners()', -- Requires the Walker installation administrator grant.
     'walker_export_readings(text[], timestamp with time zone, timestamp with time zone, timestamp with time zone, bigint)', -- Checks the Walker observe grant.

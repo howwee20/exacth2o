@@ -188,3 +188,55 @@ test("Pan's editor lists each pot once, and the server refuses a pot taken while
   expect(controllerWrites).toEqual([]);
   await page.screenshot({ path: test.info().outputPath('pan-editor.png'), fullPage: true });
 });
+
+test("Rhee researcher reviews a soil curve and pot sensor, and queues only the scoped calibration batch on confirmation", async ({page}) => {
+  const {controllerWrites} = await open(page, '/portal?view=new-experiment');
+  const commands: {workflow?:string;batch_commands: {command_type:string;payload:Record<string,unknown>}[]}[] = [];
+  await page.route('**/functions/v1/create-control-command', async route => {
+    commands.push(route.request().postDataJSON());
+    await route.fulfill({status:409,json:{error:"Simulated controller is disconnected"}});
+  });
+  await page.getByRole('button',{name:'Calibration',exact:true}).click();
+  await page.getByRole('button',{name:/^Pot 13,/}).click();
+  await page.getByRole('button',{name:'Match from sensor inventory'}).click();
+  await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 13 · D30GQN2D:M');
+  await page.getByLabel('Curve to assign').selectOption({label:'matts greenhouse pots'});
+  await page.getByRole('button',{name:'Review assignment'}).click();
+  await expect(page.getByText('The shared controller pauses while this curve is assigned')).toBeVisible();
+  expect(commands).toEqual([]);
+  await page.getByRole('region',{name:'Soil calibration worksheet'}).getByRole('button',{name:'Confirm assignment'}).click();
+  await expect.poll(()=>commands.length).toBe(1);
+  expect(commands[0].workflow).toBe('experiment_calibration');
+  expect(commands[0].batch_commands.map(row=>row.command_type)).toEqual(['update_system_state','apply_calibration','update_system_state']);
+  expect(commands[0].batch_commands[1].payload.pairing_names).toEqual(['Zone1-Pot13']);
+  expect(controllerWrites).toEqual([]);
+});
+
+test('a researcher can set an idle AutoPair review aside without losing the draft or starting another run', async ({page}) => {
+  const {controllerWrites} = await open(page,'/portal?view=new-experiment');
+  const id = 'aaaaaaaa-0000-4000-8000-000000000005';
+  const review = {id,projectId:project,deviceId:device,system:'Rhee',status:'review',phase:'review',
+    setup:{name:'Earlier trial',pots:[],existing:[]},matches:[],missing:[]};
+  let aside = false;
+  await page.route('**/functions/v1/rhee-discovery', async route => {
+    const {action} = route.request().postDataJSON();
+    expect(['machine','status']).toContain(action);
+    await route.fulfill({json:action==='machine'?{machine:null}:{run:aside?null:review}});
+  });
+  await page.route('**/rpc/parked_autopair_reviews',route=>route.fulfill({json:aside?[{id,name:'Earlier trial'}]:[]}));
+  await page.route('**/rpc/set_autopair_review_aside',async route=>{
+    expect(route.request().postDataJSON()).toEqual({project,device,run_id:id,put_aside:true});
+    aside=true;
+    await route.fulfill({json:null});
+  });
+  await page.reload();
+  await page.getByLabel('Experiment name',{exact:true}).fill('Next trial');
+  await page.getByRole('button',{name:/^Pot 14,/}).click();
+  await page.getByRole('button',{name:'Review Autopair'}).click();
+  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeDisabled();
+  await page.getByRole('button',{name:'Set aside review'}).click();
+  await expect(page.getByRole('button',{name:'Reopen review'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeEnabled();
+  await expect(page.getByLabel('Experiment name',{exact:true})).toHaveValue('Next trial');
+  expect(controllerWrites).toEqual([]);
+});

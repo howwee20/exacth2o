@@ -1,5 +1,7 @@
 import { navigatePortal, usePortalQueryValue } from "./portalRoute";
 import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
+import { RecordedPairings } from "./autocalibrate/RecordedPairings";
+import { SavedPairingReviews } from "./autocalibrate/SavedPairingReviews";
 import { controllerLibrary } from "./benchCalibration/model";
 import {
   Component,
@@ -89,7 +91,7 @@ type ExperimentBuilderProps = {
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
-  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairReason: string; autoPairHref?: string };
+  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairHref?: string };
   /** The autocalibration of the draft's pots. It reports when its session ends and whether the test ran to the end. */
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
   renderCalibration?: (draft: ExperimentDraft, options: { onClosed: (outcome: { status: string; completed: boolean }) => void }) => ReactNode;
@@ -211,7 +213,7 @@ function ExperimentBuilderContent({
   const [discovery,setDiscovery]=useState<DiscoveryRun|null>(null);
   const [discoveryBusy,setDiscoveryBusy]=useState(false);
   const [discoveryChoice,setDiscoveryChoice]=useState("");
-  const [discoveryReview,setDiscoveryReview]=useState(false);
+  const [reviewedSetup,setReviewedSetup]=useState<string | null>(null);
   const requestedRun=usePortalQueryValue("discovery");
   const [potRange,setPotRange]=useState("");
   const [usingRun,setUsingRun]=useState<string|null>(null);
@@ -221,7 +223,11 @@ function ExperimentBuilderContent({
   const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId) && !recordingOnly);
   const scope = useMemo<DiscoveryScope>(()=>({projectId,deviceId}),[projectId,deviceId]);
   const usualCurve=(machine?.defaultCurve??(builtInMap?"matts greenhouse pots":"")).toLowerCase();
-  const selectedCurve=draft.bench_calibration_name||discoveryChoice||installedCurves.find(name=>name.toLowerCase()===usualCurve)||installedCurves[0]||"";
+  const selectedCurve = draft.bench_calibration_name
+    ? installedCurves.find(name => name === draft.bench_calibration_name) ?? ""
+    : discoveryChoice || installedCurves.find(name => name.toLowerCase() === usualCurve) || installedCurves[0] || "";
+  const setupSignature = JSON.stringify([projectId, deviceId, draft.name, draft.mode, selectedCurve, pendingGroups, groupByPot, groups, draft.assignments]);
+  const discoveryReview = reviewedSetup === setupSignature;
   // "Autocalibrate these pots first": ticked, the button runs the valve test for the chosen pots before anything is
   // created. `calibratedPots` remembers which selection was tested, so changing the pots asks for a new test.
   const [autocalibrate, setAutocalibrate] = useState(false);
@@ -418,7 +424,7 @@ function ExperimentBuilderContent({
     const pairing=fieldPots?.available.get(pot);
     if(pairing){togglePairing(pairing);return;}
     if(pairing!==null)return;
-    clearReview();setDiscoveryReview(false);
+    clearReview();setReviewedSetup(null);
     setPendingGroups(current=>{
       const next={...current};
       if(next[pot]===activeGroup.id)delete next[pot];else next[pot]=activeGroup.id;
@@ -490,8 +496,8 @@ function ExperimentBuilderContent({
   };
 
   // Without a valve map the same range entry works on the pot list: "1–12" or "1, 4, 7" joins the active group.
-  const addListRange = () => {
-    const highest = Math.max(0, ...pairings.map((pairing) => pairing.pot_number));
+  const addListRange = (inventoryOnly = false) => {
+    const highest = fieldPots ? potCount(fieldPots.fieldMap) : Math.max(0, ...pairings.map((pairing) => pairing.pot_number));
     const requested = new Set<number>();
     for (const token of potRange.trim().split(/\s*,\s*/)) {
       const match = /^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$/.exec(token);
@@ -500,9 +506,18 @@ function ExperimentBuilderContent({
       for (let n = first; n <= last; n++) requested.add(n);
     }
     const free = new Map<number, PairingRow>();
-    for (const pairing of sortedPairings) if (!occupiedByName.has(pairing.name) && !free.has(pairing.pot_number)) free.set(pairing.pot_number, pairing);
+    for (const pairing of sortedPairings) {
+      const pot = fieldPots?.potNumbers.get(pairing.name) ?? pairing.pot_number;
+      if (occupiedByName.has(pairing.name) || free.has(pot)) continue;
+      if (fieldPots && fieldPots.available.get(pot)?.name !== pairing.name) continue;
+      if (inventoryOnly && (!pairing.sensor_key || pairings.some(other => {
+        const otherPot = fieldPots?.potNumbers.get(other.name) ?? other.pot_number;
+        return (otherPot === pot) !== (other.sensor_key === pairing.sensor_key);
+      }))) continue;
+      free.set(pot, pairing);
+    }
     const blocked = [...requested].filter((n) => !free.has(n));
-    if (blocked.length) { setError(`Unavailable pots: ${blocked.join(", ")}. Edit the range to continue.`); return; }
+    if (blocked.length) { setError(inventoryOnly ? `No unique, available sensor match for pots ${blocked.join(", ")}.` : `Unavailable pots: ${blocked.join(", ")}. Edit the range to continue.`); return; }
     const joining = [...requested].map((n) => free.get(n)!);
     const names = new Set(joining.map((pairing) => pairing.name));
     setGroupByPot({ ...groupByPot, ...Object.fromEntries(joining.map((pairing) => [pairing.name, activeGroup.id])) });
@@ -642,7 +657,7 @@ function ExperimentBuilderContent({
         const existing=draft.assignments.map(a=>choice(fieldPots!.potNumbers.get(a.pairing_name)!,groupByPot[a.pairing_name]));
         const started=await discoveryRequest("start",{version:2,setup:{name:draft.name.trim(),mode:draft.mode,curve:selectedCurve,pots,existing}},scope);
         setDiscovery(started);if(started)openRun(started.id);
-        setDiscoveryReview(false);
+        setReviewedSetup(null);
       }else if(discovery) {
         const next=await discoveryRequest(action,{id:discovery.id,...extra},scope);setDiscovery(next);
       }
@@ -668,7 +683,7 @@ function ExperimentBuilderContent({
       await discoveryRequest("close",{id:discovery.id},scope);
       setDiscovery(null);openRun(null);setPendingGroups(pending);setGroupByPot(assigned);setGroups(restored);setActiveGroupId(restored[0].id);
       setDraft(d=>({...d,name:saved.name,mode:saved.mode,assignments,bench_calibration_name:saved.curve}));setDiscoveryChoice(saved.curve);
-      setBenchOpened(saved.mode==="calibration");setDiscoveryReview(false);clearReview();setError(null);
+      setBenchOpened(saved.mode==="calibration");setReviewedSetup(null);clearReview();setError(null);
     }catch(e){setError(e instanceof Error?e.message:"Could not restore setup.")}finally{setDiscoveryBusy(false)}
   };
   const addPotRange=()=>{
@@ -684,7 +699,7 @@ function ExperimentBuilderContent({
     const blocked=[...requested].filter(n=>!fieldPots.available.has(n));
     if(blocked.length){setError(`Unavailable pots: ${blocked.join(', ')}. Edit the range to continue.`);return;}
     for(const n of requested){const pair=fieldPots.available.get(n);if((pair?groupByPot[pair.name]:pendingGroups[n])!==activeGroup.id)togglePhysicalPot(n);}
-    setPotRange("");setError(null);setDiscoveryReview(false);clearReview();
+    setPotRange("");setError(null);setReviewedSetup(null);clearReview();
   };
   const continueWithMatches=async()=>{
     if(!discovery||!fieldPots)return;
@@ -784,12 +799,9 @@ function ExperimentBuilderContent({
                   config={config} pairings={pairingsForExperiment(pairings, experiment)}
                 />}
 
-                {recordingOnly && draft.mode === "calibration" && <section className="xb-section bench-calibration" aria-label="Soil calibration worksheet">
-                  <div className="xb-heading"><h3>Soil calibration</h3><span>Not set up on this system</span></div>
-                </section>}
-                {!unpairedPots.size && benchOpened && renderBenchCalibration && <div hidden={draft.mode !== "calibration"}>{renderBenchCalibration(draft, name => updateDraft("bench_calibration_name", name))}</div>}
+                {benchOpened && renderBenchCalibration && <div hidden={draft.mode !== "calibration"}>{renderBenchCalibration(draft, name => {setDiscoveryChoice(""); updateDraft("bench_calibration_name", name);})}</div>}
 
-                {unpairedPots.size>0 && <section className="xb-section"><label>Soil calibration <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Finds each pot's sensor by its moisture rise</p></section>}
+                {unpairedPots.size>0 && <section className="xb-section"><label>Installed soil curve for AutoPair <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}><option value="">Choose an installed curve</option>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Finds each pot's sensor by its moisture rise</p></section>}
                 <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Groups</h3>
@@ -845,7 +857,7 @@ function ExperimentBuilderContent({
                 </section>
 
                 {fieldPots && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addPotRange}>Add to group</button></div>}
-                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addListRange}>Add to group</button></div>}
+                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={() => addListRange()}>Add to group</button></div>}
                 {!occupancyKnown ? <section className="xb-section">
                   <div className="xb-heading"><h3>Pots</h3></div>
                   {occupancyChecked
@@ -972,12 +984,14 @@ function ExperimentBuilderContent({
                   </details> : null}
                 </details>
 
-                {recording && <div>
-                  <label className="xb-check xb-autocal"><input type="checkbox" disabled />Autopair these pots first</label>
-                  <p className="settings-muted">{recording.autoPairReason}</p>
-                  {recording.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open AutoPair setup</a>}
-                </div>}
-                {renderCalibration && !unpairedPots.size ? <label className="xb-check xb-autocal">
+                <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers}
+                  range={potRange} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
+                  ready={occupancyChecked && !experimentsUnavailable} />
+                {recording?.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open controller AutoPair setup</a>}
+                {recording && !recording.autoPairHref && <p className="settings-muted">Walker records sensor assignments. Valve-based AutoPair requires a commissioned controller.</p>}
+                {!recordingOnly && !editing && deviceId && fieldMap && <SavedPairingReviews project={projectId} device={deviceId} run={discovery}
+                  refresh={async () => setDiscovery(await discoveryRequest("status",{},scope))} open={openRun} />}
+                {renderCalibration && !unpairedPots.size && machine?.calibration !== false && !editing ? <label className="xb-check xb-autocal">
                   <input type="checkbox" checked={autocalibrate || calibrated} disabled={calibrated} onChange={(event) => setAutocalibrate(event.target.checked)} />
                   {calibrated ? "Autopair complete" : "Autopair these pots first"}
                 </label> : null}
@@ -999,7 +1013,7 @@ function ExperimentBuilderContent({
               {discoveryReview && <p>{unpairedPots.size} {unpairedPots.size===1?"outlet":"outlets"} · {machine?.pulseSeconds??3} s each, one at a time · baseline first</p>}
               {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Name and soil curve needed</p>}
               {discovery && <p>Autopair setup open on {discovery.system??machine?.label??"this system"} · <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
-              <button type="button" className="is-primary" disabled={!!discovery||discoveryBusy||!draft.name.trim()||!selectedCurve||calibrationRunning||machine?.singleProbe===false} onClick={()=>discoveryReview?void discoveryAction("start"):setDiscoveryReview(true)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
+              <button type="button" className="is-primary" disabled={discoveryBusy || !draft.name.trim() || !selectedCurve || (discoveryReview && (!!discovery || calibrationRunning || machine?.singleProbe === false))} onClick={()=>discoveryReview?void discoveryAction("start"):setReviewedSetup(setupSignature)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
             </footer> : controlPlan ? (
               <footer className="experiment-builder-actions is-confirming">
                 <div className="xb-confirm" ref={confirmRef} tabIndex={-1} role="group" aria-label={editing ? "Ready to save" : "Ready to start"}>

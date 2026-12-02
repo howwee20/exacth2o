@@ -4,7 +4,15 @@ import { loadWalkerSensorOptions, saveWalkerPlan } from "../walkerExperimentClie
 import { walkerPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment } from "../walkerExperiments";
 import { walkerProjectId, walkerDeviceId } from "../walkerObservation";
 import type { PairingRow } from "../types";
+import { BenchCalibration } from "../benchCalibration/BenchCalibration";
+import { supabase } from "../supabase";
 import { portalRouteHref } from "../portalRoute";
+
+async function latestLoggedProbe(pair: PairingRow) {
+  const {data, error} = await supabase.rpc("walker_latest_bench_reading", {probe_key: pair.sensor_key});
+  if (error) throw error;
+  return data?.[0] ?? null;
+}
 
 type Props = {
   study?: WalkerPortalExperiment | null;
@@ -12,12 +20,11 @@ type Props = {
   /** "inline" is the New experiment page; the default is the editor opened over a study. */
   presentation?: "modal" | "inline";
   autoPairReady: boolean;
-  reason: string;
   onClose: () => void;
   onSaved: (study: WalkerPortalExperiment) => void;
 };
 
-export function WalkerCreateExperiment({study, duplicate, presentation = "modal", autoPairReady, reason, onClose, onSaved}: Props) {
+export function WalkerCreateExperiment({study, duplicate, presentation = "modal", autoPairReady, onClose, onSaved}: Props) {
   const [pairings, setPairings] = useState<PairingRow[] | null>(null);
   const [error, setError] = useState("");
   const [requestId] = useState(() => crypto.randomUUID());
@@ -38,7 +45,11 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
   const model = study ? walkerStudyModel(study, pairings) : null;
   return <ExperimentBuilder projectId={walkerProjectId} deviceId={walkerDeviceId} systemName="Walker Pi" presentation={presentation}
     pairings={pairings} inventoryUpdatedAt={null} config={null} experiment={duplicate ? null : model} template={duplicate ? model : null}
-    recording={{autoPairReason: reason, autoPairHref: autoPairReady ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
+    renderBenchCalibration={(draft, choose) => <BenchCalibration choice={draft.bench_calibration_name ?? ""} choose={choose}
+      projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings}
+      targets={draft.assignments.map(row => row.pairing_name)} config={null} loggedReading={latestLoggedProbe}
+      controllerState={null} commandBusy={false} commandError={null} progress={null} />}
+    recording={{autoPairHref: autoPairReady ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
       save: async draft => {
         const editing = study && !duplicate;
         saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,

@@ -210,6 +210,7 @@ export type QueuedSettingsBatch = { batchId: string; commandIds: string[] };
 export type QueueSettingsPlan = (
   plan: SettingsPlan,
   configHash: string,
+  workflow?: "experiment_calibration",
 ) => Promise<QueuedSettingsBatch | null>;
 
 export type DeviceHealthSnapshot = {

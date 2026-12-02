@@ -10,6 +10,7 @@ declare
   sensor integer;
   design jsonb;
   study public.walker_portal_experiments;
+  calibration public.walker_portal_experiments;
 begin
   insert into auth.users(id,email) values (owner_id,owner_id||'@example.invalid'),(colleague,colleague||'@example.invalid');
   insert into public.walker_researcher_access(user_id) values(owner_id),(colleague);
@@ -34,6 +35,12 @@ begin
     raise exception 'Accepted controller fields';
   exception when invalid_parameter_value then null;
   end;
+  insert into public.soil_bench_calibrations(project_id,device_id,name,coefficients,worksheet)
+    values(project,device,'Walker worksheet',array[1,2],'{}');
+  perform public.walker_latest_bench_reading('test-only');
+  calibration:=public.save_walker_observation_plan(gen_random_uuid(),-1,'Calibration trial', design ||
+    '{"mode":"calibration","bench_calibration_name":"Walker worksheet"}');
+  if calibration.plan->>'bench_calibration_name' is distinct from 'Walker worksheet' then raise exception 'Lost Walker curve'; end if;
   perform set_config('request.jwt.claim.sub',colleague::text,true);
   if (public.walker_study_setup_access()->>'can_edit_any')::boolean then raise exception 'Incorrect administrator'; end if;
   begin
