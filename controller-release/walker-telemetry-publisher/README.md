@@ -1,17 +1,15 @@
 # Walker Pi 5 sensing-only observer
 
-This service is the Walker system-admin observation source. It replaces the
-Gate B database tailer after live verification proved that the completed
-controller experiment had been `STOPPED` since July 15 and therefore no longer
-created database readings.
+This service publishes Walker’s 96 configured probes to the research portal.
+The running controller owns sensor acquisition. When it is stopped, the observer can collect readings directly.
 
 ## Fixed capability boundary
 
 The observer can:
 
 - check the existing cron service's in-memory state through `GET /v1/state`;
-- when the controller is `RUNNING` or `STOPPED`, request one SDI-12
-  measurement through the fixed internal `GET /v1/sensors` route;
+- while `RUNNING`, read stored measurements through the internal `GET /v1/readings` API and retain their capture times
+- while `STOPPED`, request measurements through the fixed internal `GET /v1/sensors` route
 - map the two verified 48-sensor boards to the immutable 96-sensor catalog;
 - apply the already-evidenced Walker calibration polynomial;
 - append fixed-identity observations to the authenticated Supabase receiver;
@@ -25,7 +23,9 @@ filesystem and pauses before the next sensor request while the controller is sta
 
 ## Sampling and crash safety
 
-The 96 positions are read as two boards in parallel, one sensor per board at a
+While running, the publisher polls the recording log every heartbeat. The local reading ID advances with the acknowledged batch, including after a restart.
+
+While stopped, the 96 positions are read as two boards in parallel, one sensor per board at a
 time. A full scan takes approximately four minutes and starts every ten
 minutes. Successful pairs are published immediately, so the graph begins
 updating before a full scan finishes.

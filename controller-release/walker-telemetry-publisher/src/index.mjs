@@ -9,6 +9,7 @@ import {
   retryBounded,
   walkerSensorCatalog,
 } from "./publisher-core.mjs";
+import { publishControllerReadings } from "./recorded-readings.mjs";
 import { FileCursorStore, FileHealthStore } from "./state-store.mjs";
 
 const requiredIdentity = "walker-pi5-a1c4ace2";
@@ -79,7 +80,7 @@ const requestTimeoutMs = positiveInteger(
   60_000,
 );
 
-async function fetchJson(url) {
+async function fetchJson(url, { allowMissing = false } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), requestTimeoutMs);
   try {
@@ -88,6 +89,7 @@ async function fetchJson(url) {
       headers: { accept: "application/json" },
       signal: controller.signal,
     });
+    if (allowMissing && response.status === 404) return null;
     if (!response.ok) throw new Error(`Walker sensing route returned ${response.status}`);
     return await response.json();
   } finally {
@@ -213,6 +215,7 @@ console.log("Walker sensing-only observer initialized", {
 
 while (!stopping) {
   const scanStartedMs = Date.now();
+  let nextIntervalMs = heartbeatMs;
   lastScan = {
     startedAt: new Date(scanStartedMs).toISOString(),
     completedAt: null,
@@ -221,12 +224,24 @@ while (!stopping) {
   };
   try {
     state = await replayPendingBatch({ sink, store, state });
-    for (let index = 0; index < 48 && !stopping; index += 1) {
+    const sourceState = await controllerState();
+    if (sourceState === "RUNNING") {
+      const result = await publishControllerReadings({ fetchJson, state, store, sink });
+      state = result.state;
+      lastScan.succeeded = result.published;
+      if (result.more) nextIntervalMs = 250;
+    }
+    if (sourceState === "STOPPED") nextIntervalMs = scanIntervalMs;
+    for (let index = 0; sourceState === "STOPPED" && index < 48 && !stopping; index += 1) {
       const currentControllerState = await controllerState();
       if (!canSampleWalker(currentControllerState)) {
         throw new Error(
           `Sensing-only observer paused because controller is ${currentControllerState}`,
         );
+      }
+      if (currentControllerState !== "STOPPED") {
+        nextIntervalMs = heartbeatMs;
+        break;
       }
       const sensors = boardSerials.map((board) => sensorsByBoard.get(board)[index]);
       const results = await Promise.allSettled(sensors.map(readSensor));
@@ -309,7 +324,7 @@ while (!stopping) {
     });
   }
 
-  const nextScanAt = scanStartedMs + scanIntervalMs;
+  const nextScanAt = scanStartedMs + nextIntervalMs;
   while (!stopping && Date.now() < nextScanAt) {
     const delay = Math.min(heartbeatMs, Math.max(1, nextScanAt - Date.now()));
     await new Promise((resolve) => setTimeout(resolve, delay));

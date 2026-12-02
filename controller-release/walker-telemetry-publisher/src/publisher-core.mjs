@@ -220,6 +220,7 @@ export async function replayPendingBatch({
   const acknowledged = {
     ...refreshedState,
     cursor: pending.sourceCursor,
+    ...(pending.controllerReadingId != null ? { controllerReadingId: pending.controllerReadingId } : {}),
     pending: null,
   };
   await store.write(acknowledged);
@@ -228,6 +229,7 @@ export async function replayPendingBatch({
 
 export async function publishObservationBatch({
   observations,
+  controllerReadingId,
   sink,
   store,
   state,
@@ -237,14 +239,14 @@ export async function publishObservationBatch({
   if (state.pending) throw new Error("Pending Walker outbox must be replayed first");
 
   const recordedAt = iso(now());
-  const readings = observations.map(({ sensor, payload }, index) =>
-    normalizeSensorResponse(sensor, payload, state.cursor + index + 1, recordedAt)
+  const readings = observations.map(({ sensor, payload, recordedAt: capturedAt }, index) =>
+    normalizeSensorResponse(sensor, payload, state.cursor + index + 1, capturedAt ?? recordedAt)
   );
   const sourceCursor = readings.at(-1).source_reading_id;
   const observedAt = iso(now());
   const pendingState = {
     ...state,
-    pending: { sourceCursor, observedAt, readings },
+    pending: { sourceCursor, observedAt, readings, ...(controllerReadingId != null ? { controllerReadingId } : {}) },
   };
   await store.write(pendingState);
   await sink.send(publisherEnvelope("append", state, {
@@ -256,6 +258,7 @@ export async function publishObservationBatch({
   const acknowledged = {
     ...state,
     cursor: sourceCursor,
+    ...(controllerReadingId != null ? { controllerReadingId } : {}),
     pending: null,
   };
   await store.write(acknowledged);

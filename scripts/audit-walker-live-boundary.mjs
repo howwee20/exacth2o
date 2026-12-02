@@ -6,6 +6,7 @@ import { resolve } from "node:path";
 const oneWaySources = [
   "controller-release/walker-telemetry-publisher/src/index.mjs",
   "controller-release/walker-telemetry-publisher/src/publisher-core.mjs",
+  "controller-release/walker-telemetry-publisher/src/recorded-readings.mjs",
   "controller-release/walker-telemetry-publisher/src/state-store.mjs",
   "supabase/functions/receive-walker-telemetry/index.ts",
   "supabase/functions/receive-walker-telemetry/receiver-policy.mjs",
@@ -54,6 +55,12 @@ if (!publisher.includes("if (!canSampleWalker(currentControllerState))")) {
 }
 if (!/method: "GET"/.test(publisher)) {
   failures.push("publisher source is missing explicit read-only sensor requests");
+}
+
+if (!publisher.includes('sourceState === "STOPPED" && index < 48') ||
+    !publisher.includes('currentControllerState !== "STOPPED"') ||
+    !publisher.includes('sourceState === "RUNNING"')) {
+  failures.push("Walker must use controller recordings while the controller is running");
 }
 
 const migration = readFileSync(
