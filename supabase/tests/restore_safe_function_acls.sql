@@ -61,14 +61,17 @@ declare
     'renew_commissioning_run(uuid, text, text, uuid)',
     'save_commissioning_session(uuid, text, text, jsonb, uuid)',
     'save_experiment_moisture_alerts(uuid, text, boolean, boolean, numeric, numeric, timestamp with time zone, boolean)', -- Shared changes also require a project researcher.
-    'set_notification_preference(uuid, text, boolean, text, text[])',
     'save_walker_observation_plan(uuid, integer, text, jsonb)', -- Scope, ownership and optimistic concurrency tested by walker_study_plans.sql.
+    'set_experiment_recording(uuid, uuid, text)', -- Project role and study visibility required.
+    'set_notification_preference(uuid, text, boolean, text, text[])',
+    'set_walker_study_state(uuid, text)', -- Walker access plus study ownership or installation admin required.
     'walker_study_setup_access()', -- Walker observe grant required. Returns only readiness and edit capability.
     'walker_export_readings(text[], timestamp with time zone, timestamp with time zone, timestamp with time zone, bigint)', -- Checks the Walker observe grant.
     'walker_latest_recorded_snapshot(uuid, text, integer, integer)',
     'walker_live_observation_snapshot(uuid, text, integer, integer)',
     'walker_live_observation_status(uuid, text)',
     'walker_observation_overview(uuid, text)',
+    'walker_observation_team()', -- Requires the active Walker installation admin grant.
     'walker_observation_trace_page(uuid, text, integer[], timestamp with time zone, timestamp with time zone, integer)'
   ];
   unexpected text;
@@ -137,6 +140,9 @@ select set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid
 select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
 select acl_snapshot_test.expect_denied($q$select * from public.create_project_invite('acl-test@example.invalid', '22222222-2222-4222-8222-222222222222', 'owner', now() + interval '1 day')$q$);
+select acl_snapshot_test.expect_denied($q$select * from public.set_experiment_recording('22222222-2222-4222-8222-222222222222', null, 'pause')$q$);
+select acl_snapshot_test.expect_denied($q$select * from public.set_walker_study_state(null, 'pause')$q$);
+select acl_snapshot_test.expect_denied($q$select * from public.walker_observation_team()$q$);
 select acl_snapshot_test.expect_denied($q$select public.invoke_assistant_automation_runner()$q$);
 select acl_snapshot_test.expect_denied($q$select public.claim_moisture_push(null)$q$);
 reset role;
