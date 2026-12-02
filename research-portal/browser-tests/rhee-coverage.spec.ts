@@ -30,7 +30,10 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
       case 'devices':data=[{id:device}];break;
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
-        const body=req.postDataJSON();actions.push(body.action);
+        const body=req.postDataJSON();
+        // A worker that predates per-system records does not know this action. Rhee still works.
+        if(body.action==='machine'){data={machine:null};break;}
+        actions.push(body.action);
         if(body.action==='graph')data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};
         else if(body.action==='trace')data=saved.traces[body.pot]??{trace:null,coverage:null};
         else if(sequence){if(body.action==='series')started=true;else expect(body.action).toBe('status');data={run:seriesRun()};}

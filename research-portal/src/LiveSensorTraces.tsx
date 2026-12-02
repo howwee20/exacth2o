@@ -62,7 +62,7 @@ export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:bool
       if(pending) return;
       pending=true;
       try {
-        const {data,error}=await supabase.functions.invoke<Graph>("rhee-discovery",{body:{action:"graph",id:run.id}});
+        const {data,error}=await supabase.functions.invoke<Graph>("rhee-discovery",{body:{action:"graph",id:run.id,projectId:run.projectId,deviceId:run.deviceId}});
         if(error) throw Error(await functionErrorMessage(error));
         if(!data || !Array.isArray(data.keys)) throw Error("Sensor history unavailable.");
         if(active){setGraph(data);setError("");}
@@ -72,7 +72,7 @@ export function LiveSensorTraces({run,busy,onAction}:{run:DiscoveryRun;busy:bool
     void refresh();
     const stop=scheduleVisiblePolling(refresh,15000);
     return ()=>{active=false;stop();};
-  },[run.id]);
+  },[run.id,run.projectId,run.deviceId]);
   const series=useMemo<ChartSeries[]>(()=> (graph?.keys ?? []).map(name=>{
     const seen = new Map<number,number>();
     // Only the fresh graph inventory can admit a key. Status polls publish new reads between history refreshes.

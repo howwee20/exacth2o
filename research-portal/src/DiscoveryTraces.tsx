@@ -142,12 +142,12 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
     if(!pot||hasCurrent)return;
     let active=true;
     void (async()=>{
-      const {data,error}=await supabase.functions.invoke<{trace:DiscoveryTrace|null;coverage?:DiscoveryCoverage|null}>("rhee-discovery",{body:{action:"trace",id:run.id,pot}});
+      const {data,error}=await supabase.functions.invoke<{trace:DiscoveryTrace|null;coverage?:DiscoveryCoverage|null}>("rhee-discovery",{body:{action:"trace",id:run.id,pot,projectId:run.projectId,deviceId:run.deviceId}});
       const problem=error?await functionErrorMessage(error):undefined;
       if(active)setSaved({pot,trace:data?.trace??null,coverage:data?.coverage??null,error:problem});
     })().catch(()=>{if(active)setSaved({pot,trace:null,error:"Could not load the saved readings."})});
     return ()=>{active=false};
-  },[run.id,pot,hasCurrent,run.status]);
+  },[run.id,run.projectId,run.deviceId,pot,hasCurrent,run.status]);
   const trace=current??(saved?.pot===pot?saved.trace:null);
   const match=run.matches.find(m=>m.pot===pot);
   const evidence=run.evidence?.[pot];
@@ -188,7 +188,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
     {onSingle&&run.status==="review"&&!match&&!run.unconfirmed?.some(u=>u.pot===pot)&&<div className="dt-test-action">
       <button type="button" className="is-secondary" disabled={busy} onClick={()=>{
         if(confirm===pot){setConfirm(null);onSingle(pot)}else setConfirm(pot);
-      }}>{confirm===pot?`Confirm 10-second pulse on pot ${pot} after baseline`:`Test pot ${pot} only · 10 seconds`}</button>
+      }}>{confirm===pot?`Confirm ${run.pulse?.single??10}-second pulse on pot ${pot} after baseline`:`Test pot ${pot} only · ${run.pulse?.single??10} seconds`}</button>
       {confirm===pot&&<button type="button" disabled={busy} onClick={()=>setConfirm(null)}>Cancel</button>}
     </div>}
   </div>;

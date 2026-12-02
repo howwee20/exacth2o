@@ -8,7 +8,7 @@ test('Walker invite opens only the observation workspace after signup and on ref
   const claims = Buffer.from(JSON.stringify({ sub: id, aud: 'authenticated', role: 'authenticated', exp: expires })).toString('base64url');
   const session = { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + claims + '.test', refresh_token: 'fixture', expires_in: 3600, expires_at: expires, token_type: 'bearer', user };
   let accepted = false;
-  const status = { project_id: '33333333-3333-4333-8333-333333333331', device_id: 'balena:a1c4ace2b367fbee8521f1aff6a6329b', expected_sensor_count: 100, current_sensor_count: 1, evidenced_sensor_count: 1, freshness: 'live', overall_status: 'operational', publisher: {} };
+  const status = { project_id: '33333333-3333-4333-8333-333333333331', device_id: 'balena:a1c4ace2b367fbee8521f1aff6a6329b', observation_only: true, portal_control_available: false, expected_sensor_count: 100, current_sensor_count: 1, evidenced_sensor_count: 1, freshness: 'live', overall_status: 'operational', publisher: {} };
   await page.route('https://*.supabase.co/**', async route => {
     const path = new URL(route.request().url()).pathname;
     let data: unknown = [];
@@ -35,6 +35,9 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   await page.reload();
   await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
+  await page.getByText('Calibration & AutoPair', {exact:true}).click();
+  await expect(page.getByText(/Walker is recording sensors in observation mode/)).toBeVisible();
+  await expect(page.getByRole('button', {name:'Start Autopair'})).toHaveCount(0);
   await page.goto('/portal?view=controller');
   await expect(page.locator('.px-system-tile-name')).toHaveText(['Walker Pi']);
 });

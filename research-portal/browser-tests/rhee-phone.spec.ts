@@ -23,12 +23,16 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
       case 'portal_experiment_catalog':data=studies;break;
       case 'rhee-discovery':{
         const body=req.postDataJSON();
+        // Every request names Rhee's own project and controller.
+        expect(body.projectId??project).toBe(project);
+        if(body.action==='machine'){data={machine:null};break;}
         if(body.action==='start'){
+          expect(body.projectId).toBe(project);expect(body.deviceId).toBe(device);
           writes.push(body.action);expect(body.version).toBe(2);expect(body.setup.curve).toBe(curve);
           expect(body.setup.pots.map((p:{pot:number})=>p.pot)).toEqual(Array.from({length:12},(_,i)=>i+1));
           expect(body.setup.pots.map((p:{group:string})=>p.group)).toEqual([...Array(6).fill('Control'),...Array(6).fill('Drought')]);
           saved={id:'saved-run',owner:true,status:'running',phase:'baseline',finished:0,matches:[],missing:[],updatedAt:now,workerVersion:2,setup:body.setup,message:'Reading unused probes before the first pulse.'};
-        } else if(body.action==='trace'){data={trace:null};break;} else expect(body.action).toBe('status');data={run:saved};break;}
+        } else if(body.action==='trace'){data={trace:null};break;} else if(body.action==='graph'){data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};break;} else expect(body.action).toBe('status');data={run:saved};break;}
       case 'device_runtime_state':case 'latest_device_state':case 'commissioning_sessions':data=null;break;
       default:if(req.method()==='POST' && /control-command|manual-hold/.test(url.pathname))throw Error('Unexpected controller write');
     }
@@ -53,8 +57,8 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
   await page.getByRole('radio',{name:'Drought',exact:true}).check();for(let n=7;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await expect(page.getByText('6 pots',{exact:true})).toHaveCount(2);
   await page.getByRole('button',{name:'Review Autopair'}).click();expect(writes).toEqual([]);await page.getByRole('button',{name:'Start Autopair'}).click();
-  await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
-  await page.reload();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
+  await page.getByRole('button',{name:'Pairing controls'}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
+  await page.reload();await page.getByRole('button',{name:'Pairing controls'}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.goto('/portal');await expect(page.getByRole('link',{name:/Autopair setup.*Twelve pots/})).toBeVisible();expect(writes).toEqual(['start']);
 });

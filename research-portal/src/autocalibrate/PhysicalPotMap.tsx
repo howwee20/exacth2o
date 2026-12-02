@@ -63,7 +63,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
           <span>{measured?.detail || detail}</span>
         </> : <span>Choose pots on the map.</span>}
       </div>
-      <div className="ac-map-grid" role="group" aria-label="Physical pots 1–100">
+      <div className="ac-map-grid" role="group" aria-label={`Physical pots 1–${rows.length}`}>
         {rows.map(row => {
           const unavailable = row.field?.status === 'unresolved';
           const protectedPot = row.field?.status === 'protected';

@@ -25,6 +25,15 @@ values
   ('product-local-other-controller', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa0'::uuid, '55555555-5555-4555-8555-555555555555'::uuid, 'Other controller', 'online', now())
 on conflict (id) do nothing;
 
+-- The local controller is registered the way the production one is, so calibration, Autopair and
+-- probe reads behave the same here. The second controller stays unregistered on purpose.
+insert into public.machine_installations
+  (project_id, device_id, label, calibration_enabled, single_probe_pattern, pulse_seconds,
+   single_pulse_seconds, protected_pots, reader_secret, hold_secret, default_curve)
+values ('22222222-2222-4222-8222-222222222222'::uuid, '3100e37ee3205651fe3dd86dafd4dc0c', 'Rhee', true, '^[A-Z]$', 3, 10,
+        array(select generate_series(65, 76)), 'MATT_OWNER_HEALTH', 'EXACTH2O_MANUAL_HOLD_SECRET', 'matts greenhouse pots')
+on conflict (project_id, device_id) do nothing;
+
 insert into public.research_sites (id, organization_id, project_id, slug, name, timezone)
 values
   ('22222222-2222-4222-8222-2222222222a1'::uuid, 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee0'::uuid, '22222222-2222-4222-8222-222222222222'::uuid, 'primary', 'Greenhouse (local test)', 'America/Detroit'),

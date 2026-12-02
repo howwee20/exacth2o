@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { isProjectId, loadMachine } from "../_shared/machines.mjs";
 
 const headers = {
   "Access-Control-Allow-Origin": "*",
@@ -21,16 +22,11 @@ Deno.serve(async (request) => {
     } = await client.auth.getUser(authorization.replace(/^Bearer\s+/i, ""));
     if (!user) return reply({ error: "Sign in to take a reading." }, 401);
     const { projectId, deviceId, sensorId, sensorKey, capabilities } = await request.json();
-    if (
-      projectId !== Deno.env.get("HEALTH_SYNC_PROJECT_ID") ||
-      deviceId !== Deno.env.get("HEALTH_SYNC_DEVICE_ID") ||
-      !projectId ||
-      !deviceId
-    ) {
-      return capabilities === true
+    const unavailable = () =>
+      capabilities === true
         ? reply({ singleProbe: false })
         : reply({ error: "Direct capture is unavailable on this installation." }, 409);
-    }
+    if (!isProjectId(projectId) || typeof deviceId !== "string" || !deviceId) return unavailable();
     const { data: access } = await client
       .from("portal_access")
       .select("role")
@@ -54,10 +50,14 @@ Deno.serve(async (request) => {
       params.set("id", String(sensorId));
       params.set("key", sensorKey);
     }
-    const base = Deno.env.get("OWNER_HEALTH_BASE_URL") || `https://${deviceId}.balena-devices.com/owner-health`;
-    const username = Deno.env.get("OWNER_HEALTH_USER") || Deno.env.get("MATT_OWNER_HEALTH_USER");
-    const password = Deno.env.get("OWNER_HEALTH_PASSWORD") || Deno.env.get("MATT_OWNER_HEALTH_PASSWORD");
-    if (!username || !password) return reply({ error: "Controller connection is unavailable." }, 503);
+    // Each system is read through its own controller with its own credentials, or not at all.
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const machine = await loadMachine(admin, projectId, deviceId, Deno.env.toObject());
+    if (!machine.enabled) return unavailable();
+    if (!machine.reader) return reply({ error: "Controller connection is unavailable." }, 503);
+    const { baseUrl: base, user: username, password } = machine.reader;
     const response = await fetch(`${base.replace(/\/$/, "")}/api/bench-sensor-read?${params}`, {
       headers: { Authorization: "Basic " + btoa(username + ":" + password) },
       redirect: "error",

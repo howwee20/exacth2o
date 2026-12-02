@@ -1,0 +1,112 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// A second system gets the same calibration screens as Rhee, from its own record: its own valve
+// map, its own pulse lengths, its own Autopair run. Nothing here is Rhee's.
+const rhee='22222222-2222-4222-8222-222222222222';
+const bench={project:'ef09cfa5-2efe-49bb-b628-3272300092f7',device:'a3aff410ae08406cbf6a3545df4c7472',name:'4 Pot Testbed'};
+const user={id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',email:'field@example.invalid',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-01-01T00:00:00Z'};
+const curve='bench soil',now=new Date().toISOString();
+type Machine={projectId:string;deviceId:string;label:string;calibration:boolean;reason:string|null;map:unknown[];pulseSeconds:number;singlePulseSeconds:number;singleProbe:boolean;defaultCurve:string|null};
+const benchMachine:Machine={projectId:bench.project,deviceId:bench.device,label:bench.name,calibration:true,reason:null,pulseSeconds:3,singlePulseSeconds:5,singleProbe:true,defaultCurve:null,
+  map:[1,2,3,4].map(pot=>({pot,output:pot,relayAddress:32,channel:pot,status:'verified'}))};
+
+async function open(page:Page,machine:Machine|null) {
+  const exp=Math.floor(Date.now()/1000)+3600;
+  const token=`eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:user.id,role:'authenticated',aud:'authenticated',exp})).toString('base64url')}.test`;
+  await page.addInitScript(({token,user,exp})=>localStorage.setItem('sb-zmhdclcjrkntrpynozvo-auth-token',JSON.stringify({access_token:token,refresh_token:'test',token_type:'bearer',expires_in:3600,expires_at:exp,user})),{token,user,exp});
+  const sensors=['1','2','3','4'].map((address,i)=>({id:i+1,boardSerialId:'D30GQN2Q',address}));
+  const config={project_id:bench.project,device_id:bench.device,pairings:[],sensors,calibrations:[{name:curve,polynomialCoefficientsCommaDelimited:'100.68,-0.1289,0.00004'}],groups:[],observed_at:now,updated_at:now,config_hash:'preview'};
+  const seen:{action:string;projectId?:string;deviceId?:string}[]=[];
+  let saved:Record<string,unknown>|null=null;
+  await page.route('https://*.supabase.co/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),endpoint=url.pathname.split('/').pop();let data:unknown=[];
+    switch(endpoint){
+      case 'user':data=user;break;
+      case 'portal_access':data=[{project_id:bench.project,role:'researcher',access_scope:'project',email:user.email,created_at:now}];break;
+      case 'projects':data=[{id:bench.project,name:bench.name}];break;
+      case 'devices':data=[{id:bench.device}];break;
+      case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
+      case 'rhee-discovery':{
+        const body=req.postDataJSON();seen.push({action:body.action,projectId:body.projectId,deviceId:body.deviceId});
+        if(body.action==='machine'){data={machine};break;}
+        if(body.action==='trace'){data={trace:null};break;}
+        // The Traces chart asks for its own system's history.
+        if(body.action==='graph'){expect(body).toMatchObject({projectId:bench.project,deviceId:bench.device});data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};break;}
+        if(body.action==='start')saved={id:'bench-run',projectId:bench.project,deviceId:bench.device,system:bench.name,pulse:{seconds:3,single:5},owner:true,status:'running',phase:'baseline',finished:0,matches:[],missing:[],updatedAt:now,workerVersion:2,setup:body.setup,message:'Reading unused probes before the first pulse.'};
+        data={run:saved};break;}
+      case 'device_runtime_state':case 'latest_device_state':case 'commissioning_sessions':data=null;break;
+      default:if(req.method()==='POST' && /control-command|manual-hold/.test(url.pathname))throw Error('Unexpected controller write');
+    }
+    await route.fulfill({json:data,headers:{'content-range':'*/0'}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/portal');
+  return {seen,run:()=>saved};
+}
+
+test('a second system runs Autopair from its own record at 390 px', async ({ page }) => {
+  const {seen,run}=await open(page,benchMachine);
+  const tile=page.getByRole('group',{name:bench.name,exact:true});
+  await tile.getByRole('link',{name:`New experiment on ${bench.name}`}).click();
+  await page.getByLabel('Experiment name',{exact:true}).fill('Bench pots');
+  await page.getByRole('button',{name:'Calibration',exact:true}).click();
+  // Its map has four pots. Rhee's hundred are not offered.
+  await expect(page.getByRole('button',{name:/^Pot 4,/})).toBeVisible();
+  await expect(page.getByRole('button',{name:/^Pot 5,/})).toHaveCount(0);
+  for(let n=1;n<=4;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
+  await page.getByRole('button',{name:'Review Autopair'}).click();
+  await expect(page.getByText('Each of the 4 selected outlets opens for 3 seconds, one at a time.',{exact:false})).toBeVisible();
+  expect(seen.some(s=>s.action==='start')).toBe(false);
+  await page.getByRole('button',{name:'Start Autopair'}).click();
+  // The run opens on its Traces chart; the pairing status sits behind its own control.
+  await page.getByRole('button',{name:'Pairing controls'}).click();
+  await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
+  const start=run()!.setup as {curve:string;pots:{pot:number}[]};
+  expect(start.curve).toBe(curve);
+  expect(start.pots.map(p=>p.pot)).toEqual([1,2,3,4]);
+  // Every request named this system and its controller. None was sent for Rhee or unscoped.
+  expect(seen.length).toBeGreaterThan(2);
+  for(const s of seen){expect(s.projectId).toBe(bench.project);expect(s.projectId).not.toBe(rhee);}
+  expect(seen.find(s=>s.action==='start')?.deviceId).toBe(bench.device);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await page.screenshot({path:test.info().outputPath('second-system-autopair-phone.png'),fullPage:true});
+  // Its home tile shows its own setup.
+  await page.goto('/portal');
+  await expect(page.getByRole('group',{name:bench.name,exact:true}).getByRole('link',{name:/Autopair setup.*Bench pots/})).toBeVisible();
+});
+
+test('a system with calibration off offers no Autopair and sends no start', async ({ page }) => {
+  const off:Machine={...benchMachine,calibration:false,reason:'This Pi records sensors only.',map:[],singleProbe:false};
+  const {seen}=await open(page,off);
+  await page.getByRole('group',{name:bench.name,exact:true}).getByRole('link',{name:`New experiment on ${bench.name}`}).click();
+  await page.getByLabel('Experiment name',{exact:true}).fill('Sensing only');
+  await expect(page.getByRole('button',{name:/^Pot 1,/})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Review Autopair'})).toHaveCount(0);
+  expect(seen.some(s=>s.action==='start')).toBe(false);
+});
+
+test('unpaired pots explain a missing reader before a trial can start', async ({page}) => {
+  const {seen} = await open(page, {...benchMachine, singleProbe:false});
+  await page.getByRole('link', {name:'New experiment on ' + bench.name}).click();
+  await page.getByLabel('Experiment name', {exact:true}).fill('Reader check');
+  await page.getByRole('button', {name:'Calibration', exact:true}).click();
+  await page.getByRole('button', {name:/^Pot 1,/}).click();
+  await expect(page.getByText(/needs a probe reader before AutoPair can start/)).toBeVisible();
+  await expect(page.getByRole('button', {name:'Review Autopair'})).toBeDisabled();
+  expect(seen.some(request => request.action === 'start')).toBe(false);
+});
+
+test("a reply about another system is never shown under this one", async ({ page }) => {
+  // An older worker ignores the system it is asked about and answers for Rhee.
+  const {seen}=await open(page,null);
+  await page.route('https://*.supabase.co/functions/v1/rhee-discovery',async route=>{
+    const body=route.request().postDataJSON();seen.push({action:body.action,projectId:body.projectId});
+    await route.fulfill({json:body.action==='machine'?{error:'This run has ended.'}:{run:{id:'rhee-run',owner:false,status:'review',phase:'review',finished:0,matches:[],missing:[1],workerVersion:2,setup:{name:'Rhee calibration',mode:'calibration',curve:'c',pots:[{pot:1,group:'g',target:null}]},message:'Rhee only'}},status:body.action==='machine'?409:200});
+  });
+  await page.goto('/portal');
+  const tile=page.getByRole('group',{name:bench.name,exact:true});
+  await expect(tile).toBeVisible();
+  await expect.poll(()=>seen.filter(s=>s.action==='status').length).toBeGreaterThan(0);
+  await expect(tile.getByRole('link',{name:/Autopair setup/})).toHaveCount(0);
+  await expect(page.getByText('Rhee calibration')).toHaveCount(0);
+});

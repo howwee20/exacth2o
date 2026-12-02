@@ -45,9 +45,14 @@ export function fieldValveBlockReason(value) {
 /** Enforced at command intake as well as in the map. No hardware is operated here. */
 export function assertAutocalibrationCommandsAllowed({projectId, deviceId, commands, pairings}) {
   if (!isFieldInstallation(projectId, deviceId)) return;
+  assertAutocalibrationRoutes({commands, pairings, blockReason: fieldValveBlockReason});
+}
+
+/** The same check for any machine: blockReason judges a valve against that machine's own map. */
+export function assertAutocalibrationRoutes({commands, pairings, blockReason}) {
   const byName = new Map(pairings.map(pairing => [pairing.name, pairing]));
   const checkKey = key => {
-    const reason = fieldValveBlockReason(key);
+    const reason = blockReason(key);
     if (reason) throw new Error(reason);
   };
   const checkName = name => {

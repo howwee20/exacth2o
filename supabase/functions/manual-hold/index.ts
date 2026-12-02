@@ -1,5 +1,6 @@
 import { isTestbed } from '../_shared/testbed-policy.mjs';
 import { assertKnownFieldRoute } from '../_shared/field-command-policy.mjs';
+import { isProjectId, loadMachine } from '../_shared/machines.mjs';
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import {
@@ -44,6 +45,32 @@ const roleCache = ttlCache(5_000);
 const gateCache = ttlCache(5_000);
 const sessionRoutes = ttlCache(15 * 60_000, 200);
 const inventoryCache = ttlCache(5_000, 20);
+const machineCache = ttlCache(60_000, 20);
+
+// A registered system other than the two wired in above. It is used only when calibration is
+// enabled for it and it has its own controller address and its own hold secret; it never
+// falls back to another system's. A lookup that fails reuses the last answer, so a database
+// blip cannot stand between an operator and Stop.
+const lastMachine = new Map<string, { base: string; secret: string }>();
+async function otherMachine(admin: SupabaseClient, projectId: string, deviceId: string, action: string) {
+  if (!isProjectId(projectId) || !deviceId) return null;
+  const key = projectId + ":" + deviceId;
+  const cached = machineCache.get(key) as { base: string; secret: string } | null | undefined;
+  const opening = action === 'start' || action === 'takeover';
+  if (!opening && cached !== undefined && (cached || action !== 'stop')) return cached;
+  try {
+    const machine = await loadMachine(admin, projectId, deviceId, Deno.env.toObject());
+    const found = !machine.field && machine.enabled && machine.controllerBase && machine.holdSecret
+      ? { base: machine.controllerBase, secret: machine.holdSecret }
+      : null;
+    machineCache.set(key, found);
+    if (found) lastMachine.set(key, found);
+    return found ?? (action === 'stop' ? lastMachine.get(key) ?? null : null);
+  } catch (error) {
+    if (action === 'stop') return lastMachine.get(key) ?? null;
+    throw error;
+  }
+}
 // Tokens Supabase Auth accepted, remembered briefly so heartbeats rarely need a round trip.
 const identities = verifiedIdentityCache({ maxAgeMs: 60_000 });
 
@@ -139,7 +166,10 @@ serve(async (request) => {
     const deviceId = String(body.deviceId ?? "");
     if (![...holdActions, ...readActions, ...adminActions].includes(action)) return reply({ error: "Invalid request" }, 400);
     const testbed = isTestbed(projectId, deviceId);
-    if (!testbed && (projectId !== Deno.env.get("HEALTH_SYNC_PROJECT_ID") || deviceId !== Deno.env.get("HEALTH_SYNC_DEVICE_ID"))) {
+    const home = projectId === Deno.env.get("HEALTH_SYNC_PROJECT_ID") && deviceId === Deno.env.get("HEALTH_SYNC_DEVICE_ID");
+    // Any other registered system is reached at its own address with its own secret.
+    const other = testbed || home ? null : await otherMachine(admin, projectId, deviceId, action);
+    if (!testbed && !home && !other) {
       return reply({ error: "Hold-to-water is unavailable on this controller" }, 409);
     }
 
@@ -197,7 +227,7 @@ serve(async (request) => {
     }
 
     // ---------------------------------------------------------------- hold actions
-    const secret = Deno.env.get(testbed ? "EXACTH2O_TESTBED_HOLD_SECRET" : "EXACTH2O_MANUAL_HOLD_SECRET");
+    const secret = other ? other.secret : Deno.env.get(testbed ? "EXACTH2O_TESTBED_HOLD_SECRET" : "EXACTH2O_MANUAL_HOLD_SECRET");
     if (!secret) return reply({ error: "Hold-to-water is awaiting controller commissioning" }, 503);
     const starting = action === "start" || action === "takeover";
     let session = sessionRoutes.get(sessionId) as SessionRoute | undefined;
@@ -258,7 +288,7 @@ serve(async (request) => {
       label: route ? (route.solenoidNumber != null ? `Solenoid ${route.solenoidNumber}` : routeLabel(route.relayAddress, route.channel)) : undefined,
     };
 
-    let base = Deno.env.get("OWNER_HEALTH_BASE_URL") || `https://${deviceId}.balena-devices.com/owner-health`;
+    let base = other ? other.base : Deno.env.get("OWNER_HEALTH_BASE_URL") || `https://${deviceId}.balena-devices.com/owner-health`;
     if (testbed) {
       const {data, error} = await admin.from('device_runtime_state').select('raw_status,state_observed_at').eq('project_id',projectId).eq('device_id',deviceId).maybeSingle();
       const endpoint = data?.raw_status?.manual_hold_url;

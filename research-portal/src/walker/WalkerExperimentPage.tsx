@@ -12,7 +12,7 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
   const creating = usePortalQueryValue("view") === "walker-new-experiment";
   const [record, setRecord] = useState<WalkerPortalExperiment | null>(() => id ? cachedWalkerExperiment(userId, id) : null);
   const [error, setError] = useState(false);
-  const { experiments } = useWalkerOverview();
+  const { experiments, status } = useWalkerOverview();
   useEffect(() => {
     let active = true;
     setRecord(id ? cachedWalkerExperiment(userId, id) : null); setError(false);
@@ -34,6 +34,10 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
           {choices.map(experiment => <option key={experiment.id} value={experiment.id}>{experiment.name}</option>)}
         </select></label>
         <button className="px-button" onClick={() => navigatePortal({ view: "walker-new-experiment" }, { extra: { study: id } })} aria-label="Create experiment on Walker Pi">New experiment</button>
+        {status?.observation_only && !status.portal_control_available && <details>
+          <summary>Calibration &amp; AutoPair</summary>
+          <p>Walker is recording sensors in observation mode. AutoPair needs a probe reader, confirmed valve routes, and controller access.</p>
+        </details>}
       </div>
     } />
     {creating ? <WalkerCreateExperiment onClose={() => navigatePortal({ view: "walker" }, { extra: { study: id } })} onCreated={experiment => {

@@ -9,4 +9,5 @@ export function isFieldInstallation(projectId: string, deviceId: string): boolea
 export function normalizedValveKey(value: unknown): string | null;
 export function fieldPotForValve(value: unknown): FieldMapRow | null;
 export function fieldValveBlockReason(value: unknown): string | null;
+export function assertAutocalibrationRoutes(input: {commands: readonly {command_type?: string; commandType?: string; payload: Record<string, unknown>}[]; pairings: readonly Record<string, unknown>[]; blockReason: (valveKey: unknown) => string | null}): void;
 export function assertAutocalibrationCommandsAllowed(input: {projectId: string; deviceId: string; commands: readonly {command_type?: string; commandType?: string; payload: Record<string, unknown>}[]; pairings: readonly Record<string, unknown>[]}): void;

@@ -1,9 +1,15 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import {
-  FIELD_DEVICE_ID as device,
-  FIELD_PROJECT_ID as project,
+  FIELD_PROJECT_ID,
   normalizedValveKey,
 } from "../_shared/installation-field-map.mjs";
+import {
+  isProjectId,
+  loadMachine,
+  machineDevice,
+  shownMachine,
+} from "../_shared/machines.mjs";
+import type { Machine } from "../_shared/machines.d.mts";
 import {
   type Choice,
   clearResponse,
@@ -54,7 +60,7 @@ const WATCH_KEEP = 40; // readings kept per sensor
 // Leave the reader free between probes so scheduled measurements keep their cadence.
 const WATCH_YIELD_MS = Number(Deno.env.get("RHEE_WATCH_YIELD_MS") ?? 1500);
 type Trace = {
-  pot: number; seconds: number; command: string;
+  pot: number; seconds: number; single?: boolean; command: string;
   before: Record<string, Sample[]>; after: Record<string, Sample[]>;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
   comparisonPasses?: number;
@@ -165,17 +171,25 @@ function requireData<T>(
   if (r.error) throw Error(r.error.message);
   return r.data as NonNullable<T>;
 }
-async function current() {
+// Every query names the machine. One machine's run, readings and commands are never another's.
+const machineFor = (projectId: string, deviceId: string) =>
+  loadMachine(db, projectId, deviceId, Deno.env.toObject()) as Promise<Machine>;
+async function current(m: Machine) {
   return requireData(
-    await table().select("*").eq("project_id", project).eq("device_id", device)
+    await table().select("*").eq("project_id", m.projectId).eq(
+      "device_id",
+      m.deviceId,
+    )
       .in("status", ["running", "review", "applying", "ready"]).maybeSingle(),
   ) as Run | null;
 }
-function liveTrace(r: Run): Trace | null {
+function liveTrace(r: Run, m: Machine): Trace | null {
   const g = r.progress, pot = r.setup.pots[g.potIndex]?.pot;
   if (!pot) return null;
+  const single = g.singlePot === pot;
   return {
-    pot, seconds: g.singlePot === pot ? 10 : 3, command: g.command,
+    pot, seconds: single ? m.singlePulseSeconds : m.pulseSeconds, single,
+    command: g.command,
     before: g.baseline, after: g.after, queuedAt: g.pulseAt || 0,
     ...(g.series ? { comparisonPasses: 2 } : {}),
     openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
@@ -251,10 +265,20 @@ function blindBoards(g: Progress, c: Coverage) {
       " Check that the board is connected and its other sensors are reporting, then retry, or confirm the board is unused.",
   );
 }
-const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
+const visible = (
+  r: Run | null,
+  m: Machine,
+  uid: string,
+  admin = false,
+  detail = false,
+) =>
   r
     ? {
       id: r.id,
+      projectId: r.project_id,
+      deviceId: r.device_id,
+      system: m.label,
+      pulse: { seconds: m.pulseSeconds, single: m.singlePulseSeconds },
       owner: r.owner_id === uid,
       canClose: admin || r.owner_id === uid,
       updatedAt: r.updated_at,
@@ -267,7 +291,7 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
           (!r.progress.pulseAt && !r.progress.unconfirmed?.length && !!nextSeriesPot(r))),
       } : undefined,
       lastPot: r.progress.lastPot,
-      trace: detail ? liveTrace(r) : undefined,
+      trace: detail ? liveTrace(r, m) : undefined,
       evidence: r.progress.evidence ?? {},
       coverage: shownCoverage(r),
       decisions: r.progress.decisions ?? [],
@@ -312,7 +336,8 @@ const visible = (r: Run | null, uid: string, admin = false, detail = false) =>
       missing: r.progress.missing,
     }
     : null;
-async function sensorInventory() {
+async function sensorInventory(machine: Machine) {
+  const project = machine.projectId, device = machine.deviceId;
   const [cf, es, as] = await Promise.all([
     db.from("device_config_state").select(
       "pairings,sensors,valves,calibrations,config_hash,updated_at",
@@ -352,6 +377,7 @@ async function sensorInventory() {
     }
   }
   return {
+    machine,
     config,
     pairs,
     occupiedSensors,
@@ -359,9 +385,10 @@ async function sensorInventory() {
     occupiedPots,
   };
 }
-async function inventory() {
+async function inventory(machine: Machine) {
+  const project = machine.projectId, device = machine.deviceId;
   const [sensors, rt, ex, cs] = await Promise.all([
-    sensorInventory(),
+    sensorInventory(machine),
     db.from("device_runtime_state").select("controller_state,state_fresh_until")
       .eq("project_id", project).eq("device_id", device).single(),
     db.from("device_control_executor_status").select(
@@ -370,17 +397,18 @@ async function inventory() {
     db.from("commissioning_sessions").select("run_id").eq("project_id", project)
       .eq("device_id", device).eq("active", true).limit(1),
   ]);
-  if (requireData(cs).length) throw Error("Another Autopair session is open on Rhee.");
+  if (requireData(cs).length) throw Error("Another Autopair session is open on " + machine.label + ".");
   return {...sensors, runtime:requireData(rt), executor:requireData(ex)};
 }
 // Events use physical valve routes, independently of any proposed sensor-to-pot match.
-async function calibrationGraph(r: Run) {
-  const inventoryNow = await sensorInventory();
+async function calibrationGraph(r: Run, m: Machine) {
+  const project = m.projectId, device = m.deviceId;
+  const inventoryNow = await sensorInventory(m);
   const keys = probes(inventoryNow).map(p => p.key);
   const paired = new Set(inventoryNow.pairs.map(sensorId));
   const routes = new Map<string, number>();
   for (const {pot} of [...r.setup.pots, ...(r.setup.existing ?? [])]) {
-    const key = normalizedValveKey(route(pot).key);
+    const key = normalizedValveKey(route(m.map, pot).key);
     if (key && !inventoryNow.occupiedValves.has(key)) routes.set(key, pot);
   }
   const asOf = Date.now(), since = asOf - 86400000, iso = new Date(since).toISOString();
@@ -419,7 +447,8 @@ async function calibrationGraph(r: Run) {
 type Inventory = Awaited<ReturnType<typeof inventory>>;
 function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
   for (const choice of setup.pots) {
-    const v = route(choice.pot), vk = normalizedValveKey(v.key);
+    const v = route(i.machine.map, choice.pot),
+      vk = normalizedValveKey(v.key);
     if (i.occupiedPots.has(choice.pot) || i.occupiedValves.has(vk)) {
       throw Error(
         "Pot " + choice.pot + " is reserved by an active experiment.",
@@ -470,7 +499,11 @@ function checkController(i: Inventory) {
     Date.parse(i.runtime.state_fresh_until) <= Date.now() ||
     Date.now() - Date.parse(i.executor.observed_at) > 180000 ||
     !i.executor.local_api_reachable || i.executor.dry_run
-  ) throw Error("Waiting for a fresh, running Rhee controller.");
+  ) {
+    throw Error(
+      "Waiting for a fresh, running " + i.machine.label + " controller.",
+    );
+  }
 }
 function probes(i: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
   const used = new Set(
@@ -493,14 +526,14 @@ function probes(i: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
   );
 }
 // Never throws for a read problem: the caller decides whether one probe or the reader is at fault.
-async function rawProbe(probe: Probe): Promise<Read> {
-  const base = Deno.env.get("OWNER_HEALTH_BASE_URL") ||
-    "https://" + device + ".balena-devices.com/owner-health";
-  const user = Deno.env.get("OWNER_HEALTH_USER") ||
-    Deno.env.get("MATT_OWNER_HEALTH_USER");
-  const pass = Deno.env.get("OWNER_HEALTH_PASSWORD") ||
-    Deno.env.get("MATT_OWNER_HEALTH_PASSWORD");
-  if (!user || !pass) throw Error("Rhee probe access is unavailable.");
+function unpairedProbes(inventory: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
+  const paired = new Set(inventory.pairs.map(sensorId));
+  return probes(inventory).filter(probe => !paired.has(probe.key));
+}
+async function rawProbe(probe: Probe, m: Machine): Promise<Read> {
+  // Each machine is read through its own reader with its own credentials.
+  if (!m.reader) throw Error(m.label + " probe access is unavailable.");
+  const { baseUrl: base, user, password: pass } = m.reader;
   let status = 0, text = "";
   try {
     const resp = await fetch(
@@ -618,7 +651,7 @@ async function scan(r: Run, i: Inventory) {
     : g.pass < passes
     ? g.candidates
     : g.fill ?? [];
-  const eligible = new Set(probes(i).map((s) => s.key));
+  const eligible = new Set(unpairedProbes(i).map((s) => s.key));
   const readings = baseline ? g.baseline : g.after;
   const pot = r.setup.pots[g.potIndex].pot;
   const label = () =>
@@ -636,7 +669,7 @@ async function scan(r: Run, i: Inventory) {
       );
     }
     const asked = Date.now();
-    const read = await rawProbe(probe);
+    const read = await rawProbe(probe, i.machine);
     if ("fault" in read) {
       remember(g, key, read.state, read.fault);
       if (read.fatal) {
@@ -857,7 +890,7 @@ async function scan(r: Run, i: Inventory) {
     g.missing.push(pot);
     evidence.reason = "Responding probe already has a controller route";
   } else if (best) {
-    const v = route(pot);
+    const v = route(i.machine.map, pot);
     g.matches.push({
       pot,
       name: v.name,
@@ -867,7 +900,7 @@ async function scan(r: Run, i: Inventory) {
     });
   } else g.missing.push(pot);
   g.lastPot = pot;
-  g.archive = liveTrace(r)!;
+  g.archive = liveTrace(r, i.machine)!;
   g.baselineRetries = 0;
   if (g.series) {
     g.missing = r.setup.pots.filter(p => !g.matches.some(m => m.pot === p.pot)).map(p => p.pot);
@@ -959,24 +992,23 @@ function prepareSeriesPot(r: Run, pot: number, previous: Record<string, Sample[]
   }
   g.message = "Collecting the baseline for pot " + pot + ".";
 }
-async function startSeries(r: Run) {
+async function startSeries(r: Run, m: Machine) {
   const plan = r.field_continuation, g = r.progress;
   if (!plan || (g.series && (g.pulseAt || g.unconfirmed?.length))) {
     throw Error("Review the previous pulse before continuing.");
   }
-  const i = await inventory();
+  const i = await inventory(m);
   checkController(i);
   const coeff = checkSelection(i, r.setup, g.matches);
   if (JSON.stringify(coeff) !== JSON.stringify(g.coefficients)) throw Error("The soil curve changed.");
-  const paired = new Set(i.pairs.map(sensorId));
-  const free = probes(i).filter(p => !paired.has(p.key));
+  const free = unpairedProbes(i);
   const ids = new Set(free.map(p => p.key));
   for (const field of plan.field) {
     if (!ids.has(field.key) || !r.setup.pots.some(p => p.pot === field.pot)) throw Error("A field-verified probe or pot is unavailable.");
     const existing = g.matches.find(m => m.pot === field.pot || m.sensorKey === field.key);
     if (existing && (existing.pot !== field.pot || existing.sensorKey !== field.key)) throw Error("A field result conflicts with a saved match.");
     if (!existing) {
-      const v = route(field.pot);
+      const v = route(m.map, field.pot);
       g.matches.push({pot:field.pot, name:v.name, valveKey:v.key, sensorKey:field.key, delta:vwc(g,field.after)-vwc(g,field.before)});
     }
   }
@@ -1054,10 +1086,10 @@ async function watchProbes(r: Run, i: Inventory) {
       break;
     }
     const probe = w.probes[w.cursor], asked = Date.now();
-    let read = await rawProbe(probe);
+    let read = await rawProbe(probe, i.machine);
     if ("fault" in read && read.state === "busy") {
       await sleep(1500); // the reader was serving a scheduled measurement
-      read = await rawProbe(probe);
+      read = await rawProbe(probe, i.machine);
     }
     const prior = w.reads[probe.key];
     const noteAs = (state: ReadState, detail?: string) => {
@@ -1119,6 +1151,7 @@ async function watchProbes(r: Run, i: Inventory) {
   }
   g.message = label();
 }
+// The database reads these through the run, so they are that run's own machine's readings.
 async function copyScheduled(r: Run, w: Watch) {
   if (!w.scheduled.length) return;
   const g = r.progress, eligible = new Set(w.scheduled);
@@ -1146,7 +1179,11 @@ async function copyScheduled(r: Run, w: Watch) {
   }
 }
 async function pulse(r: Run, i: Inventory) {
-  const g = r.progress, pot = r.setup.pots[g.potIndex].pot, v = route(pot);
+  const m = i.machine, project = m.projectId, device = m.deviceId;
+  const g = r.progress,
+    pot = r.setup.pots[g.potIndex].pot,
+    v = route(m.map, pot);
+  if (!m.enabled) throw Error(m.reason ?? "Calibration is not enabled here.");
   if (
     g.unconfirmed?.some((u) => u.pot === pot) && !g.repulse?.includes(pot)
   ) {
@@ -1158,13 +1195,16 @@ async function pulse(r: Run, i: Inventory) {
   if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
     throw Error("The outlet is outside the current continuation step.");
   }
+  const free = unpairedProbes(i);
+  if (g.probes.some(probe => !free.some(current => current.key === probe.key && current.id === probe.id))) {
+    throw Error("Available probes changed. Refresh the baseline before continuing.");
+  }
   if (g.series) {
-    const paired = new Set(i.pairs.map(sensorId));
-    const free = probes(i).filter(p => !paired.has(p.key));
-    if (free.length !== g.probes.length || free.some(p => !g.probes.some(prev => prev.key === p.key && prev.id === p.id))) {
+    if (free.length !== g.probes.length) {
       throw Error("Available probes changed. Refresh the baseline before continuing.");
     }
   }
+  if (!m.reader) throw Error(m.label + " probe access is unavailable.");
   const liveRoute = requireData(
     await db.from("manual_valve_routes").select("status,relay_address,channel")
       .eq("project_id", project).eq("device_id", device).eq("pot_number", pot)
@@ -1183,7 +1223,7 @@ async function pulse(r: Run, i: Inventory) {
     !i.executor.manual_water_enabled ||
     Deno.env.get("RHEE_DISCOVERY_PULSES_ENABLED") !== "1" ||
     Deno.env.get("CONTROL_COMMAND_INTAKE_ENABLED") !== "1"
-  ) throw Error("Timed pulses are disabled on Rhee.");
+  ) throw Error("Timed pulses are disabled on " + m.label + ".");
   const last = Math.min(
     ...g.candidates.map((k) => g.baseline[k]?.at(-1)?.t ?? 0),
   );
@@ -1254,12 +1294,15 @@ function unconfirmed(g: Progress, pot: number, why: string) {
     reason: "Pulse not confirmed · " + why,
   };
 }
-async function receipt(r: Run) {
+async function receipt(r: Run, m: Machine) {
   const g = r.progress, pot = r.setup.pots[g.potIndex].pot;
   const c = requireData(
     await db.from("project_control_commands").select(
       "id,status,result,error,started_at,completed_at,expires_at",
-    ).eq("project_id", project).eq("client_request_id", g.command).single(),
+    ).eq("project_id", r.project_id).eq("device_id", r.device_id).eq(
+      "client_request_id",
+      g.command,
+    ).single(),
   );
   // Never claimed and no longer claimable: the controller cannot have opened the valve.
   if (
@@ -1277,13 +1320,13 @@ async function receipt(r: Run) {
   }
   const timed = c.result?.pulses?.[0];
   const opened = Date.parse(timed?.startedAt);
-  const routeKey = route(pot).key;
+  const routeKey = route(m.map, pot).key;
   const recordedRoute = String(timed?.pulseId ?? "").split(":").slice(1).join(":");
   const verifiedTimer = !g.series || (timed?.commandId === c.id && c.id &&
     String(timed?.pulseId ?? "").startsWith(c.id + ":") && c.result?.failSafe === "controller_timed_pulse" &&
     normalizedValveKey(recordedRoute) === normalizedValveKey(routeKey) &&
-    c.result?.durationSeconds === 10 && Number.isFinite(opened) &&
-    Date.parse(c.completed_at) - opened >= 9500);
+    c.result?.durationSeconds === m.singlePulseSeconds && Number.isFinite(opened) &&
+    Date.parse(c.completed_at) - opened >= m.singlePulseSeconds * 1000 - 500);
   const clean = verifiedTimer && c.status === "succeeded" && c.result &&
     c.result.dryRun === false && Array.isArray(c.result.pulses) &&
     c.result.pulses.length === 1 && !c.result?.interruptions?.length &&
@@ -1378,6 +1421,8 @@ async function apply(r: Run, i: Inventory) {
 }
 async function step(r: Run, action: string) {
   const g = r.progress;
+  // The machine is the one the run was started on, read fresh on every step.
+  const m = await machineFor(r.project_id, r.device_id);
   if (r.status === "applying") {
     const list = requireData(
       await db.from("project_control_commands").select(
@@ -1397,11 +1442,11 @@ async function step(r: Run, action: string) {
       );
     }
     if (!list.length || list.some((c) => c.status !== "succeeded")) return;
-    const i = await inventory();
-    const done = g.matches.filter((m) =>
+    const i = await inventory(m);
+    const done = g.matches.filter((match) =>
       i.pairs.some((p) =>
-        p.name === m.name && sensorId(p) === m.sensorKey &&
-        valveId(p) === normalizedValveKey(m.valveKey) &&
+        p.name === match.name && sensorId(p) === match.sensorKey &&
+        valveId(p) === normalizedValveKey(match.valveKey) &&
         (p as Pair & { Calibration?: { name: string } }).Calibration?.name ===
           r.setup.curve
       )
@@ -1423,7 +1468,9 @@ async function step(r: Run, action: string) {
     }
     return;
   }
-  const i = await inventory();
+  // Switching calibration off for a machine stops its run at the next step.
+  if (!m.enabled) throw Error(m.reason ?? "Calibration is not enabled here.");
+  const i = await inventory(m);
   checkController(i);
   const coeff = checkSelection(
     i,
@@ -1441,13 +1488,13 @@ async function step(r: Run, action: string) {
   if (g.phase === "monitor") return await watchProbes(r, i);
   if (g.series && g.phase === "observe") {
     const otherWater = requireData(await db.from("manual_hold_sessions").select("id")
-      .eq("project_id", project).eq("device_id", device)
+      .eq("project_id", r.project_id).eq("device_id", r.device_id)
       .gte("started_at", new Date(g.pulseAt).toISOString()).limit(1));
     if (otherWater.length) throw Error("Manual watering overlapped this trial. Review the response before advancing.");
   }
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
-  else if (g.phase === "receipt") await receipt(r);
+  else if (g.phase === "receipt") await receipt(r, m);
   else if (
     g.phase === "observe" &&
     (!!g.singlePot || Date.now() - (g.acknowledgedAt ?? Date.now()) >= 60000)
@@ -1537,17 +1584,38 @@ Deno.serve(async (req) => {
       req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user } } = await db.auth.getUser(token);
     if (!user) return reply({ error: "Sign in." }, 401);
+    // The caller names the system. A portal that predates per-system calibration names none
+    // and means Rhee, the only system that had it.
+    const project = body.projectId == null ? FIELD_PROJECT_ID : body.projectId;
+    if (!isProjectId(project)) return reply({ error: "Choose a system." }, 400);
     const access = requireData(
       await db.from("portal_access").select("role").eq("project_id", project)
         .eq("access_scope", "project").eq("user_id", user.id).maybeSingle(),
     );
     if (!access) {
-      return reply({ error: "Rhee project access is required." }, 403);
+      return reply({
+        error: project === FIELD_PROJECT_ID
+          ? "Rhee project access is required."
+          : "Access to this system is required.",
+      }, 403);
     }
-    let r = await current();
+    const device = typeof body.deviceId === "string" && body.deviceId
+      ? body.deviceId
+      : await machineDevice(db, project);
+    if (!device) {
+      // Nothing is registered for this project: calibration is simply not available here.
+      if (action === "machine") return reply({ machine: null });
+      if (action === "status" || action === "tick") return reply({ run: null });
+      return reply({
+        error: "Calibration is not set up on this system yet.",
+      }, 409);
+    }
+    const m = await machineFor(project, device);
+    if (action === "machine") return reply({ machine: shownMachine(m) });
+    let r = await current(m);
     if (action === "graph") {
       if (!r || r.id !== body.id) return reply({error:"Calibration setup unavailable."},404);
-      return reply(await calibrationGraph(r));
+      return reply(await calibrationGraph(r, m));
     }
     if (action === "trace") {
       if (!r || r.id !== body.id || !r.setup.pots.some((p) => p.pot === body.pot)) {
@@ -1560,7 +1628,8 @@ Deno.serve(async (req) => {
       const cov = trace?.eligible
         ? coverage(trace.eligible, trace.before, trace.after, trace.reads, {
           baseline: 3,
-          post: trace.comparisonPasses ?? (trace.seconds === 10 ? 4 : 3),
+          // Older traces carry no single-pot flag; their single test was always 10 seconds.
+          post: trace.comparisonPasses ?? ((trace.single ?? trace.seconds === 10) ? 4 : 3),
         }, trace.decisions)
         : trace && trace.command === r.progress.command && r.status !== "running"
         ? shownCoverage(r)
@@ -1568,10 +1637,19 @@ Deno.serve(async (req) => {
       return reply({ trace, coverage: cov });
     }
     if (action === "status" || action === "tick") {
-      return reply({ run: visible(r, user.id, access.role === "admin", body.detail === true) });
+      return reply({ run: visible(r, m, user.id, access.role === "admin", body.detail === true) });
     }
     if (!["admin", "researcher"].includes(access.role)) {
       return reply({ error: "Researcher access is required." }, 403);
+    }
+    // Stopping and closing always stay available. Everything else needs calibration enabled here.
+    if (!m.enabled && action !== "stop" && action !== "close") {
+      return reply({
+        error: m.reason ?? "Calibration is not enabled on this system.",
+      }, 409);
+    }
+    if (["start", "single", "series", "retry"].includes(action) && !m.reader) {
+      return reply({ error: m.label + " needs a probe reader before AutoPair can start." }, 409);
     }
     if (action === "start") {
       if (body.version !== 2) {
@@ -1582,16 +1660,16 @@ Deno.serve(async (req) => {
       }
       if (r) {
         return reply({
-          run: visible(r, user.id, access.role === "admin"),
+          run: visible(r, m, user.id, access.role === "admin"),
           error: "Another discovery is open.",
         }, 409);
       }
       const setup: Setup = body.setup;
-      validateSetup(setup);
-      const i = await inventory();
+      validateSetup(setup, m.map);
+      const i = await inventory(m);
       checkController(i);
       const coefficients = checkSelection(i, setup);
-      const prospective = probes(i);
+      const prospective = unpairedProbes(i);
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
       }
@@ -1615,8 +1693,8 @@ Deno.serve(async (req) => {
       r = requireData(
         await table().insert({
           id: crypto.randomUUID(),
-          project_id: project,
-          device_id: device,
+          project_id: m.projectId,
+          device_id: m.deviceId,
           owner_id: user.id,
           status: "running",
           worker_version: 2,
@@ -1624,7 +1702,7 @@ Deno.serve(async (req) => {
           progress,
         }).select().single(),
       ) as Run;
-      return reply({ run: visible(r, user.id, access.role === "admin") });
+      return reply({ run: visible(r, m, user.id, access.role === "admin") });
     }
     if (!r || body.id !== r.id) {
       return reply({ error: "This run has ended." }, 409);
@@ -1646,7 +1724,7 @@ Deno.serve(async (req) => {
       if (stopped.error) throw Error(stopped.error.message);
       if (watching && action === "stop") {
         // The shared stop message talks about pulses. Live readings never had one.
-        const after = await current();
+        const after = await current(m);
         if (after && after.id === r.id && after.status === "review") {
           await table().update({
             progress: {
@@ -1659,13 +1737,13 @@ Deno.serve(async (req) => {
         }
       }
     } else if (action === "series" && r.status === "review" && r.worker_version === 2) {
-      await startSeries(r);
+      await startSeries(r, m);
     } else if ((action === "retry" || action === "single") && r.field_continuation &&
       (r.progress.series || action === "retry" || r.field_continuation.field.some(f => f.pot === body.pot))) {
       throw Error("Use the remaining-pot sequence for this field-verified setup.");
     } else if (action === "monitor" && r.status === "review" && r.worker_version === 2) {
       // Follow every sensor that is not in an experiment. Nothing here can queue a valve command.
-      const i = await inventory();
+      const i = await inventory(m);
       checkController(i);
       const free = probes(i);
       const paired = new Set(i.pairs.map(sensorId));
@@ -1749,10 +1827,14 @@ Deno.serve(async (req) => {
         .select("id").single();
       if (decided.error) throw Error(decided.error.message);
     } else if (action === "single" && r.status === "review" && r.worker_version === 2) {
-      const i = await inventory();
+      const i = await inventory(m);
       checkController(i);
       checkSelection(i, r.setup, r.progress.matches);
-      const eligible = probes(i).filter((probe) => /:[A-Z]$/.test(probe.key));
+      // Which addresses a single-pot test may follow is this machine's own rule.
+      const allowed = m.singleProbePattern;
+      const eligible = unpairedProbes(i).filter((probe) =>
+        !allowed || allowed.test(probe.key.slice(probe.key.lastIndexOf(":") + 1))
+      );
       requireData(await db.rpc("start_rhee_single_pot", {
         run_id: r.id, expected_revision: r.revision, target_pot: body.pot, eligible_probes: eligible,
       }));
@@ -1760,7 +1842,7 @@ Deno.serve(async (req) => {
       action === "retry" && r.status === "review" && r.worker_version === 2 &&
       r.progress.missing.length
     ) {
-      const i = await inventory();
+      const i = await inventory(m);
       checkController(i);
       checkSelection(i, r.setup, r.progress.matches);
       const held = (r.progress.unconfirmed ?? []).map((u) => u.pot);
@@ -1786,7 +1868,7 @@ Deno.serve(async (req) => {
         phase: "baseline",
         potIndex,
         queue,
-        probes: probes(i),
+        probes: unpairedProbes(i),
         candidates: [],
         baseline: {},
         after: {},
@@ -1830,7 +1912,7 @@ Deno.serve(async (req) => {
         error: "This action is unavailable in the current phase.",
       }, 409);}
     return reply({
-      run: visible(await current(), user.id, access.role === "admin", true),
+      run: visible(await current(m), m, user.id, access.role === "admin", true),
     });
   } catch (e) {
     return reply({ error: msg(e) }, 400);

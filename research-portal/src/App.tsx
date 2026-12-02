@@ -1240,7 +1240,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (newExperimentPage) {
     return productShell(<section className="px-page px-new-experiment-page">
       <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
-      {!canCreateExperiment && canReadProjectData && activeProjectId==='22222222-2222-4222-8222-222222222222' && discoveryId ? <DiscoveryStatus id={discoveryId}/>
+      {!canCreateExperiment && canReadProjectData && discoveryId ? <DiscoveryStatus id={discoveryId} projectId={activeProjectId} deviceId={activeDeviceId}/>
         : !canCreateExperiment ? <p role="alert">Researcher or administrator access is required to create an experiment.</p>
         : experimentBuilder}
     </section>);
@@ -1488,7 +1488,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     <MachineHome tools={adminTools}>
       {homeProjects.map(project => project.id === activeProjectId ? (
         <MachineTile key={project.id} name={project.name} experiments={liveHomeExperiments}
-          setup={project.id==="22222222-2222-4222-8222-222222222222" && <DiscoveryTile/>}
+          setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
           detail={experimentCatalogError ? "Experiment unavailable" : catalogReady ? "No active experiment" : "Loading experiments…"}
           status={systemStatus} statusTone={installationState.status === "online" ? "online" : installationState.status === "offline" ? "offline" : "unknown"}
           to={{view:"controller"}} healthTo={{view:"health"}}

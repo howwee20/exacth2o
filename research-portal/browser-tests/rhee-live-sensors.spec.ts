@@ -34,6 +34,7 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
         const body=req.postDataJSON();
+        if(body.action==='machine'){data={machine:null};break;}
         if(body.action==='graph'){
           const samples = includeAfternoon
             ? {...live.samples,'D30GQN2D:D':[...live.samples['D30GQN2D:D'],afternoonCapture]}

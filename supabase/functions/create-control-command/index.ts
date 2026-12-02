@@ -9,7 +9,8 @@ import {
 } from "./command-policy.mjs";
 import { controllerCommandTypes } from "../_shared/platform-capabilities.mjs";
 import { MAX_TOPOLOGY_PAYLOAD_BYTES, validateRemapPayload, validateRestorePayload } from "./topology-policy.mjs";
-import { assertAutocalibrationCommandsAllowed, isFieldInstallation } from '../_shared/installation-field-map.mjs';
+import { assertAutocalibrationRoutes } from '../_shared/installation-field-map.mjs';
+import { loadMachine, machineValveBlockReason } from '../_shared/machines.mjs';
 import {
   ensureApprovedOperation,
   markOperationFailed,
@@ -514,10 +515,12 @@ serve(async (request) => {
   const autocalibrating = body.workflow === 'autocalibration' || /^Autocalibrat/i.test(operationIntent);
   const guardAutocalibration = async (commands: Array<{command_type?: string; commandType?: string; payload: Record<string, unknown>}>) => {
     await checkFieldCommands(admin, projectId, deviceId, commands);
-    if (!autocalibrating || !isFieldInstallation(projectId, deviceId)) return;
+    if (!autocalibrating) return;
+    const machine = await loadMachine(admin, projectId, deviceId);
+    if (!machine.enabled) throw new Error(machine.reason ?? 'Calibration is not enabled on this system.');
     const {data, error} = await admin.from('device_config_state').select('pairings').eq('project_id', projectId).eq('device_id', deviceId).maybeSingle();
     if (error || !Array.isArray(data?.pairings)) throw new Error('The current valve map could not be checked.');
-    assertAutocalibrationCommandsAllowed({projectId, deviceId, commands, pairings: data.pairings});
+    assertAutocalibrationRoutes({commands, pairings: data.pairings, blockReason: (key: unknown) => machineValveBlockReason(machine.map, key)});
   };
 
   if (isBatchRequest) {

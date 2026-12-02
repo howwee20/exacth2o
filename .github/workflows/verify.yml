@@ -96,6 +96,7 @@ jobs:
           node --test supabase/functions/walker-mixer-session/bridge-policy.test.mjs
           python3 -m unittest discover -s controller/testbed -p 'test_*.py'
           node --test supabase/functions/_shared/testbed-policy.test.mjs
+          node --test supabase/functions/_shared/machines.test.mjs
           npm test --prefix controller/control-executor
           npm test --prefix controller-release/walker-telemetry-publisher
           npm test --prefix platform/controller-simulator
@@ -120,6 +121,8 @@ jobs:
           deno check supabase/functions/lighting-native-agent/index.ts
           deno check supabase/functions/lighting-native-control/index.ts
           deno check supabase/functions/manual-hold/index.ts
+          deno check supabase/functions/bench-sensor-read/index.ts supabase/functions/rhee-discovery/index.ts
+          deno test --allow-env --allow-read supabase/functions/rhee-discovery/model_test.ts supabase/functions/rhee-discovery/worker_test.ts
           deno check supabase/functions/notification-dispatcher/index.ts
           deno check supabase/functions/receive-walker-telemetry/index.ts
           deno check supabase/functions/receive-support-email/index.ts

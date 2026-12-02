@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { DiscoveryTile } from "../RheeDiscovery";
-import { FIELD_PROJECT_ID } from "../../../supabase/functions/_shared/installation-field-map.mjs";
 import { supabase } from "../supabase";
 import { withSupabaseTimeout } from "../supabaseTimeout";
 import { supabaseQueryTimeoutMs } from "../portalConstants";
@@ -63,7 +62,7 @@ export function ProjectMachineTile({ projectId, name }: { projectId: string; nam
     const stop=scheduleVisiblePolling(refresh,30000);
     return () => { active = false;stop(); };
   }, [projectId]);
-  return <MachineTile name={name} detail={detail} experiments={studies} setup={projectId===FIELD_PROJECT_ID && <DiscoveryTile projectId={projectId}/>}
+  return <MachineTile name={name} detail={detail} experiments={studies} setup={<DiscoveryTile projectId={projectId} deviceId={runtime?.device_id}/>}
     status={!statusLoaded ? "Checking controller…" : presence.status === "never" ? "Status unavailable" : presence.label}
     statusTone={presence.status === "online" ? "online" : presence.status === "offline" ? "offline" : "unknown"}
     extra={{ project: projectId }}

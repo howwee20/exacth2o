@@ -23,6 +23,9 @@ for (
     RHEE_DISCOVERY_PULSES_ENABLED: "1",
     CONTROL_COMMAND_INTAKE_ENABLED: "1",
     RHEE_WATCH_YIELD_MS: "0",
+    // A second machine's own reader credentials. Rhee's must never be sent to it.
+    TESTBED_OWNER_HEALTH_USER: "bench",
+    TESTBED_OWNER_HEALTH_PASSWORD: "bench-pass",
   })
 ) Deno.env.set(k, v);
 
@@ -33,6 +36,12 @@ let inventoryKeys = keys;
 let graphHistoryKeys:string[] = [];
 let holdRows:any[] = [];
 let pairingRows: any[] = [], scheduledRows: any[] = [], experimentRows: any[] = [], assignmentRows: any[] = [];
+// A second, separate machine: its own project, controller, sensors, routes and reader.
+const RHEE = { project_id: "22222222-2222-4222-8222-222222222222", device_id: "3100e37ee3205651fe3dd86dafd4dc0c" };
+const BENCH = { project_id: "ef09cfa5-2efe-49bb-b628-3272300092f7", device_id: "a3aff410ae08406cbf6a3545df4c7472" };
+const benchKeys = ["Q1:1", "Q1:2", "Q1:3", "Q1:4"];
+let others: any[] = [], machineRows: any[] = [], accessRows: any[] | null = null, second = false;
+const piCalls: { host: string; auth: string; key: string }[] = [], rpcBodies: any[] = [];
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 type Cmd = Record<string, any>;
 let run: Record<string, any>, commands: Cmd[], rpcCalls: number;
@@ -43,6 +52,13 @@ const asked: Record<string, number> = {};
 const normal = (key: string) => json({ sensorKey: key, rawValue: level[key] });
 
 function reset(pots: number[], probes = keys) {
+  others = [];
+  machineRows = [];
+  accessRows = null;
+  second = false;
+  piCalls.length = 0;
+  rpcBodies.length = 0;
+  for (const k of benchKeys) asked[k] = 0;
   inventoryKeys = probes;
   graphHistoryKeys=[];
   holdRows=[];
@@ -55,7 +71,7 @@ function reset(pots: number[], probes = keys) {
   rpcCalls = 0;
   rpcMode = "ok";
   reader = normal;
-  level = Object.fromEntries(probes.map((k, i) => [k, 1810 + 4 * i]));
+  level = Object.fromEntries([...probes, ...benchKeys].map((k, i) => [k, 1810 + 4 * i]));
   for (const k of probes) asked[k] = 0;
   run = {
     id: RUN,
@@ -93,49 +109,65 @@ function reset(pots: number[], probes = keys) {
     },
   };
 }
+// With a second machine present every row carries its machine, so a query that forgot to name
+// one would see both and fail.
+const scoped = (rhee: any, bench: any) =>
+  second ? [{ ...RHEE, ...rhee }, { ...BENCH, ...bench }] : [rhee];
 const tables: Record<string, () => unknown[]> = {
-  rhee_discovery_runs: () => [run],
+  rhee_discovery_runs: () => [run, ...others],
+  machine_installations: () => machineRows,
   project_control_commands: () => commands,
   sensor_readings: () => scheduledRows,
   manual_hold_sessions: () => holdRows,
   experiments: () => experimentRows,
   experiment_assignments: () => assignmentRows,
-  device_config_state: () => [{
-    pairings: pairingRows,
-    sensors: inventoryKeys.map((k, i) => ({
-      id: i + 1,
-      boardSerialId: k.split(":")[0],
-      address: k.split(":")[1],
-    })),
-    valves: Array.from({length:12}, (_,n)=>n+1).map((n) => ({
-      relayAddress: "0x24",
-      address: String(n),
-    })),
-    calibrations: [{
-      name: "curve",
-      polynomialCoefficientsCommaDelimited: curve.join(","),
-    }],
-    config_hash: "h",
-  }],
-  device_runtime_state: () => [{
-    controller_state: "running",
-    state_fresh_until: new Date(Date.now() + 60000).toISOString(),
-  }],
-  device_control_executor_status: () => [{
-    manual_water_enabled: true,
-    dry_run: false,
-    local_api_reachable: true,
-    observed_at: new Date().toISOString(),
-  }],
+  device_config_state: () => {
+    const config = (list: string[], relay: string, outlets: number) => ({
+      pairings: relay === "0x24" ? pairingRows : [],
+      sensors: list.map((k, i) => ({
+        id: i + 1,
+        boardSerialId: k.split(":")[0],
+        address: k.split(":")[1],
+      })),
+      valves: Array.from({ length: outlets }, (_, n) => n + 1).map((n) => ({
+        relayAddress: relay,
+        address: String(n),
+      })),
+      calibrations: [{
+        name: "curve",
+        polynomialCoefficientsCommaDelimited: curve.join(","),
+      }],
+      config_hash: "h",
+    });
+    return scoped(config(inventoryKeys, "0x24", 12), config(benchKeys, "0x20", 4));
+  },
+  device_runtime_state: () => {
+    const state = {
+      controller_state: "running",
+      state_fresh_until: new Date(Date.now() + 60000).toISOString(),
+    };
+    return scoped(state, state);
+  },
+  device_control_executor_status: () => {
+    const status = {
+      manual_water_enabled: true,
+      dry_run: false,
+      local_api_reachable: true,
+      observed_at: new Date().toISOString(),
+    };
+    return scoped(status, status);
+  },
+  // Rhee has twelve confirmed outlets here, the second machine four of its own.
   manual_valve_routes: () =>
-    Array.from({length:12}, (_,n)=>n+1).map((n) => ({
-      pot_number: n,
-      status: "confirmed",
-      relay_address: 36,
-      channel: n,
-    })),
-  portal_access: () => [{ role: "researcher" }],
+    Array.from({ length: 12 }, (_, n) => n + 1).flatMap((n) => {
+      const rhee = { pot_number: n, status: "confirmed", relay_address: 36, channel: n };
+      if (!second) return [rhee];
+      const bench = { ...BENCH, pot_number: n, status: "confirmed", relay_address: 32, channel: n };
+      return [{ ...RHEE, ...rhee }, ...(n <= 4 ? [bench] : [])];
+    }),
+  portal_access: () => accessRows ?? [{ role: "researcher" }],
 };
+const anyRun = (id: string) => [run, ...others].find((x) => x.id === id) ?? run;
 const cell = (row: any, col: string) =>
   col.includes("->>")
     ? row[col.split("->>")[0]]?.[col.split("->>")[1]]
@@ -157,14 +189,16 @@ function matches(row: any, q: URLSearchParams) {
 globalThis.fetch = (async (input: any, init: any = {}) => {
   const req = input instanceof Request ? input : new Request(input, init);
   const url = new URL(req.url);
-  if (url.host === "pi.test") {
+  if (url.host === "pi.test" || url.host === "pi2.test") {
     const key = url.searchParams.get("key")!;
+    piCalls.push({ host: url.host, auth: req.headers.get("Authorization") ?? "", key });
     return reader(key, ++asked[key]);
   }
   if (url.pathname === "/auth/v1/user") return json({ id: "owner" });
   if (url.pathname === "/rest/v1/rpc/rhee_watch_scheduled") {
     const b=await req.json();
-    return json(scheduledRows.filter(row => run.progress.watch?.scheduled.includes(row.sensor_key) && Date.parse(row.device_recorded_at)>Date.parse(b.since_time)));
+    const target = anyRun(b.rid);
+    return json(scheduledRows.filter(row => target.progress.watch?.scheduled.includes(row.sensor_key) && Date.parse(row.device_recorded_at)>Date.parse(b.since_time)));
   }
   if (url.pathname === "/rest/v1/rpc/rhee_calibration_history") {
     graphHistoryKeys=(await req.json()).eligible;
@@ -173,6 +207,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   if (url.pathname === "/rest/v1/rpc/pulse_rhee_discovery") {
     rpcCalls++;
     const b = await req.json();
+    rpcBodies.push(b);
+    const run = anyRun(b.run_id);
     if (rpcMode === "lost") throw new TypeError("connection reset");
     if (
       run.status !== "running" || run.revision !== b.expected_revision ||
@@ -200,6 +236,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   }
   if (url.pathname === "/rest/v1/rpc/stop_rhee_discovery") {
     const b = await req.json();
+    const run = anyRun(b.run_id);
     if (b.keep_setup && run.status !== "running") {
       return json({ code: "P0001", message: "Only a running Autopair can be stopped" }, 400);
     }
@@ -212,6 +249,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   if (url.pathname === "/rest/v1/rpc/start_rhee_single_pot") {
     // Mirrors the SQL: only a reviewed run restarts, fenced to the chosen pot.
     const b = await req.json();
+    rpcBodies.push(b);
+    const run = anyRun(b.run_id);
     if (run.status !== "review" || run.revision !== b.expected_revision) {
       return json({ code: "P0001", message: "Refresh this setup before starting" }, 400);
     }
@@ -224,6 +263,15 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return json(true);
   }
   const name = url.pathname.split("/").pop()!;
+  if (req.method === "POST" && name === "rhee_discovery_runs") {
+    // A new run. The real table allows one open run per machine.
+    const row = { revision: 0, dispatch_token: null, lease_until: null, updated_at: new Date().toISOString(), ...(await req.json()) };
+    if ([run, ...others].some((x) => x.project_id === row.project_id && x.device_id === row.device_id && ["running", "review", "applying", "ready"].includes(x.status))) {
+      return json({ code: "23505", message: "duplicate key value violates unique constraint \"rhee_one_discovery\"" }, 409);
+    }
+    others.push(row);
+    return json(structuredClone(row), 201);
+  }
   const rows = (tables[name]?.() ?? []).filter((row) =>
     matches(row, url.searchParams)
   ) as any[];
@@ -249,20 +297,20 @@ let handler!: (req: Request) => Promise<Response>;
 };
 await import("./index.ts");
 
-async function tick() {
-  run.dispatch_token = crypto.randomUUID();
+async function tick(target: Record<string, any> = run) {
+  target.dispatch_token = crypto.randomUUID();
   const resp = await handler(
     new Request("http://fn/rhee-discovery", {
       method: "POST",
-      headers: { "x-rhee-ticket": run.dispatch_token },
-      body: JSON.stringify({ action: "dispatch", id: RUN }),
+      headers: { "x-rhee-ticket": target.dispatch_token },
+      body: JSON.stringify({ action: "dispatch", id: target.id }),
     }),
   );
   await resp.body?.cancel();
 }
-async function until(done: () => boolean, limit = 40) {
-  for (let n = 0; n < limit && !done(); n++) await tick();
-  if (!done()) throw Error("stuck: " + JSON.stringify(run.progress.message));
+async function until(done: () => boolean, limit = 40, target: Record<string, any> = run) {
+  for (let n = 0; n < limit && !done(); n++) await tick(target);
+  if (!done()) throw Error("stuck: " + JSON.stringify(target.progress.message));
 }
 const check = (ok: unknown, why: string) => {
   if (!ok) throw Error(why + " · " + run.status + " · " + run.progress.message);
@@ -766,4 +814,134 @@ Deno.test("a missing field probe, stale capture, or wrong outlet receipt stops t
     await until(()=>run.status==="review");
     check(run.progress.matches.length===3 && commands.length===(fault==="silent"?0:1),"held on "+fault);
   }
+});
+// ---------------------------------------------------------------- more than one machine
+const rheeRecord = { ...RHEE, label: "Rhee", calibration_enabled: true, single_probe_pattern: "^[A-Z]$", pulse_seconds: 3, single_pulse_seconds: 10, protected_pots: Array.from({ length: 12 }, (_, i) => i + 65), reader_base_url: null, reader_secret: "MATT_OWNER_HEALTH", hold_secret: "EXACTH2O_MANUAL_HOLD_SECRET", default_curve: "matts greenhouse pots" };
+const benchRecord = () => ({ ...BENCH, label: "4 Pot Testbed", calibration_enabled: true, disabled_reason: null, single_probe_pattern: null, pulse_seconds: 3, single_pulse_seconds: 5, protected_pots: [], reader_base_url: "https://pi2.test/owner-health", reader_secret: "TESTBED_OWNER_HEALTH", hold_secret: null, default_curve: null });
+const benchSetup = (pots: number[]) => ({ name: "bench", mode: "calibration", curve: "curve", pots: pots.map((pot) => ({ pot, group: "g", target: null })) });
+const basic = (user: string, pass: string) => "Basic " + btoa(user + ":" + pass);
+function twoMachines() {
+  reset([1]);
+  second = true;
+  machineRows = [rheeRecord, benchRecord()];
+}
+
+Deno.test("a second machine runs its own Autopair: own reader, own valve map, own run; Rhee is untouched", options, async () => {
+  twoMachines();
+  await tick(); // Rhee reads its own probes through its own reader
+  check(piCalls.length > 0 && piCalls.every((c) => c.host === "pi.test" && c.auth === basic("u", "p") && keys.includes(c.key)), "Rhee is read through Rhee's reader with Rhee's credentials");
+  const rheeBefore = JSON.stringify(run), rheeAsked = JSON.stringify(keys.map((k) => asked[k]));
+  piCalls.length = 0;
+
+  const started = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  const bench = others[0];
+  check(!started.error && bench, "the second machine starts while Rhee has a run open: " + started.error);
+  check(bench.project_id === BENCH.project_id && bench.device_id === BENCH.device_id, "the run belongs to the machine that was named");
+  check(bench.progress.probes.map((p: any) => p.key).join() === benchKeys.join(), "its probes are its own controller's sensors, none of Rhee's");
+  check(started.run.system === "4 Pot Testbed" && started.run.pulse.single === 5, "the phone is told which system and its pulse lengths");
+
+  await until(() => bench.progress.phase === "pulse", 40, bench);
+  check(piCalls.length >= 12 && piCalls.every((c) => c.host === "pi2.test" && c.auth === basic("bench", "bench-pass") && benchKeys.includes(c.key)), "every read went to the second machine's reader with its own credentials");
+  await tick(bench);
+  check(bench.progress.phase === "receipt" && rpcBodies.length === 1 && rpcBodies[0].run_id === bench.id && rpcBodies[0].expected_valve === "0x20:1", "the pulse is asked for this machine's own valve route: " + JSON.stringify(rpcBodies));
+  confirm();
+  await tick(bench);
+  level["Q1:2"] += 13;
+  skew += 61000;
+  await until(() => bench.status === "review", 40, bench);
+  const m = bench.progress.matches[0];
+  check(m?.pot === 1 && m.sensorKey === "Q1:2" && m.valveKey === "0x20:1", "the match pairs this machine's probe with this machine's valve: " + JSON.stringify(bench.progress.matches));
+
+  check(JSON.stringify(run) === rheeBefore && JSON.stringify(keys.map((k) => asked[k])) === rheeAsked, "Rhee's run and probes were not touched");
+  const benchSeen = await act({ action: "status", projectId: BENCH.project_id }), rheeSeen = await act({ action: "status" });
+  check(benchSeen.run?.id === bench.id && rheeSeen.run?.id === RUN && rheeSeen.run.system === "Rhee", "each system reports only its own run; a portal that names no system still means Rhee");
+  // A run id from one machine cannot be driven through another machine's door.
+  const crossed = await act({ action: "stop", id: RUN, projectId: BENCH.project_id });
+  check(crossed.error === "This run has ended." && run.status === "running" && JSON.stringify(run) === rheeBefore, "Rhee's run cannot be stopped as if it were the testbed's");
+});
+
+Deno.test("a single-pot test uses the machine's own address rule and pulse length", options, async () => {
+  twoMachines();
+  others = [{ id: "33333333-3333-4333-8333-333333333333", ...BENCH, owner_id: "owner", status: "review", worker_version: 2, revision: 0, dispatch_token: null, lease_until: null, updated_at: new Date().toISOString(), setup: benchSetup([1]),
+    progress: { evidence: {}, phase: "review", potIndex: 0, pass: 0, cursor: 0, probes: [], candidates: [], baseline: {}, after: {}, matches: [], missing: [1], coefficients: curve, message: "", command: "", pulseAt: 0 } }];
+  const bench = others[0];
+  const started = await act({ action: "single", id: bench.id, projectId: BENCH.project_id, pot: 1 });
+  check(!started.error && bench.status === "running", "single-pot test starts: " + started.error);
+  check(rpcBodies.at(-1).eligible_probes.map((p: any) => p.key).join() === benchKeys.join(), "a machine without the uppercase rule follows its own numbered addresses");
+  const seen = (await act({ action: "status", id: bench.id, projectId: BENCH.project_id, detail: true })).run;
+  check(seen.trace.single === true && seen.trace.seconds === 5, "the trace records this machine's 5-second test, not Rhee's 10");
+  // Rhee keeps its uppercase rule.
+  Object.assign(run, { status: "review" });
+  Object.assign(run.progress, { phase: "review", missing: [1] });
+  inventoryKeys = [...keys, "B1:a", "B1:b"];
+  await act({ action: "single", pot: 1 });
+  check(rpcBodies.at(-1).run_id === RUN && rpcBodies.at(-1).eligible_probes.map((p: any) => p.key).join() === keys.join(), "Rhee still follows uppercase addresses only: " + JSON.stringify(rpcBodies.at(-1)));
+});
+
+Deno.test("a machine with calibration off says why and cannot start, read a probe or pulse", options, async () => {
+  twoMachines();
+  const walker = { project_id: "33333333-3333-4333-8333-333333333331", device_id: "balena:a1c4ace2b367fbee8521f1aff6a6329b" };
+  machineRows.push({ ...walker, label: "Walker Pi", calibration_enabled: false, disabled_reason: "Walker Pi records sensors only.", pulse_seconds: 3, single_pulse_seconds: 10, protected_pots: [] });
+  const info = await act({ action: "machine", projectId: walker.project_id });
+  check(info.machine?.label === "Walker Pi" && info.machine.calibration === false && info.machine.reason === "Walker Pi records sensors only." && info.machine.singleProbe === false, "the portal is told calibration is off and why: " + JSON.stringify(info));
+  check(!("reader" in info.machine) && !JSON.stringify(info).includes("bench-pass"), "no credential leaves the worker");
+  const status = await act({ action: "status", projectId: walker.project_id });
+  check(status.run === null && !status.error, "status is simply empty");
+  const started = await act({ action: "start", version: 2, projectId: walker.project_id, setup: benchSetup([1]) });
+  check(started.error === "Walker Pi records sensors only." && others.length === 0, "start is refused with the reason: " + JSON.stringify(started));
+  check(piCalls.length === 0 && rpcBodies.length === 0 && !commands.length, "nothing was read and nothing was queued");
+  // A project nobody registered has no calibration and no errors on its home tile.
+  const stranger = "55555555-5555-4555-8555-555555555555";
+  check((await act({ action: "machine", projectId: stranger })).machine === null && (await act({ action: "status", projectId: stranger })).run === null, "an unregistered system shows nothing");
+  check((await act({ action: "start", version: 2, projectId: stranger, setup: benchSetup([1]) })).error === "Calibration is not set up on this system yet.", "and cannot start");
+  check((await act({ action: "status", projectId: "not-a-project" })).error === "Choose a system.", "a malformed system id is refused");
+});
+
+Deno.test("a paired idle sensor stays on the graph and is excluded from single-pot matching", options, async () => {
+  reset([1]);
+  run.status = "review";
+  pairingRows = [{ name: "Zone1-Pot30", Sensor: { boardSerialId: "B1", address: "A" }, Valve: { relayAddress: "0x24", address: "30" } }];
+  const graph = await act({ action: "graph" });
+  check(graph.keys.includes("B1:A"), "idle pairing is visible in Traces");
+  const result = await act({ action: "single", pot: 1 });
+  check(!result.error, "single-pot trial started: " + result.error);
+  const selected = rpcBodies.at(-1).eligible_probes;
+  check(selected.length > 0 && !selected.some((probe: {key:string}) => probe.key === "B1:A"), "existing pairings stay out of matching");
+});
+
+Deno.test("a registered machine without its own reader refuses AutoPair before saving a run", options, async () => {
+  twoMachines();
+  Object.assign(machineRows[1], { reader_secret: null });
+  const result = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  check(result.error?.includes("needs a probe reader"), "explain the missing reader");
+  check(others.length === 0 && commands.length === 0 && piCalls.length === 0, "no run or hardware action");
+});
+
+Deno.test("access is checked against the system that was named", options, async () => {
+  twoMachines();
+  accessRows = [{ project_id: RHEE.project_id, role: "researcher" }];
+  const denied = await act({ action: "status", projectId: BENCH.project_id });
+  check(denied.error === "Access to this system is required.", "a Rhee member is not a testbed member: " + JSON.stringify(denied));
+  check((await act({ action: "machine", projectId: BENCH.project_id })).error === "Access to this system is required.", "nor may they read its map");
+  check((await act({ action: "status" })).run?.id === RUN, "their own system still answers");
+});
+
+Deno.test("switching calibration off stops that machine's run before the valve; the other machine keeps going", options, async () => {
+  twoMachines();
+  await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  const bench = others[0];
+  await until(() => bench.progress.phase === "pulse", 40, bench);
+  Object.assign(machineRows[1], { calibration_enabled: false, disabled_reason: "Testbed is being rewired." });
+  await tick(bench);
+  check(bench.status === "review" && bench.progress.message === "Testbed is being rewired." && rpcBodies.length === 0 && !commands.length, "the run stopped with the reason and no pulse: " + bench.progress.message);
+  await until(() => run.progress.phase === "pulse");
+  check(run.status === "running", "Rhee carried on to its own baseline");
+});
+
+Deno.test("Rhee's saved record reproduces its map and protections", options, async () => {
+  twoMachines();
+  const shown = (await act({ action: "machine" })).machine;
+  check(shown.label === "Rhee" && shown.calibration && shown.map.length === 100, "Rhee is the default system with its 100-pot map");
+  check(shown.map[64].status === "protected" && shown.map[62].status === "unresolved" && shown.map[0].relayAddress === 36 && shown.map[0].channel === 1, "Pan's pots stay protected and pot 63 unresolved");
+  check(shown.pulseSeconds === 3 && shown.singlePulseSeconds === 10 && shown.defaultCurve === "matts greenhouse pots", "Rhee's pulse lengths and curve are unchanged");
 });

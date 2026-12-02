@@ -1,7 +1,6 @@
-import {
-  FIELD_MAP,
-  normalizedValveKey,
-} from "../_shared/installation-field-map.mjs";
+import { normalizedValveKey } from "../_shared/installation-field-map.mjs";
+import type { FieldMapRow } from "../_shared/installation-field-map.d.mts";
+import { machineRoute } from "../_shared/machines.mjs";
 export type Probe = { id: number; key: string };
 export type Choice = { pot: number; group: string; target: number | null };
 export type Match = {
@@ -80,19 +79,10 @@ export type Pair = {
   Sensor?: { boardSerialId: string; address: string };
   Valve?: { relayAddress: string; address: string };
 };
-export const route = (pot: number) => {
-  const field = FIELD_MAP.find((row) =>
-    row.pot === pot && row.status === "verified"
-  );
-  if (!field) {
-    throw Error("Pot " + pot + " has no available verified valve route.");
-  }
-  return {
-    key: "0x" + field.relayAddress!.toString(16) + ":" + field.channel,
-    name: "Zone" + Math.ceil(pot / 25) + "-Pot" + String(pot).padStart(2, "0"),
-  };
-};
-export function validateSetup(input: Setup) {
+// A pot's valve comes from the map of the machine being calibrated, never from another machine.
+export const route = (map: readonly FieldMapRow[], pot: number) =>
+  machineRoute(map, pot);
+export function validateSetup(input: Setup, map: readonly FieldMapRow[]) {
   if (
     !input || !input.name?.trim() || input.name.length > 120 ||
     !["calibration", "controlled"].includes(input.mode) ||
@@ -101,7 +91,7 @@ export function validateSetup(input: Setup) {
   ) throw Error("Choose an experiment name, soil curve and pots.");
   const seen = new Set<number>();
   for (const p of input.pots) {
-    route(p.pot);
+    route(map, p.pot);
     if (
       seen.has(p.pot) || !p.group?.trim() || p.group.length > 80 ||
       !(p.target === null ||

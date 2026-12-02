@@ -142,13 +142,19 @@
     "research-portal/src/RheeDiscovery.tsx": {
       "scheduleVisiblePolling": 2,
       "setInterval": 0,
-      "cadence": "Rhee Autopair status every 10 s on visible home or every 5 s in the read-only setup. Only one view is mounted.",
+      "cadence": "AutoPair status every 10 s per system tile on visible Home or every 5 s in the read-only setup.",
       "edge": true
     },
     "research-portal/src/ExperimentBuilder.tsx": {
       "scheduleVisiblePolling": 0,
       "setInterval": 0,
-      "cadence": "A sequential 4 s timeout refreshes Rhee Autopair status while the open builder has a running or installing setup.",
+      "cadence": "A sequential 4 s timeout refreshes AutoPair status for the open setup.",
+      "edge": true
+    },
+    "research-portal/src/LiveSensorTraces.tsx": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "Calibration graph every 15 s while a setup with live traces is visible.",
       "edge": true
     }
   }

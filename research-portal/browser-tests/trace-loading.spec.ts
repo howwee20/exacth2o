@@ -18,7 +18,8 @@ test('active traces are prepared on Home and appear before watering history', as
   const writes: string[] = [];
   await page.route('https://*.supabase.co/**', async route => {
     const url = new URL(route.request().url());
-    if (route.request().method() === 'POST' && !url.pathname.includes('/rpc/') && !url.pathname.endsWith('/website-analytics')) writes.push(url.pathname);
+    const statusRead = url.pathname.endsWith('/rhee-discovery') && route.request().postDataJSON()?.action === 'status';
+    if (route.request().method() === 'POST' && !statusRead && !url.pathname.includes('/rpc/') && !url.pathname.endsWith('/website-analytics')) writes.push(url.pathname);
     let data: unknown = [];
     if (url.pathname === '/auth/v1/user') data = user;
     else if (url.pathname.endsWith('/portal_access')) data = [{ project_id: project, role: 'admin', access_scope: 'project', email: user.email, created_at: iso(-86_400_000) }];
