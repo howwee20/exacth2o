@@ -9,7 +9,7 @@
   --portal-accent: #7cbf9e;
   --portal-mist: #e8e3d8;
   --portal-rule: rgba(14, 26, 20, 0.15);
-  --portal-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --portal-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --portal-serif: var(--portal-sans);
   /* Numbers align through tabular figures; the interface uses one family. */
   --portal-mono: var(--portal-sans);

@@ -1,7 +1,7 @@
 import type { PortalExperiment } from "../experimentRegistry";
 import { PortalHomeButton } from "../product/PortalHomeButton";
 import { AlertTriangle } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { controllerPresence } from "../settingsPresentation";
 import { advanceCurrentBootUptime, reconstructCurrentBootUptime, restartOutagePresentation } from "../healthUptime";
 import { healthBoolean, healthDateWithAge, healthNumber, healthRecord, healthString, healthTimestampMs } from "../healthValues";
@@ -9,12 +9,11 @@ import { sumKnownCounts } from "../portalData";
 import { formatHealthNumber, runtimeStateIsFresh } from "../portalFormat";
 import { type DeviceHealthSnapshot, type DeviceRuntimeState } from "../portalTypes";
 import { HealthLineChart } from "./HealthLineChart";
+import { Card, Stat } from "./HealthParts";
 import "./health.css";
 import { currentHealthObservation, currentUptimeSeconds, healthChartPoint, healthHistoryRecords, healthOwnerValue, healthRecentRecords, mergeHealthObservation, monitoringGaps, restartEvents } from "./healthHistory";
 
 import { pairingReport } from "./pairingReport";
-
-type Tone = "ok" | "warning" | "bad" | "unknown";
 
 /** 66 d 9 h, 5 h 12 m or 12 m. */
 function spanText(secondsValue: number | null) {
@@ -23,21 +22,6 @@ function spanText(secondsValue: number | null) {
   if (days) return `${days} d ${hours} h`;
   if (hours) return `${hours} h ${minutes % 60} m`;
   return `${minutes} m`;
-}
-
-function Stat({ label, value, note, tone }: { label: string; value: string; note: string; tone: Tone }) {
-  return <div className="sh-stat">
-    <span>{label}</span>
-    <strong>{value}</strong>
-    <small className={`is-${tone}`}><i aria-hidden="true" />{note}</small>
-  </div>;
-}
-
-function Card({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="sh-card">
-    <div className="sh-card-head"><h2>{title}</h2></div>
-    {children}
-  </section>;
 }
 
 export function SystemHealthView({

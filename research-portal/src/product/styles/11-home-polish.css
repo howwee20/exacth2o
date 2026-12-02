@@ -233,6 +233,14 @@
   .px-shell .px-machine-home { width: min(calc(960px + 80px), 100%); padding-inline: 40px; }
 }
 .px-system-tile-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+/* Administrators can swap the list for a graph of systems, people and experiments. The graph takes a wider page,
+   set here so the page is already that wide before the graph itself has loaded. */
+.px-shell .px-machine-home.is-wide { width: min(1320px, 100%); }
+.px-home-view { display: flex; justify-content: flex-end; }
+.px-home-view .chart-view-toggle { background: var(--px-paper-2); border-radius: 7px; padding: 3px; }
+.px-home-view .chart-view-toggle button { min-height: 32px; border-radius: 5px; font: 500 13px/1.3 var(--px-sans); color: var(--px-muted); }
+.px-home-view .chart-view-toggle button.is-selected { color: var(--px-water); background: #fff; box-shadow: 0 1px 3px #0e1a1414; }
+
 
 /* Each card is a thin slab: lit along its top edge, a shade darker along its bottom edge, resting on a short shadow. */
 .px-machine-tree { min-width: 0; }

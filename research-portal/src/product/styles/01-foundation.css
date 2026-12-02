@@ -24,7 +24,7 @@
   --px-red-soft: #fbeceb;
   --px-red-line: rgba(143, 36, 36, 0.24);
   --px-action: #2456d6;
-  --px-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  --px-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
   --px-serif: var(--px-sans);
   --px-mono: var(--px-sans);
   --px-radius: 8px;

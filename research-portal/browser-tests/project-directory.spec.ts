@@ -91,7 +91,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
       } else if (url.pathname === '/rest/v1/commissioning_sessions') {
         data = url.searchParams.has('active') ? null : [];
       } else if (url.pathname === '/rest/v1/rpc/portal_team_snapshot') {
-        data = {members:[],invites:[]};
+        const requested = route.request().postDataJSON()?.requested_project_id;
+        data = {members:[{email:account.email,role:'admin',access_scope:'project'},
+          ...(requested === mainProject ? [{email:'pan@example.invalid',role:'researcher',access_scope:'project'}] : [])],invites:[]};
       } else if (url.pathname === '/rest/v1/notification_preferences') {
         data = [{channel:'email',enabled:true,destination:email,event_types:['operation_failed']}];
       } else if (url.pathname === '/rest/v1/rpc/set_notification_preference') {
@@ -178,6 +180,43 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(administration.getByText('Autopair', { exact: true })).toHaveCount(0);
     await administration.locator('summary').click();
     await page.screenshot({ path: test.info().outputPath('machine-home-desktop.png'), fullPage: true });
+    // An administrator can swap the list for a graph of systems, people and experiments, and arrange it by hand.
+    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    const graph = page.getByRole('region', { name: 'Systems, people and experiments' });
+    await expect(graph.getByRole('button', { name: /^System Rhee Lab/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system$/ })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
+    const dot = graph.getByRole('button', { name: /^System Rhee Lab/ });
+    const before = await dot.boundingBox();
+    const grab = { x: before!.x + before!.width / 2, y: before!.y + before!.height / 2 };
+    await page.mouse.move(grab.x, grab.y); await page.mouse.down(); await page.mouse.move(grab.x + 160, grab.y + 120, { steps: 6 }); await page.mouse.up();
+    const after = await dot.boundingBox();
+    expect(Math.abs(after!.x - before!.x - 160)).toBeLessThan(6);
+    expect(Math.abs(after!.y - before!.y - 120)).toBeLessThan(6);
+    await page.reload();
+    await expect(graph.getByRole('button', { name: /^System Rhee Lab/ })).toBeVisible();
+    await expect.poll(async () => Math.abs((await graph.getByRole('button', { name: /^System Rhee Lab/ }).boundingBox())!.x - after!.x)).toBeLessThan(4);
+    await graph.getByRole('button', { name: 'Reset layout' }).click();
+    await graph.getByRole('button', { name: /^System Rhee Lab/ }).click();
+    // The selected dot opens its file: what it is and everything it is linked to.
+    const file = graph.getByRole('complementary', { name: 'System Rhee Lab' });
+    await expect(file.getByRole('button', { name: 'pan@example.invalid', exact: true })).toBeVisible();
+    await expect(file.getByText('Researcher', { exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('home-graph-selected-desktop.png') });
+    // Zoom keeps the drawing sharp because it is redrawn, not stretched.
+    const fitted = parseInt(await graph.getByLabel('Zoom level').innerText(), 10);
+    await graph.getByRole('button', { name: 'Zoom in' }).click();
+    await graph.getByRole('button', { name: 'Zoom in' }).click();
+    await expect.poll(async () => parseInt(await graph.getByLabel('Zoom level').innerText(), 10) / fitted).toBeGreaterThan(1.6);
+    await page.screenshot({ path: test.info().outputPath('home-graph-zoomed-desktop.png') });
+    await graph.getByRole('button', { name: 'Fit to view' }).click();
+    await expect(graph.getByLabel('Zoom level')).toHaveText(`${fitted}%`);
+    await page.getByRole('button', { name: 'List', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true })).toBeVisible();
     const rheeCreation = page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true });
     const testbedCreation = page.getByRole('link', { name: 'New experiment on Four-pot testbed', exact: true });
     await expect(rheeCreation).toHaveAttribute('href', /view=new-experiment/);
@@ -202,7 +241,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await physical16.click();
     await expect(page.getByRole('button', { name: 'Create experiment', exact: true })).toBeEnabled();
     await physicalMap.getByRole('button', { name: /^Pot 1,/ }).click();
-    const selected1 = selected.getByRole('button', { name: 'Remove Pot 1', exact: true });
+    const selected1 = selected.getByRole('button', { name: 'Remove Pot 1, Control', exact: true });
     await expect(selected1).toContainText('Autopair needed');
     await expect(page.getByRole('button', { name: 'Review Autopair', exact: true })).toBeVisible();
     await selected1.click();
@@ -212,7 +251,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     const physical86 = physicalMap.getByRole('button', { name: /^Pot 86,/ });
     await physical86.click();
     await expect(physical86).toHaveAttribute('aria-pressed', 'true');
-    const selected86 = selected.getByRole('button', { name: 'Remove Pot 86', exact: true });
+    const selected86 = selected.getByRole('button', { name: 'Remove Pot 86, Control', exact: true });
     await selected86.click();
     await expect(physical86).toHaveAttribute('aria-pressed', 'false');
     await physical86.click();
@@ -226,8 +265,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole('radio', { name: 'Drought', exact: true }).check();
     await physical16.click();
-    await expect(selected.getByRole('button', { name: 'Remove Pot 16', exact: true })).toContainText('Drought');
-    await expect(selected.getByRole('button', { name: 'Remove Pot 86', exact: true })).toContainText('Control');
+    await expect(selected.getByRole('button', { name: 'Remove Pot 16, Drought', exact: true })).toContainText('Drought');
+    await expect(selected.getByRole('button', { name: 'Remove Pot 86, Control', exact: true })).toContainText('Control');
     await page.getByRole('checkbox', { name: 'Autopair these pots first', exact: true }).check();
     await page.getByRole('button', { name: 'Autopair, then create', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Autopair', exact: true })).toBeVisible();
@@ -290,6 +329,14 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page).toHaveURL(/view=walker/);
     await expect(page.getByRole('combobox', { name: 'Experiment', exact: true })).toHaveValue('walker-current');
     await expect(page.getByLabel('Walker VWC observation chart')).toBeVisible();
+    // Walker exposes the shared graph views and identifies its moisture-only feed.
+    await page.screenshot({ path: test.info().outputPath('walker-traces-desktop.png'), fullPage: true });
+    await expect(page.getByRole('button', { name: 'Overlay', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Watering', exact: true }).click();
+    await expect(page.getByLabel('Watering activity chart')).toBeVisible();
+    await expect(page.getByText('Walker Pi supplies moisture readings only. Watering history is unavailable for this machine.')).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('walker-watering-desktop.png'), fullPage: true });
+    await page.getByRole('button', { name: 'VWC', exact: true }).click();
     await page.locator('.px-more-actions > summary').click();
     await expect(page.getByRole('button', { name: 'Create experiment on Walker Pi' })).toBeVisible();
     await page.reload();
@@ -298,6 +345,10 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('link', { name: /^Walker Pi system health/ }).click();
     await expect(page.getByRole('heading', { name: 'Walker Pi system health', exact: true })).toBeVisible();
     await expect(page.getByText('98 / 100', { exact: true })).toBeVisible();
+    // Walker's health uses the same four tiles and temperature card as every other system.
+    await expect(page.locator('.sh-stats .sh-stat')).toHaveCount(4);
+    await expect(page.getByRole('heading', { name: 'Temperature', exact: true })).toBeVisible();
+    await page.screenshot({ path: test.info().outputPath('walker-health-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'Home', exact: true }).click();
 
     if (email === 'alamriek@msu.edu') {

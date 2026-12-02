@@ -88,6 +88,7 @@ const AutocalibrateWorkspace = lazyFeature(() => import("./autocalibrate/Autocal
 const ArchiveExperimentDialog = lazyFeature(() => import("./product/ArchiveExperimentDialog").then((module) => ({ default: module.ArchiveExperimentDialog })));
 const BenchCalibration = lazyFeature(() => import("./benchCalibration/BenchCalibration").then(module => ({default: module.BenchCalibration})));
 const ExperimentBuilder = lazyFeature(() => import("./ExperimentBuilder").then((module) => ({ default: module.ExperimentBuilder })));
+const AccessGraph = lazyFeature(() => import("./product/AccessGraph").then((module) => ({ default: module.AccessGraph })));
 const SystemHealthView = lazyFeature(() => import("./health/SystemHealthView").then((module) => ({ default: module.SystemHealthView })));
 const SalesSupportView = lazyFeature(() => import("./support/SalesSupportView").then((module) => ({ default: module.SalesSupportView })));
 const WalkerExperimentView = lazyFeature(() => import("./walker/WalkerExperimentPage").then((module) => ({ default: module.WalkerExperimentPage })));
@@ -182,6 +183,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [experimentCatalog, setExperimentCatalog] = useState<PortalExperiment[]>([]);
   const [experimentBuilderOpen, setExperimentBuilderOpen] = useState(false);
   const [archivingExperiment, setArchivingExperiment] = useState<PortalExperiment | null>(null);
+  const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
   const [editingExperiment, setEditingExperiment] = useState<PortalExperiment | null>(null);
@@ -1428,8 +1430,21 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     : installationState.status === "offline" ? "Offline"
     : installationState.status === "unknown" && installationState.message ? installationState.message
     : "Status unavailable";
+  // Only an administrator has the graph: it names everyone with access to each system.
+  const chooseHomeView = (graph: boolean) => { setHomeGraph(graph); try { localStorage.setItem("exacth2o.homeView", graph ? "graph" : "list"); } catch { /* The choice still applies to this visit. */ } };
+  const homeSwitcher = isAdmin ? <div className="px-home-view"><div className="chart-view-toggle" aria-label="Home view">
+    <button type="button" className={homeGraph ? "" : "is-selected"} aria-pressed={!homeGraph} onClick={() => chooseHomeView(false)}>List</button>
+    <button type="button" className={homeGraph ? "is-selected" : ""} aria-pressed={homeGraph} onClick={() => chooseHomeView(true)}>Graph</button>
+  </div></div> : null;
+  if (isAdmin && homeGraph) {
+    return productShell(<MachineHome tools={adminTools} switcher={homeSwitcher} wide>
+      <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
+        <AccessGraph machines={[...homeProjects, ...(walkerAllowed ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
+      </FeatureBoundary>
+    </MachineHome>);
+  }
   return productShell(
-    <MachineHome tools={adminTools}>
+    <MachineHome tools={adminTools} switcher={homeSwitcher}>
       {homeProjects.map(project => project.id === activeProjectId ? (
         <MachineTile key={project.id} name={project.name} experiments={liveHomeExperiments}
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}

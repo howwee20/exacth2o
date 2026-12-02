@@ -5,7 +5,10 @@ import { loadWalkerLiveStatus } from "./walkerObservationClient";
 import { loadWalkerExperiments } from "./walkerExperimentClient";
 import type { WalkerPortalExperiment } from "./walkerExperiments";
 import { usePageClock } from "./pageClock";
-import { formatSettingsTimestamp } from "./portalFormat";
+import { AlertTriangle } from "lucide-react";
+import { healthDateWithAge } from "./healthValues";
+import { HealthLineChart } from "./health/HealthLineChart";
+import { Card, Stat } from "./health/HealthParts";
 import { MachineTile } from "./product/MachineHome";
 import { PortalHomeButton } from "./product/PortalHomeButton";
 import { loadWalkerTraceSnapshot, rememberWalkerExperiments } from "./walkerTraceCache";
@@ -70,21 +73,33 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
   />;
 }
 
+/** Walker's health on the same page as every other system: four tiles, then the temperature history. */
 export function WalkerHealthView({ onBack }: { onBack: () => void }) {
   const { status, loading, visible, failed } = useWalkerOverview();
   const connection = walkerConnection(status, usePageClock());
-  return <section className="px-page" aria-label="Walker Pi system health">
+  const online = connection.tone === "online";
+  const current = status ? status.current_sensor_count ?? status.evidenced_sensor_count : null;
+  const quiet = status && current != null ? Math.max(0, status.expected_sensor_count - current) : null;
+  const unavailable = !visible || failed;
+  return <section className="system-health-main sh-page" aria-label="Walker Pi system health">
     <PortalHomeButton onClick={onBack} />
+    {unavailable || status?.publisher?.last_error ? <div className="banner error" role="alert">
+      <AlertTriangle size={18} />{unavailable ? "Walker status is unavailable." : status!.publisher.last_error}
+    </div> : null}
     <h1 className="px-title">Walker Pi system health</h1>
-    {loading ? <p role="status">Checking Walker…</p> : null}
-    {!visible || failed ? <p className="px-notice" role="alert">Walker status is unavailable.</p> : null}
-    {status ? <dl className="px-facts px-card px-account-section">
-      <div><dt>Status</dt><dd>{connection.label}</dd></div>
-      <div><dt>Reporting sensors</dt><dd>{status.current_sensor_count ?? status.evidenced_sensor_count} / {status.expected_sensor_count}</dd></div>
-      <div><dt>Last reading</dt><dd>{formatSettingsTimestamp(status.latest_live_reading_at)}</dd></div>
-      <div><dt>Publisher</dt><dd>{status.publisher?.status ?? "Unavailable"}</dd></div>
-      <div><dt>Last successful upload</dt><dd>{formatSettingsTimestamp(status.publisher?.last_success_at)}</dd></div>
-      {status.publisher?.last_error ? <div><dt>Last upload error</dt><dd>{status.publisher.last_error}</dd></div> : null}
-    </dl> : null}
+    <p className="px-subtitle">{loading ? "Checking Walker…" : !status ? "No health report received."
+      : `${online ? "Online. " : connection.tone === "offline" ? "Offline. " : ""}Last report ${healthDateWithAge(status.publisher?.last_success_at)}.`}</p>
+    <div className="sh-stats">
+      <Stat label="Controller" value={status ? connection.label : "Not synced"}
+        note={status?.publisher?.status ? `Publisher ${status.publisher.status}` : "Not synced"} tone={!status ? "unknown" : online ? "ok" : "warning"} />
+      <Stat label="Sensors" value={!status || current == null ? "Not synced" : `${current} / ${status.expected_sensor_count}`}
+        note={!online ? "at last report" : quiet == null ? "Not synced" : quiet > 0 ? `${quiet} not reporting` : "All reporting"}
+        tone={!online || quiet == null ? "unknown" : quiet > 0 ? "warning" : "ok"} />
+      <Stat label="Temperature" value="Not synced" note="Power not reported" tone="unknown" />
+      <Stat label="Network" value="Not synced" note="Speed not reported" tone="unknown" />
+    </div>
+    <Card title="Temperature">
+      <HealthLineChart label="Temperature" unit=" °C" digits={1} points={[]} />
+    </Card>
   </section>;
 }

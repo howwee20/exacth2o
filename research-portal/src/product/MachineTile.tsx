@@ -77,8 +77,9 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
   </div>;
 }
 
-export function MachineHome({ children, tools }: { children: ReactNode; tools?: ReactNode }) {
-  return <section className="px-home px-machine-home" aria-label="Your systems">
+export function MachineHome({ children, tools, switcher, wide = false }: { children: ReactNode; tools?: ReactNode; /** Shown above the systems, for a choice of view. */ switcher?: ReactNode; wide?: boolean }) {
+  return <section className={`px-home px-machine-home ${wide ? "is-wide" : ""}`} aria-label="Your systems">
+    {switcher}
     <div className="px-system-tile-grid">{children}</div>
     {tools ? <details className="px-tools px-home-administration">
       <summary>Administration <ChevronDown size={15} aria-hidden="true" /></summary>
