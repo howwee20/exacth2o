@@ -1,7 +1,5 @@
 import { parsePortalRole } from "./portalAccess";
 
-const rheeProjectId = "22222222-2222-4222-8222-222222222222";
-
 export type PortalAccessRow = {
   project_id: string;
   role: string;
@@ -12,8 +10,8 @@ export type PortalAccessRow = {
 
 export type PortalProjectSummary = { id: string; name: string };
 
-export function portalSystemName(projectId: string, projectName?: string | null) {
-  if (projectId === rheeProjectId) return "Rhee Lab";
+// Every system's name is its project's name; no system is named in code.
+export function portalSystemName(_projectId: string, projectName?: string | null) {
   return projectName?.trim() || "System";
 }
 
@@ -24,7 +22,7 @@ export function projectDirectoryIds(rows: readonly PortalAccessRow[]) {
 }
 
 export function needsProjectDirectory(projectIds: readonly string[]) {
-  return projectIds.some(id => id !== rheeProjectId);
+  return projectIds.length > 0;
 }
 
 /** Ignore rows outside this user's project-scoped portal memberships. */

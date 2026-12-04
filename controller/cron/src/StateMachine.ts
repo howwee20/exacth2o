@@ -68,6 +68,19 @@ class StateMachine {
       () => this.valveService.closeAllValves(),
       Number(process.env.MANUAL_PULSE_MAX_MILLISECONDS || 60_000),
       Number(process.env.MANUAL_PULSE_MAX_COMMAND_VALVE_MILLISECONDS || 120_000),
+      {
+        onClosed: (request) => {
+          if (this.openValvePairId !== `manual:${request.pulseId}`) return
+          this.openValvePairId = null
+          this.lastValveClosedAt = Date.now()
+          void this.wakeNextValveWaiter()
+        },
+        // The output stays owned, so nothing else opens and the watchdog sees it past its deadline.
+        onCloseFailed: (request, error) => {
+          this.openValvePairId = `manual:${request.pulseId}`
+          this.arbiter.recordFault(`timed pulse ${request.pulseId} close unconfirmed: ${error instanceof Error ? error.message : String(error)}`, 'close_failed')
+        },
+      },
     )
     this.arbiter = new ValveArbiter(
       monotonicMs,
@@ -114,7 +127,13 @@ class StateMachine {
 
     // A previous process may have died while a manual pulse was active. Close
     // that valve before loading pairings or entering RUNNING state.
-    await this.manualPulseManager.recover()
+    try {
+      await this.manualPulseManager.recover()
+    } catch (error) {
+      // Still open as far as anyone knows. Keep sensing and keep retrying the close; the recorded
+      // fault stops every new opening and the watchdog can see the output.
+      console.error('A timed pulse left by the previous process did not close', error)
+    }
     await this.manualHoldManager.recover()
     // Give the shared supply the same recovery time after startup close-all as
     // it receives between normal automatic pulses.
@@ -160,7 +179,10 @@ class StateMachine {
     // A hold may be running while the controller is STOPPED. End it before the
     // shared valve lock is reset, so automatic watering cannot open a second valve.
     await this.manualHoldManager.stopAll()
-    this.openValvePairId = null
+    // The same for a timed pulse. One that cannot close keeps the lock.
+    await this.manualPulseManager.closeActive().catch(() => undefined)
+    const unclosed = this.manualPulseManager.unclosedPulseId()
+    this.openValvePairId = unclosed ? `manual:${unclosed}` : null
     this.eventQueueService.setLoadingPairings(true)
     // Ensure we start from a clean slate of pairings to prevent stale entries lingering
     console.log('Clearing existing in-memory pairings before startup/reload...')
@@ -1112,8 +1134,9 @@ class StateMachine {
   /** After an operator confirms every outlet is closed: close all again, then clear faults. */
   async reconcileValveFault(note: string) {
     if (this.manualHoldManager.snapshot().active) throw new Error('A manual hold is still active')
-    if (this.manualPulseManager.hasActivePulse()) throw new Error('A timed pulse is still active')
+    if (this.manualPulseManager.hasActivePulse() && !this.manualPulseManager.unclosedPulseId()) throw new Error('A timed pulse is still active')
     this.valveService.closeAllValves()
+    if (this.manualPulseManager.hasActivePulse()) await this.manualPulseManager.reconcileUnclosed()
     const automatic = this.wateringPulseLedger.activePulse()
     if (automatic) await this.wateringPulseLedger.completeActive(automatic.pairId)
     this.openValvePairId = null

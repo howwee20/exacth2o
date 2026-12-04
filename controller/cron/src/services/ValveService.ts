@@ -1,6 +1,6 @@
-import { Expand13ControllerManager, BoardConfig } from '../controllers/Expand13Manager'
-import { Expand13Controller } from '../controllers/Expand13Controller'
+import type { Expand13ControllerManager, BoardConfig } from '../controllers/Expand13Manager'
 import { ApiService } from './ApiService'
+import { GpioRelayBackend, gpioRelayFromEnv } from './GpioRelayBackend'
 import { API_ENDPOINTS, VALVE_CONFIGURATION } from '../config/constants'
 
 /**
@@ -11,10 +11,24 @@ export class ValveService {
   private pinStates: Map<number, boolean> = new Map()
   private valveBoardConfigs: BoardConfig[] = []
 
-  constructor(private apiService: ApiService) {}
+  // Set on a machine whose valves are wired to the GPIO relay agent instead of relay boards.
+  constructor(private apiService: ApiService, private relay: GpioRelayBackend | null = gpioRelayFromEnv()) {}
 
   async setupValveConfigs(): Promise<void> {
     let valveNumber = 1
+
+    if (this.relay) {
+      this.relay.closeAll()
+      for (let channel = 1; channel <= this.relay.channels; ++channel) {
+        await this.apiService.postData(API_ENDPOINTS.VALVES, {
+          "name": `valve-${channel}`,
+          "description": `valve #${channel} on the GPIO relays`,
+          "address": `${channel}`,
+          "relayAddress": `0x${this.relay.boardAddress.toString(16)}`,
+        })
+      }
+      return
+    }
 
     for (let boardIndex = 0; boardIndex < this.valveBoardConfigs.length; ++boardIndex) {
       const config = this.valveBoardConfigs[boardIndex]
@@ -40,6 +54,10 @@ export class ValveService {
   }
 
   operateValve(boardAddress: number, column: number, pin: number, state: 'OPEN' | 'CLOSE'): void {
+    if (this.relay) {
+      this.relay.operate(boardAddress, this.calculatePinAddress(column, pin), state)
+      return
+    }
     if (this.valveManager) {
       try {
         console.log(`Operating valve on board ${boardAddress}: [${column}][${pin}] state: ${state}`)
@@ -69,9 +87,12 @@ export class ValveService {
   getValveBoardConfigs(scanForAddresses: boolean = false): BoardConfig[] {
     let valveBoardConfigs: BoardConfig[] = this.valveBoardConfigs
     console.log('Getting valve board configurations')
+    if (this.relay) return [{ address: this.relay.boardAddress }]
 
     if (scanForAddresses) {
-      const addresses = Expand13Controller.scanForAddresses(1)
+      // Loaded here: opening the I2C bus must not be attempted on a machine without relay boards.
+      const { Expand13Controller } = require('../controllers/Expand13Controller')
+      const addresses: number[] = Expand13Controller.scanForAddresses(1)
       console.log('Found addresses:', addresses)
 
       if (addresses.length === 0) {
@@ -97,8 +118,17 @@ export class ValveService {
     }
 
     console.log('Setting board configurations:', boardConfigs)
-    this.valveBoardConfigs = boardConfigs
-    this.valveManager = new Expand13ControllerManager(boardConfigs)
+    if (this.relay) {
+      // The wiring is fixed by this machine's settings, so a saved board list cannot change it.
+      if (boardConfigs.some((board) => board.address !== this.relay!.boardAddress)) {
+        throw new Error('This machine has one GPIO relay board; its address comes from its settings.')
+      }
+      this.valveBoardConfigs = [{ address: this.relay.boardAddress }]
+    } else {
+      const { Expand13ControllerManager: Manager } = require('../controllers/Expand13Manager')
+      this.valveBoardConfigs = boardConfigs
+      this.valveManager = new Manager(boardConfigs)
+    }
 
     console.log('Board configurations set:', boardConfigs)
     if (updateAPI) {
@@ -115,6 +145,10 @@ export class ValveService {
   }
 
   closeAllValves(): void {
+    if (this.relay) {
+      this.relay.closeAll()
+      return
+    }
     if (!this.valveManager) {
       throw new Error('ValveManager is not initialized. Cannot close valves.')
     }

@@ -10,6 +10,18 @@ test('accepts signed sensor data and rejects acknowledgements and foreign addres
   expect(new SoilData('A+0+1+3', 'A').volumetricWaterContent).toBe(0)
 })
 
+test('two-value probes are read only on a machine set up for them', () => {
+  expect(() => new SoilData('1+2519.3+22.1', '1')).toThrow()
+  process.env.SDI12_VALUES_PER_READING = '2'
+  try {
+    expect(new SoilData('1+2519.3+22.1', '1').getParsedData()).toEqual({
+      sensorAddress: '1', volumetricWaterContent: 2519.3, temperature: 22.1, electricalConductivity: null,
+    })
+    expect(() => new SoilData('1+2519.3+22.1+0', '1')).toThrow()
+    expect(() => new SoilData('10012', '1')).toThrow()
+  } finally { delete process.env.SDI12_VALUES_PER_READING }
+})
+
 test('same-board reads wait for completion and recover after failure; other boards can read', async () => {
   const pool = SerialControllerPool.getInstance()
   let finish!: () => void

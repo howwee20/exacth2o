@@ -1,26 +1,18 @@
-import {FIELD_PROJECT_ID, FIELD_DEVICE_ID, fieldPotForValve, normalizedValveKey} from './installation-field-map.mjs';
+import {loadMachine, machinePotForValve} from './machines.mjs';
+import {normalizedValveKey} from './installation-field-map.mjs';
 
-export function isFieldScope(projectId, deviceId) {
-  return projectId === FIELD_PROJECT_ID || deviceId === FIELD_DEVICE_ID;
-}
-export function assertFieldIdentity(projectId, deviceId) {
-  if (isFieldScope(projectId, deviceId) && (projectId !== FIELD_PROJECT_ID || deviceId !== FIELD_DEVICE_ID)) {
-    throw new Error('Field installation identity changed; verify its physical map before operating valves.');
-  }
-}
-export function assertKnownFieldRoute(projectId, deviceId, valveKey) {
-  if (!isFieldScope(projectId, deviceId)) return;
-  assertFieldIdentity(projectId, deviceId);
-  if (!fieldPotForValve(valveKey)) throw new Error('This valve has no confirmed physical pot route.');
-}
 function valveOf(p) {
   const keys = [p.valve_key, p.Valve && `${p.Valve.relayAddress}:${p.Valve.address}`, p.valve && `${p.valve.relayAddress}:${p.valve.address}`].filter(Boolean).map(normalizedValveKey);
   if (!keys.length || keys.some(k => !k || k !== keys[0])) throw new Error('Ambiguous valve identity; review the pairing.');
   return keys[0];
 }
-export function assertFieldCommandsAllowed({projectId, deviceId, commands, pairings, bindings = []}) {
-  if (!isFieldScope(projectId, deviceId)) return;
-  if (commands.every(c => ['update_system_state','delete_pairing'].includes(c.command_type ?? c.commandType))) return;
+
+/**
+ * The same rules on every machine: a valve may be used only when its pot route is confirmed, and
+ * automatic watering on a hand-corrected route waits until its sensor is confirmed on that valve.
+ * Stop/close and sensing-only changes are never blocked.
+ */
+export function assertMachineRoutes({map, commands, pairings, bindings = []}) {
   const byName = new Map();
   for (const p of pairings) {
     const name = String(p.name).toLowerCase();
@@ -33,24 +25,24 @@ export function assertFieldCommandsAllowed({projectId, deviceId, commands, pairi
     return p;
   };
   const check = (key, p, enabling) => {
-    assertKnownFieldRoute(projectId, deviceId, key);
-    const pot = fieldPotForValve(key)?.pot;
-    if (enabling && [83,84,86,96,97,98,99,100].includes(pot)) {
-      const sensor = p.sensor_key ?? (p.Sensor && `${p.Sensor.boardSerialId}:${p.Sensor.address}`);
-      if (!bindings.some(b => b.sensor_key === sensor && normalizedValveKey(b.valve_key) === normalizedValveKey(key) && ['researcher_confirmed','delivery_verified'].includes(b.physical_status))) {
+    const row = machinePotForValve(map, key);
+    if (!row || row.status === 'unresolved') throw new Error('This valve has no confirmed physical pot route.');
+    if (enabling && row.requiresBinding) {
+      const sensor = p?.sensor_key ?? (p?.Sensor && `${p.Sensor.boardSerialId}:${p.Sensor.address}`);
+      if (!bindings.some(b => b.sensor_key === sensor && normalizedValveKey(b.valve_key) === normalizedValveKey(key) && ['researcher_confirmed', 'delivery_verified'].includes(b.physical_status))) {
         throw new Error('Confirm this sensor and corrected valve destination before enabling automatic watering.');
       }
     }
   };
   for (const c of commands) {
     const type = c.command_type ?? c.commandType, p = c.payload ?? {};
-    // Stop/close and sensing-only changes must remain available.
     if (type === 'update_system_state' || type === 'delete_pairing') continue;
     if (type === 'manual_water') {
       for (const name of p.pairing_names ?? []) check(valveOf(pairing(name)), pairing(name), false);
+      for (const key of p.valve_keys ?? []) check(key, null, false);
     } else if (type === 'create_pairing') {
       check(p.valve_key, p, true);
-    } else if (['update_pairing','bulk_update_pairings'].includes(type)) {
+    } else if (['update_pairing', 'bulk_update_pairings'].includes(type)) {
       if (p.disable_watering === true || !('target_vwc' in p || 'open_time_seconds' in p || p.disable_watering === false)) continue;
       for (const name of p.pairing_names ?? [p.pairing_name]) check(valveOf(pairing(name)), pairing(name), true);
     } else if (type === 'restore_pairing_settings') {
@@ -68,12 +60,14 @@ export function assertFieldCommandsAllowed({projectId, deviceId, commands, pairi
     }
   }
 }
+
 export async function checkFieldCommands(admin, projectId, deviceId, commands) {
-  if (!isFieldScope(projectId, deviceId)) return;
+  const machine = await loadMachine(admin, projectId, deviceId);
+  if (!machine.registered || commands.every(c => ['update_system_state', 'delete_pairing'].includes(c.command_type ?? c.commandType))) return;
   const [config, bindings] = await Promise.all([
     admin.from('device_config_state').select('pairings').eq('project_id', projectId).eq('device_id', deviceId).maybeSingle(),
     admin.from('hardware_bindings').select('sensor_key,valve_key,physical_status').eq('project_id', projectId).eq('device_id', deviceId).is('retired_at', null),
   ]);
   if (config.error || bindings.error || !Array.isArray(config.data?.pairings)) throw new Error('The physical route configuration could not be verified.');
-  assertFieldCommandsAllowed({projectId,deviceId,commands,pairings:config.data.pairings,bindings:bindings.data ?? []});
+  assertMachineRoutes({map: machine.map, commands, pairings: config.data.pairings, bindings: bindings.data ?? []});
 }

@@ -5,6 +5,7 @@ import { AlertTriangle,ArrowRight,Loader2,Mail,ShieldCheck } from "lucide-react"
 import { type ReactNode,useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { ChamberControlView,ChamberHealthView,GasMixerResearcherHome,GasMixerResearcherView } from "./ChamberControlView";
 import { WalkerHealthView,WalkerMachineTile } from "./WalkerObservationView";
+import { walkerProjectId } from "./walkerObservation";
 import { WebsiteAnalyticsTile } from "./WebsiteAnalyticsTile";
 import exactH2OLogo from "./assets/exacth2o-logo.jpeg";
 import { AuthScreen } from "./auth/AuthScreen";
@@ -882,7 +883,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       experiments={availableExperiments}
       experimentsUnavailable={Boolean(experimentCatalogError)}
       refreshExperiments={loadExperimentCatalog}
-      refreshInventory={loadDeviceSyncState}
+      refreshInventory={async () => { await Promise.all([loadDeviceSyncState(), refresh({ incremental: true })]); }}
       inventoryUpdatedAt={configState?.updated_at ?? null}
       config={configState?.project_id === activeProjectId && configState.device_id === activeDeviceId ? configState : null}
       experiment={newExperimentPage ? null : editingExperiment}
@@ -1508,6 +1509,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
   const liveHomeExperiments=availableExperiments.filter(e=>e.status!=="archived" && !experimentIsCompleted(e,clockNowMs));
   const directory = portalAccess.projectDirectory ?? [];
+  // Walker is an ordinary system once its people are in its project. Until then it keeps its recording pages.
+  const walkerShared = directory.some(project => project.id === walkerProjectId) || activeProjectId === walkerProjectId;
   const homeProjects = directory.some(project => project.id === activeProjectId)
     ? directory
     : [{ id: activeProjectId, name: portalSystemName(activeProjectId, portalAccess.projectName) }, ...directory];
@@ -1524,7 +1527,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (isAdmin && homeGraph) {
     return productShell(<MachineHome tools={adminTools} switcher={homeSwitcher} wide>
       <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
-        <AccessGraph machines={[...homeProjects, ...(walkerAllowed ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
+        <AccessGraph machines={[...homeProjects, ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
       </FeatureBoundary>
     </MachineHome>);
   }
@@ -1540,7 +1543,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       ) : (
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />
       ))}
-      {walkerAllowed ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
+      {walkerAllowed && !walkerShared ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
       {showChamberTile && (isAdmin || portalAccess.gasMixerAllowed) ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
     </MachineHome>,
   );

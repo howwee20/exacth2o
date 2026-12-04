@@ -19,6 +19,6 @@ export function WalkerExport({ study, report, inventory, nowMs, initialNames, in
   const loadPlanRecord = useCallback(async (): Promise<RecordItem[]> => walkerRecordItems(study, await loadWalkerHistory(study.id)), [study]);
   // Walker reports no controller watering state, so the export says unavailable rather than "Off".
   return <ExperimentExport experiment={report} pairings={inventory} loadPlanRecord={loadPlanRecord} readings={noReadings} controllerUnavailable
-    projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
+    walkerArchive projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
     initialNames={initialNames} initialWindow={initialWindow} onClose={onClose} />;
 }

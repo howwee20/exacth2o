@@ -3,7 +3,7 @@ import { vwcText } from "../readingQuality";
 import type { TargetGeometry } from '../product/TargetControl';
 import { timeTicks, timeZoneLabel } from "../timeAxis";
 import { Loader2 } from "lucide-react";
-import { type KeyboardEvent, memo, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, memo, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { healthNumber } from "../healthValues";
 import { formatDuration, formatMeasurementTime } from "../measurementFreshness";
 import { plantGroupLabel, treatmentLabel } from "../portalPresentation";
@@ -56,8 +56,12 @@ type SensorCanvasChartProps = {
   onChartMoment?: (timestampMs: number) => void;
   /** Smallest height the full chart draws at; several stacked graphs ask for less. */
   minHeight?: number;
-  measurement?: { axis: string; unit: string };
-  timeline?: {id:string; at:number; end?:number; label:string; note?:boolean}[];
+  /** fromZero: values are changes from a baseline, so the axis sits on zero. */
+  measurement?: { axis: string; unit: string; fromZero?: boolean };
+  /** A valve opening carries its pot and, once matched, that pot's color. */
+  timeline?: {id:string; at:number; end?:number; label:string; note?:boolean; pot?:number; color?:string}[];
+  /** Traces drawn thin behind the rest, e.g. sensors not matched to a pot yet. */
+  quietNames?: Set<string>;
   onSelectMoment?: (id:string) => void;
 };
 
@@ -74,7 +78,7 @@ function SensorCanvasChartComponent({
   targetLines = noTargetLines,
   describeTarget,
   headerSpace = 0,
-  targetLayer, extraTargetValues = noExtraValues, freezeScale = false, affectedNames, onChartMoment, minHeight = 360, measurement, timeline, onSelectMoment,
+  targetLayer, extraTargetValues = noExtraValues, freezeScale = false, affectedNames, onChartMoment, minHeight = 360, measurement, timeline, quietNames, onSelectMoment,
 }: SensorCanvasChartProps) {
   const [geometry, setGeometry] = useState<ChartBounds | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -171,7 +175,7 @@ function SensorCanvasChartComponent({
 
       const frozen = frozenDomainRef.current;
       const bounds = chartBounds(visibleSeries, width, height, xDomain, targetValues, compact, headerSpace,
-        frozen ? { yMin: frozen.yMin, yMax: frozen.yMax, ySpan: frozen.ySpan, yTicks: frozen.yTicks } : null, !!measurement);
+        frozen ? { yMin: frozen.yMin, yMax: frozen.yMax, ySpan: frozen.ySpan, yTicks: frozen.yTicks } : null, !!measurement, !!measurement?.fromZero);
       boundsRef.current = bounds;
       setGeometry(bounds);
       const { margin, plotWidth, plotHeight, minX, maxX, spanX, xScale, yScale, yTicks } = bounds;
@@ -258,8 +262,11 @@ function SensorCanvasChartComponent({
       const isFocusedComparison = visiblePotLineCount > 1 && visiblePotLineCount <= 6;
       const buckets = Math.max(40, Math.round(plotWidth));
 
-      for (const item of visibleSeries) {
+      // Quiet traces first, so a matched one is never drawn under them.
+      const ordered = quietNames ? [...visibleSeries].sort((a, b) => Number(quietNames.has(b.name)) - Number(quietNames.has(a.name))) : visibleSeries;
+      for (const item of ordered) {
         const selected = selectedName === item.name;
+        const quiet = !selected && !!quietNames?.has(item.name);
         const isSummary = item.kind === "group";
         // QC emphasis is only computed in the QC view; it never runs on every draw.
         const isQcWarning = viewMode === "qc" && (() => {
@@ -269,6 +276,7 @@ function SensorCanvasChartComponent({
         context.globalAlpha =
           affectedNames?.size && !affectedNames.has(item.name) ? 0.16 :
           selected ? 1 :
+          quiet ? 0.55 :
           isSummary ? (viewMode === "individual" ? 0.85 : 0.95) :
           viewMode === "group" ? 0.2 :
           viewMode === "qc" ? (isQcWarning ? 0.9 : 0.12) :
@@ -279,6 +287,8 @@ function SensorCanvasChartComponent({
         context.fillStyle = item.color;
         context.lineWidth =
           selected ? (isFocusedComparison ? 3.2 : 2.4) :
+          quiet ? 1.1 :
+          quietNames ? 2.4 :
           isSummary ? 3.2 :
           viewMode === "qc" && isQcWarning ? 2.8 :
           isFocusedComparison ? 2.25 :
@@ -339,7 +349,7 @@ function SensorCanvasChartComponent({
           context.arc(
             xScale(latest.timestampMs),
             yScale(latest.value),
-            selected || isSummary ? 4 : compact ? 2.2 : 2.8,
+            selected || isSummary ? 4 : quiet ? 1.6 : compact ? 2.2 : 2.8,
             0,
             Math.PI * 2,
           );
@@ -397,7 +407,7 @@ function SensorCanvasChartComponent({
       window.removeEventListener("resize", scheduleDraw);
       window.cancelAnimationFrame(animationFrame);
     };
-  }, [affectedNames, compact, measurement, freezeScale, gapBySeries, headerSpace, minHeight, selectedName, targetLines, targetValues, viewMode, visibleSeries, wateringMarkers, xDomain]);
+  }, [affectedNames, compact, measurement, freezeScale, gapBySeries, headerSpace, minHeight, quietNames, selectedName, targetLines, targetValues, viewMode, visibleSeries, wateringMarkers, xDomain]);
 
   function plotPosition(clientX: number, clientY: number) {
     const canvas = canvasRef.current;
@@ -605,9 +615,9 @@ function SensorCanvasChartComponent({
         aria-hidden={compact ? undefined : true}
       />
       {geometry && timeline?.filter(m => m.at >= geometry.minX && m.at <= geometry.maxX).map(m => (
-        <button type="button" key={m.id} className={"trace-time-mark"+(m.note ? " is-note" : "")}
-          style={{left:geometry.xScale(m.at),top:geometry.margin.top,height:geometry.plotHeight,
-            width:Math.max(2,geometry.xScale(Math.min(m.end ?? m.at, geometry.maxX))-geometry.xScale(m.at))}}
+        <button type="button" key={m.id} className={"trace-time-mark"+(m.note ? " is-note" : m.pot ? " is-opening" : "")} data-pot={m.pot}
+          style={{...(m.color ? {"--mark-color":m.color} : {}), "--mark-base":geometry.plotHeight-(geometry.yScale(Math.max(0,geometry.yMin))-geometry.margin.top)+"px", left:geometry.xScale(m.at),top:geometry.margin.top,height:geometry.plotHeight,
+            width:Math.max(2,geometry.xScale(Math.min(m.end ?? m.at, geometry.maxX))-geometry.xScale(m.at))} as CSSProperties}
           aria-label={m.label} title={m.label} onClick={() => onSelectMoment?.(m.id)} />
       ))}
       {!compact && geometry && targetLayer ? <div className="px-target-layer">
@@ -615,12 +625,13 @@ function SensorCanvasChartComponent({
           left: geometry.margin.left, right: geometry.margin.left + geometry.plotWidth, pixelsPerPercent: geometry.plotHeight / geometry.ySpan,
           low: Math.ceil(geometry.yMin), high: Math.floor(geometry.yMax) })}
       </div> : null}
-      {!compact && (hasTreatments || hasGaps || (!targetLayer && targetLines.length > 0)) ? (
+      {!compact && (hasTreatments || hasGaps || timeline?.some((m) => m.pot) || (!targetLayer && targetLines.length > 0)) ? (
         <div className="chart-key" aria-hidden="true">
           {targetLayer ? null : targetLines.map((line) => <span key={`${line.label}-${line.value}`} style={{ color: targetColors[line.tone] }}><i className="is-dashed" />{line.label}</span>)}
           {hasTreatments ? <span><i className="is-solid" />Control</span> : null}
           {hasTreatments ? <span><i className="is-dashed" />Drought</span> : null}
-          {hasGaps ? <span><i className={sensorTraces ? "is-dashed" : "is-break"} />{sensorTraces ? "Dashed = gap between readings" : "Line break = no readings"}</span> : null}
+          {timeline?.some((m) => m.pot) ? <span><i className="is-opening" />Irrigation</span> : null}
+          {hasGaps ? <span><i className={sensorTraces ? "is-dashed is-gap" : "is-break"} />{sensorTraces ? "Dashed = gap between readings" : "Line break = no readings"}</span> : null}
         </div>
       ) : null}
       {wateringEvents.length ? (
@@ -703,7 +714,7 @@ function SensorCanvasChartComponent({
             }}
           >
             <strong>
-              {tooltip.seriesKind === "sensor" ? tooltip.seriesName : tooltip.seriesKind === "pot"
+              {tooltip.seriesKind === "sensor" ? (tooltip.potNumber ? `Pot ${tooltip.potNumber} · ` : "") + tooltip.seriesName : tooltip.seriesKind === "pot"
                 ? `Pot ${tooltip.potNumber}`
                 : `${plantGroupLabel(tooltip.plantGroup)} ${treatmentLabel(tooltip.treatment)}`}
             </strong>

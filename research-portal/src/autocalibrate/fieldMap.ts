@@ -1,16 +1,13 @@
-import {FIELD_MAP, fieldValveBlockReason, isFieldInstallation, type FieldMapRow} from '../../../supabase/functions/_shared/installation-field-map.mjs';
+import {type FieldMapRow} from '../../../supabase/functions/_shared/installation-field-map.mjs';
 import {machinePotForValve, machineValveBlockReason} from '../../../supabase/functions/_shared/machines.mjs';
 import type {PairingRow} from '../types';
 import type {PotAvailability} from './selection';
 import {parseValveKey} from './workspaceContext';
 
-export {FIELD_MAP, type FieldMapRow};
+export {type FieldMapRow};
 
-// Rhee's map ships with the portal. Every other system's map is loaded from its own record
-// (see useSystemMachine) and passed to the helpers below, which only ever use the map they are given.
-export function installationFieldMap(projectId: string, deviceId: string): readonly FieldMapRow[] | null {
-  return isFieldInstallation(projectId, deviceId) ? FIELD_MAP : null;
-}
+// Every system's map is loaded from its own record (see useSystemMachine) and passed to the
+// helpers below, which only ever use the map they are given.
 
 /** The highest physical pot number on this system. Systems without a map keep the 100-pot bench. */
 export function potCount(map: readonly FieldMapRow[] | null): number {
@@ -51,8 +48,7 @@ export function physicalPotRows(
 export function fieldSelectionBlockReason(pairings: readonly Pick<PairingRow, 'valve_key'>[], map: readonly FieldMapRow[] | null): string | null {
   if (!map) return null;
   for (const pairing of pairings) {
-    // Rhee keeps its own wording; every other system is judged against its own map.
-    const reason = map === FIELD_MAP ? fieldValveBlockReason(pairing.valve_key) : machineValveBlockReason(map, pairing.valve_key);
+    const reason = machineValveBlockReason(map, pairing.valve_key);
     if (reason) return reason;
   }
   return null;

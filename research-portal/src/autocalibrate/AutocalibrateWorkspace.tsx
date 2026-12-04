@@ -19,7 +19,8 @@ import type { SettingsPlan } from "../settingsSpec";
 import type { PairingRow } from "../types";
 import { CheckStep, PrepareStep } from "./PrepareAndCheck";
 import { PhysicalPotMap } from "./PhysicalPotMap";
-import { fieldSelectionBlockReason, installationFieldMap, physicalPairings, type FieldMapRow } from "./fieldMap";
+import { fieldSelectionBlockReason, physicalPairings, type FieldMapRow } from "./fieldMap";
+import { useSystemMachineState } from "../RheeDiscovery";
 import { formatWhen, potName } from "./present";
 import { RestoreStep } from "./RestorePots";
 import { downloadJson, ReviewStep } from "./ReviewResults";
@@ -102,7 +103,10 @@ export function AutocalibrateWorkspace(props: AutocalibrateWorkspaceProps) {
 function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   const Title = props.headingLevel === 1 ? 'h1' : 'h2';
   const { projectId, deviceId, pairings: controllerPairings, configHash, operator } = props;
-  const fieldMap = useMemo(() => props.fieldMap ?? installationFieldMap(projectId, deviceId), [props.fieldMap, projectId, deviceId]);
+  // The system's own map, read from its record. Until it has been read nothing can be started.
+  const system = useSystemMachineState(projectId, deviceId, !props.fieldMap);
+  const fieldMap = props.fieldMap ?? (system.machine?.map ?? null);
+  const mapPending = !props.fieldMap && !system.loaded;
   const pairings = useMemo(() => physicalPairings(controllerPairings, fieldMap), [controllerPairings, fieldMap]);
   const store = useMemo(() => createCommissioningStore({ projectId, deviceId }), [projectId, deviceId]);
   const readingsPorts = useMemo(() => createSupabasePorts({ projectId, deviceId }), [projectId, deviceId]);
@@ -322,7 +326,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   const queuePlan = useCallback(async (kind: BatchKind, plan: SettingsPlan, extra: Partial<TrackedBatch> = {}, status?: SessionStatus) => {
     if (!configHash) throw new Error("The controller configuration copy is unavailable, so settings cannot be changed right now.");
     const selection = sessionRef.current ? parseRecord(sessionRef.current).selection : [];
-    const scopeError = fieldSelectionBlockReason(selection.map(pot => ({valve_key: pot.valveKey})), fieldMap);
+    const scopeError = mapPending ? 'The valve map is still loading.' : fieldSelectionBlockReason(selection.map(pot => ({valve_key: pot.valveKey})), fieldMap);
     if (scopeError) throw new Error(scopeError);
     const queued = await props.onQueueSettingsPlan(plan, configHash);
     if (!queued) return null;
@@ -332,7 +336,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
     };
     await update((record) => ({ record: withEvent(replaceBatch(record, batch), operator, `Queued: ${plan.summary}.`), ...(status ? { status } : {}) }));
     return batch;
-  }, [configHash, operator, props.onQueueSettingsPlan, update, fieldMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [configHash, operator, props.onQueueSettingsPlan, update, fieldMap, mapPending]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const createSession = async (names: ReadonlySet<string> = selected, confirmedStart = false) => {
     setPreparing(true);
@@ -340,7 +344,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
     try {
       const pots = buildSelectedPots(pairings, names, names === selected ? references : new Set());
       if (pots.length < 2 || pots.some(pot => availability.get(pot.pairingName)?.available !== true)) throw new Error("Choose at least two ready pots.");
-      const scopeError = fieldSelectionBlockReason(pots.map(pot => ({valve_key: pot.valveKey})), fieldMap);
+      const scopeError = mapPending ? 'The valve map is still loading.' : fieldSelectionBlockReason(pots.map(pot => ({valve_key: pot.valveKey})), fieldMap);
       if (scopeError) throw new Error(scopeError);
       const potNames = pots.map((pot) => pot.pairingName);
       const { snapshot, carried } = carryForwardOriginals(snapshotPots(pairings, potNames), recent);

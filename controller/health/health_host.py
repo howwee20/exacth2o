@@ -1,6 +1,7 @@
 """Host, network, container and hardware diagnostics."""
 import os
 import platform
+import re
 import shlex
 import socket
 import shutil
@@ -16,6 +17,8 @@ from health_config import (
     HOST_PROC,
     HOST_SYS,
     I2C_BUS,
+    VALVE_BACKEND,
+    TUNNEL_URL,
     PI_ETH_DEVICE,
     REMOTE_HOST_HEALTH_ENABLED,
 )
@@ -335,6 +338,9 @@ def hardware_health():
 
 
 def i2c_health():
+    if VALVE_BACKEND != "expand13":
+        # No relay boards to scan: the relay service reports its own state.
+        return {"available": False, "ok": None, "error": None, "expected": [], "detected": [], "missing": [], "raw": ""}
     i2cdetect = command_path("i2cdetect")
     if not i2cdetect:
         return {
@@ -430,6 +436,8 @@ def container_health():
 
 
 def sidecar_health():
+    if not HEALTH_SIDECAR_URL:
+        return {"available": False, "source": "health-sidecar", "url": None, "error": "not used on this machine"}
     response = fetch_json(f"{HEALTH_SIDECAR_URL}/snapshot", timeout=2.5)
     if not response.get("ok"):
         return {
@@ -453,8 +461,8 @@ def sidecar_health():
             "speed": data.get("speed"),
             "duplex": data.get("duplex"),
             "linkDetected": bool(data.get("carrier")),
-            "ipv4": "35.8.86.10",
-            "gateway": "35.8.86.1",
+            "ipv4": CONTROLLER_IPV4 or None,
+            "gateway": data.get("gateway"),
             "gatewayPingMs": gateway_ping_ms,
             "gatewayPing": {
                 "available": True,
@@ -536,3 +544,11 @@ def mac_network_health():
         "defaultRoute": default_route,
         "diagnosis": ethernet_diagnosis(ethernet, default_route),
     }
+
+
+def controller_url():
+    """This machine's outside address when it has no fixed one."""
+    if not TUNNEL_URL:
+        return None
+    host = str((fetch_json(TUNNEL_URL, timeout=2).get("data") or {}).get("hostname") or "")
+    return f"https://{host}" if re.fullmatch(r"[a-z0-9-]+\.trycloudflare\.com", host) else None

@@ -1,4 +1,3 @@
-import { walkerDeviceId, walkerProjectId } from "./walkerObservation";
 import type { PortalExperiment } from "./experimentRegistry";
 import { readRecordPages } from "./recordClient";
 import { supabase } from "./supabase";
@@ -11,7 +10,9 @@ import type { SensorReading } from "./types";
  * `endExclusive` lets adjacent time slices partition a range; `receivedSince` reads only rows
  * stored at or after that server time, newest arrival first (an incremental refresh).
  */
-export async function loadExportReadings(input: {projectId:string;deviceId:string;pairingNames:readonly string[];sensorKeys?:readonly string[];startMs:number|null;endMs:number;endExclusive?:boolean;receivedSince?:string;signal?:AbortSignal;onProgress?:(rows:number)=>void;onPage?:(rows:SensorReading[])=>void}) {
+// walkerArchive: Walker's old recording pages, which read Walker's own archive until Walker
+// runs the shared program. Every system in the portal, Walker included after that, reads sensor_readings.
+export async function loadExportReadings(input: {walkerArchive?:boolean;projectId:string;deviceId:string;pairingNames:readonly string[];sensorKeys?:readonly string[];startMs:number|null;endMs:number;endExclusive?:boolean;receivedSince?:string;signal?:AbortSignal;onProgress?:(rows:number)=>void;onPage?:(rows:SensorReading[])=>void}) {
   const readings:SensorReading[]=[];
   if (!input.pairingNames.length) return {readings,truncated:false};
   const pageSize=1000;
@@ -29,7 +30,7 @@ export async function loadExportReadings(input: {projectId:string;deviceId:strin
     if(input.startMs !== null) query=query.gte("device_recorded_at",new Date(input.startMs).toISOString());
     if(input.receivedSince) query=query.gte("server_received_at",input.receivedSince);
     if(before) query=query.or(`${orderColumn}.lt.${before.at},and(${orderColumn}.eq.${before.at},id.lt.${before.id})`);
-    const source = input.projectId === walkerProjectId && input.deviceId === walkerDeviceId
+    const source = input.walkerArchive
       ? supabase.rpc("walker_export_readings", {labels: input.pairingNames, starts_at: input.startMs === null ? null : new Date(input.startMs).toISOString(),
         ends_at: new Date(input.endMs).toISOString(), before_at: before?.at ?? null, before_id: before?.id ?? null})
       : query;

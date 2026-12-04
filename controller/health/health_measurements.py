@@ -1,35 +1,39 @@
 """Read-only measurement, pairing and historical assignment interpretation."""
+import json
+import re
 import time
+from pathlib import Path
 from health_parsing import (
     iso_to_ts,
     parse_int,
 )
 
 
-RESEARCHER_MAP = [
-    (41, "Zone2-Pot41", "D30GQN2D:p", "0x24:41", "standard"),
-    (42, "Zone2-Pot42", "D30GQN2D:q", "0x24:42", "standard"),
-    (43, "Zone2-Pot43", "D30GQN2D:r", "0x24:43", "standard"),
-    (44, "Zone2-Pot44", "D30GQN2D:s", "0x24:44", "standard"),
-    (45, "Zone2-Pot45", "D30GQN2D:o", "0x24:45", "replacement o"),
-    (46, "Zone2-Pot46", "D30GQN2D:u", "0x24:46", "standard"),
-    (47, "Zone2-Pot47", "D30GQN2D:v", "0x24:47", "standard"),
-    (48, "Zone2-Pot48", "D30GQN2D:w", "0x24:48", "standard"),
-    (49, "Zone2-Pot49", "D30GQN2D:x", "0x20:1", "standard"),
-    (50, "Zone2-Pot50", "D30GQN2D:2", "0x20:2", "standard"),
-    (91, "Zone4-Pot91", "D30GQN2E:p", "0x20:44", "standard"),
-    (92, "Zone4-Pot92", "D30GQN2E:q", "0x20:45", "standard"),
-    # Software assignments in revision 08afcbb9 (2026-08-02), also confirmed
-    # by the current controller configuration. This is not physical verification.
-    (93, "Zone4-Pot93", "D30GQN2E:o", "0x20:46", "software assignment updated July 23"),
-    (94, "Zone4-Pot94", "D30GQN2E:s", "0x20:47", "standard"),
-    (95, "Zone4-Pot95", "D30GQN2E:r", "0x20:48", "software assignment updated July 23"),
-    (96, "Zone4-Pot96", "D30GQN2E:u", "0x20:39", "piped from row 86"),
-    (97, "Zone4-Pot97", "D30GQN2E:v", "0x20:40", "piped from row 87"),
-    (98, "Zone4-Pot98", "D30GQN2E:w", "0x20:41", "piped from row 88"),
-    (99, "Zone4-Pot99", "D30GQN2E:x", "0x20:42", "piped from row 89"),
-    (100, "Zone4-Pot100", "D30GQN2E:2", "0x20:43", "piped from row 90"),
-]
+# This machine's fixed pot list, written from machines/<name>.json. A machine without one is
+# judged on the pairings it has now.
+def load_pot_map(path=Path(__file__).resolve().parent / "pot_map.json"):
+    try:
+        rows = json.loads(path.read_text()) or []
+    except FileNotFoundError:
+        rows = []
+    return [(row["pot"], row["name"], row["sensor"], row["valve"], row["note"]) for row in rows]
+
+
+RESEARCHER_MAP = load_pot_map()
+
+
+def pot_number(name):
+    found = re.search(r"pot\s*0*(\d+)\s*$", str(name or ""), re.I)
+    return int(found.group(1)) if found else None
+
+
+def pot_map_for(pairings):
+    if RESEARCHER_MAP or not isinstance(pairings, list):
+        return RESEARCHER_MAP
+    return [
+        (pot_number(pairing.get("name")), pairing.get("name"), pairing_sensor_key(pairing), pairing_valve_key(pairing), "")
+        for pairing in pairings
+    ]
 
 
 def pairing_sensor_key(pairing):
@@ -166,7 +170,7 @@ def validate_researcher_map(pairings, readings_response=None):
     watering_disabled = []
     calibration_warnings = []
     config_warnings = []
-    for physical_pot, software_name, expected_sensor, expected_valve, note in RESEARCHER_MAP:
+    for physical_pot, software_name, expected_sensor, expected_valve, note in pot_map_for(pairings):
         pairing = by_name.get(software_name)
         matched_by_name = pairing is not None
         if pairing is None:
@@ -227,7 +231,7 @@ def validate_researcher_map(pairings, readings_response=None):
         if calibration_warning:
             calibration_warnings.append(f"Pot{physical_pot}: {calibration_warning}")
 
-    inactive_present = [name for name in [f"Zone4-Pot{n}" for n in range(86, 91)] if name in by_name]
+    inactive_present = [name for name in [f"Zone4-Pot{n}" for n in range(86, 91)] if name in by_name] if RESEARCHER_MAP else []
     return {
         "ok": not missing and not wrong and not inactive_present,
         "dataOk": not missing_readings,
@@ -259,7 +263,7 @@ def pairing_display_map(pairings):
         return lookup
     researcher_by_pair = {}
     researcher_by_name = {}
-    for physical_pot, software_name, expected_sensor, expected_valve, _note in RESEARCHER_MAP:
+    for physical_pot, software_name, expected_sensor, expected_valve, _note in pot_map_for(pairings):
         item = {
             "physicalPot": physical_pot,
             "softwarePairing": software_name,

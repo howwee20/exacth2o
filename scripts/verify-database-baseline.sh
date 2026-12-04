@@ -439,6 +439,13 @@ psql "$db_url" \
         raise exception 'Walker generic project membership was not blocked';
       end if;
 
+      begin
+        perform public.walker_join_portal();
+        raise exception 'Walker joined the portal before its controller was running';
+      exception when raise_exception then
+        if sqlerrm <> 'Walker Pi is not running the shared controller yet' then raise; end if;
+      end;
+
       insert into auth.users (
         instance_id,
         id,
@@ -671,6 +678,7 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_recor
 # One pot, one running study: a second claim is refused in the database and names the holder (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/experiment_pot_holds.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_observation_team.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/walker_history_move.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/study_owner_links.sql" >/dev/null
 # Portal notes, bench layouts, comparisons, exclusions and experiment views: RLS matrix as the
 # authenticated role (rolled back).
@@ -680,6 +688,7 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/product_read_vie
 
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/control_authorization.sql" >/dev/null
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/manual_valve_routes.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/fleet_match.sql" >/dev/null
 # Full-scale autocalibration sessions, run ownership, binding reconciliation, bench
 # confirmation and hold-to-water records (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/autocalibration_manual_hold.sql" >/dev/null

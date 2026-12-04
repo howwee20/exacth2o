@@ -9,7 +9,8 @@ export interface ManualPulseRequest {
 }
 
 interface ManualPulseRecord extends ManualPulseRequest {
-  status: 'opening' | 'open' | 'closing' | 'closed' | 'failed' | 'recovered_closed'
+  // close_failed: the valve may still be open. The record stays active and closing is retried.
+  status: 'opening' | 'open' | 'closing' | 'close_failed' | 'closed' | 'failed' | 'recovered_closed'
   startedAt: string
   closedAt?: string
   error?: string
@@ -34,12 +35,22 @@ export interface ManualPulseResult {
 
 type ValveOperation = (request: ManualPulseRequest) => Promise<void> | void
 
+export interface ManualPulseEvents {
+  /** The output is confirmed closed, whichever way it was closed. */
+  onClosed?: (request: ManualPulseRequest) => void
+  /** Closing failed. Called once per pulse; the output must stay owned while closing is retried. */
+  onCloseFailed?: (request: ManualPulseRequest, error: unknown) => void
+}
+
+const CLOSE_RETRY_MS = 1_000
+
 const emptyState = (): ManualPulseState => ({ active: null, records: [] })
 
 export class ManualPulseManager {
   private state: ManualPulseState = emptyState()
   private timer: NodeJS.Timeout | null = null
   private loaded = false
+  private closing: Promise<ManualPulseResult | null> | null = null
 
   constructor(
     private readonly stateFile: string,
@@ -48,10 +59,23 @@ export class ManualPulseManager {
     private readonly emergencyCloseAll: () => Promise<void> | void,
     private readonly maxDurationMilliseconds = 60_000,
     private readonly maxCommandValveMilliseconds = 120_000,
+    private readonly events: ManualPulseEvents = {},
   ) {}
 
   hasActivePulse(): boolean {
     return this.state.active !== null
+  }
+
+  /** The pulse whose valve could not be closed, or null. */
+  unclosedPulseId(): string | null {
+    return this.state.active?.status === 'close_failed' ? this.state.active.pulseId : null
+  }
+
+  /** Called only after an operator has confirmed that every outlet is closed. */
+  async reconcileUnclosed(): Promise<void> {
+    const active = this.state.active
+    if (active?.status !== 'close_failed') return
+    await this.finish(active, 'closed')
   }
 
   private result(record: ManualPulseRecord, duplicate: boolean): ManualPulseResult {
@@ -110,17 +134,45 @@ export class ManualPulseManager {
     const active = this.state.active
     try {
       await this.closeWithFallback(active)
-      active.status = 'recovered_closed'
     } catch (error: any) {
-      active.status = 'failed'
-      active.error = `restart recovery close failed: ${error?.message || error}`
+      // Keep the record: erasing it would leave nothing to close on the next start.
+      await this.closeFailed(active, error, 'restart recovery close failed: ')
       throw error
-    } finally {
-      active.closedAt = new Date().toISOString()
-      this.state.records.push(active)
-      this.state.records = this.state.records.slice(-200)
-      this.state.active = null
+    }
+    await this.finish(active, 'recovered_closed')
+  }
+
+  private async finish(active: ManualPulseRecord, status: 'closed' | 'recovered_closed' | 'failed'): Promise<void> {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+    active.status = status
+    active.closedAt = new Date().toISOString()
+    this.state.records.push(active)
+    this.state.records = this.state.records.slice(-200)
+    if (this.state.active === active) this.state.active = null
+    this.events.onClosed?.(active)
+    await this.persist()
+  }
+
+  /** The valve may still be open: keep ownership, say so, and keep trying to close it. */
+  private async closeFailed(active: ManualPulseRecord, error: any, prefix = ''): Promise<void> {
+    const first = active.status !== 'close_failed'
+    active.status = 'close_failed'
+    active.error = prefix + (error?.message || String(error))
+    // A pulse that closed late did not run for its requested time.
+    active.interruptedBy ??= 'close_failed'
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.closeActive().catch(() => undefined)
+    }, CLOSE_RETRY_MS)
+    this.timer.unref?.()
+    if (!first) return
+    this.events.onCloseFailed?.(active, error)
+    try {
       await this.persist()
+    } catch (writeError) {
+      console.error('Pulse close failure could not be saved; closing is still retried:', writeError)
     }
   }
 
@@ -174,13 +226,14 @@ export class ManualPulseManager {
     } catch (error: any) {
       // An OPEN implementation may throw after touching hardware. Close before
       // releasing ownership; if closure fails, retain the active record.
-      await this.closeWithFallback(active)
-      active.status = 'failed'
+      try {
+        await this.closeWithFallback(active)
+      } catch (closeError: any) {
+        await this.closeFailed(active, closeError)
+        throw error
+      }
       active.error = error?.message || String(error)
-      active.closedAt = new Date().toISOString()
-      this.state.records.push(active)
-      this.state.active = null
-      await this.persist()
+      await this.finish(active, 'failed')
       throw error
     }
   }
@@ -188,26 +241,24 @@ export class ManualPulseManager {
   async closeActive(interruptedBy?: string): Promise<ManualPulseResult | null> {
     await this.load()
     if (!this.state.active) return null
+    if (interruptedBy) this.state.active.interruptedBy = interruptedBy
+    // The timer, a retry and an operator takeover can all ask at once: one close, one answer.
+    this.closing ??= this.close(this.state.active).finally(() => { this.closing = null })
+    return this.closing
+  }
+
+  private async close(active: ManualPulseRecord): Promise<ManualPulseResult> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
-
-    const active = this.state.active
-    if (interruptedBy) active.interruptedBy = interruptedBy
-    active.status = 'closing'
+    if (active.status !== 'close_failed') active.status = 'closing'
     try {
       await this.closeWithFallback(active)
-      active.status = 'closed'
     } catch (error: any) {
-      active.status = 'failed'
-      active.error = error?.message || String(error)
+      // An operator may have confirmed the outlet closed while this attempt was running.
+      if (this.state.active === active) await this.closeFailed(active, error)
       throw error
-    } finally {
-      active.closedAt = new Date().toISOString()
-      this.state.records.push(active)
-      this.state.records = this.state.records.slice(-200)
-      this.state.active = null
-      await this.persist()
     }
+    if (this.state.active === active) await this.finish(active, 'closed')
     return this.result(active, false)
   }
 

@@ -6,6 +6,12 @@ on:
       - 'controller/**'
       - 'controller-release/**'
       - 'scripts/build-controller-release*'
+      - 'scripts/controller-machines.mjs'
+      - 'scripts/release-controller.mjs'
+      - 'scripts/check-fleet*'
+      - 'scripts/add-machine*'
+      - 'supabase/functions/_shared/**'
+      - 'supabase/functions/sync-owner-health/**'
       - '.github/workflows/verify.yml'
   workflow_dispatch:
 
@@ -62,6 +68,11 @@ jobs:
           python3 -m unittest discover -s controller-release/matt-health-reporting-20261020 -p 'test_*.py'
           node scripts/build-controller-release.mjs matt-safety-20261103 "$RUNNER_TEMP/exacth2o-safety-release"
 
+      - name: Check every machine matches Rhee
+        run: |
+          node --test scripts/check-fleet.test.mjs scripts/add-machine.test.mjs
+          node scripts/check-fleet.mjs
+
       - name: Test control authorization and executor safety
         run: |
           node scripts/generate-platform-contracts.mjs --check
@@ -92,11 +103,16 @@ jobs:
           node --test supabase/functions/sync-owner-health/rd-evidence-policy.test.mjs
           node --test supabase/functions/sync-owner-health/uptime-policy.test.mjs
           node --test supabase/functions/sync-owner-health/lease-policy.test.mjs
+          node --test supabase/functions/sync-owner-health/machines-to-sync.test.mjs
           node --test supabase/functions/website-analytics/report-policy.test.mjs
           node --test supabase/functions/walker-mixer-session/bridge-policy.test.mjs
           python3 -m unittest discover -s controller/testbed -p 'test_*.py'
           node --test supabase/functions/_shared/testbed-policy.test.mjs
           node --test supabase/functions/_shared/machines.test.mjs
+          node --test supabase/functions/_shared/installation-field-map.test.mjs
+          node --test supabase/functions/_shared/field-command-policy.test.mjs
+          node --test supabase/functions/_shared/pot-availability.test.mjs
+          node --test supabase/functions/_shared/machine-scope.test.mjs
           npm test --prefix controller/control-executor
           npm test --prefix controller-release/walker-telemetry-publisher
           npm test --prefix platform/controller-simulator

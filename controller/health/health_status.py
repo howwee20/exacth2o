@@ -2,6 +2,7 @@
 import time
 from health_config import (
     EXPECTED_BOARDS,
+    RELEASE,
 )
 from health_history import (
     recent_restart_summary,
@@ -54,7 +55,7 @@ def overall_status(health):
 
     if not health["api"]["healthcheck"].get("ok"):
         issues.append("Direct Pi API is unreachable.")
-    if not health["publicUrl"]["dashboard"].get("ok"):
+    if health["publicUrl"]["dashboard"].get("ok") is False:
         warnings.append("Balena public dashboard URL is not healthy.")
     if health["api"]["healthcheck"].get("ok") and not health["api"]["boards"]["ok"]:
         warnings.append("Relay board config could not be fully confirmed from the API.")
@@ -238,6 +239,7 @@ def canonical_owner_status(health):
     last_watering = watering.get("lastEvent") or {}
     return {
         "overall_status": overall_status_text,
+        "release": RELEASE or None,
         "last_checked_at": health.get("generatedAt"),
         "api_status": "OK" if api_ok else "DOWN",
         "pi_online": bool(api_ok or pi_local.get("available")),
@@ -312,4 +314,19 @@ def scheduler_diagnostics(scheduler, expected_jobs):
         "overloaded": bool(extra and extra > 0),
         "source": scheduler.get("source"),
         "counts": scheduler.get("counts") or {},
+    }
+
+
+def device_status(health, address=None):
+    """The same health every machine reports, in the form the server's device upload accepts."""
+    status = health.get("ownerStatus") or canonical_owner_status(health)
+    level = {"OK": "ok", "DOWN": "critical"}.get(status.get("overall_status"), "warning")
+    return {
+        **status,
+        "overall_status": level,
+        "observed_at": health.get("generatedAt"),
+        "uptime_seconds": status.get("current_uptime_seconds"),
+        "known_issues": [*(status.get("active_alerts") or [])],
+        "controller_url": address,
+        "manual_hold_url": address,
     }

@@ -28,7 +28,7 @@ export function useWalkerStudyArchive(studyId: string | null, pairingNames: read
     const controller = new AbortController();
     let active = true, shown = none;
     setResult({ key, readings: none, loading: true, progress: 0, error: null });
-    void loadReadingSlices({ projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: names.split("\n"),
+    void loadReadingSlices({ walkerArchive: true, projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: names.split("\n"),
       startMs: window.startMs, endMs: window.endMs, signal: controller.signal }, 10 * 60_000, (rows, progress) => {
       if (!active) return;
       if (rows) shown = rows;

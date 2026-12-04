@@ -63,10 +63,30 @@
 .dt-trace-screen { display:grid; gap:12px; min-width:0 }
 .dt-trace-screen .dt-moment { margin:0 0 6px; font-size:.8rem; color:var(--px-muted) }
 .dt-trace-screen .dt-watering { display:grid; gap:10px; padding:14px 16px }
-.dt-trace-screen .trace-time-mark { position:absolute; min-width:0; min-height:0; padding:0; border:0; border-left:2px dashed #126baf; background:#1681bd22; border-radius:0; cursor:pointer }
-.dt-trace-screen .trace-time-mark:before { content:""; position:absolute; left:-5px; top:0; width:8px; height:8px; background:#126baf; border-radius:50% }
+.dt-trace-screen .trace-time-mark { position:absolute; min-width:0; min-height:0; padding:0; border:0; border-left:1.5px dashed #58a6e0; background:#1681bd14; border-radius:0; cursor:pointer }
+.dt-trace-screen .trace-time-mark:after { content:""; position:absolute; inset:0 -7px }
+.dt-trace-screen .trace-time-mark.is-opening:before { content:""; position:absolute; left:-6px; bottom:calc(var(--mark-base,0px) - 5px); width:11px; height:11px; box-sizing:border-box; border:2.5px solid var(--mark-color,#126baf); background:#fff; border-radius:50% }
 .dt-trace-screen .trace-time-mark.is-note { border-left:1px dotted #7a776b; background:transparent }
-.dt-trace-screen .trace-time-mark.is-note:before { background:#7a776b; width:5px; height:5px; left:-3px }
+.dt-trace-screen .trace-time-mark.is-note:before { content:""; position:absolute; top:0; left:-3px; width:5px; height:5px; background:#7a776b; border-radius:50% }
+.ap-progress { display:grid; gap:8px; padding:10px 18px 4px }
+.ap-line { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:34px }
+.ap-line p { display:flex; flex-wrap:wrap; gap:2px 14px; margin:0; font-size:.875rem; color:var(--px-muted); font-variant-numeric:tabular-nums }
+.ap-line p b { color:var(--px-ink); font-weight:600 }
+.ap-pots { display:flex; flex-wrap:wrap; gap:6px; margin:0; padding:0; list-style:none }
+.ap-pots button { display:flex; align-items:center; gap:6px; min-height:34px; padding:4px 11px; border:1px solid var(--px-rule); border-radius:9px; background:#fff; color:var(--px-muted); font-size:.82rem; font-variant-numeric:tabular-nums; cursor:pointer }
+.ap-pots i { width:9px; height:9px; box-sizing:border-box; border:2px solid #b9c4bd; border-radius:50% }
+.ap-pots b { font-weight:600 }.ap-pots span { color:var(--px-muted) }
+.ap-pots [data-state=matched] { color:var(--px-ink) }.ap-pots [data-state=matched] i { border-color:var(--pot); background:var(--pot) }
+.ap-pots [data-state=testing] { color:var(--px-ink); border-color:#2d82c9; box-shadow:0 0 0 1px #2d82c9 }
+.ap-pots [data-state=testing] i { border-color:#2d82c9; animation:ap-pulse 1.4s ease-in-out infinite }
+.ap-pots [data-state=held] { color:#7a4a0c; border-color:#e3c78f; background:#fdf7ea }.ap-pots [data-state=held] i { border-color:#b97a17; background:#b97a17 }
+@keyframes ap-pulse { 50% { box-shadow:0 0 0 5px #2d82c933 } }
+@media (prefers-reduced-motion:reduce) { .ap-pots [data-state=testing] i { animation:none } }
+.ap-paused { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; padding:9px 12px; border:1px solid #e3c78f; border-radius:10px; background:#fdf7ea; color:#5d3a0c; font-size:.86rem }
+.ap-done { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:8px 14px; font-size:.86rem }.ap-done p { margin:0 }
+.ap-paused p { margin:0 }.ap-paused div { display:flex; flex-wrap:wrap; gap:8px }
+@media(max-width:600px) { .ap-progress { padding:8px 10px 2px }.ap-pots { flex-wrap:nowrap; overflow-x:auto; padding-bottom:4px }.ap-pots button { min-height:40px } }
 .dt-event-log { display:grid; gap:4px; margin:0; padding:0; list-style:none }
 .dt-event-log button { text-align:left; border:1px solid var(--px-rule); border-radius:8px; background:white; color:var(--px-ink); padding:6px 10px; cursor:pointer }
 .dt-trace-screen .dt-mark { margin:0 }.dt-trace-screen .dt-mark input { flex:1 1 180px; min-height:36px }
+@media(max-width:600px) { .dt-trace-screen .chart-key { top:2px; bottom:auto; right:10px; max-width:100%; flex-wrap:nowrap; font-size:11px; gap:10px }.dt-trace-screen .chart-key i { width:14px }.dt-trace-screen .chart-key:has(.is-solid) span:has(.is-gap) { display:none } }

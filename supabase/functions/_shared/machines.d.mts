@@ -13,12 +13,13 @@ export type MachineRecord = {
   reader_secret?: string | null;
   hold_secret?: string | null;
   default_curve?: string | null;
+  reports_address?: boolean | null;
+  output_limit?: number | null;
 };
-export type MachineRouteRow = {pot_number: number; status: string; relay_address: number | null; channel: number | null};
+export type MachineRouteRow = {pot_number: number; status: string; relay_address: number | null; channel: number | null; requires_binding?: boolean | null};
 export type Machine = Readonly<{
   projectId: string;
   deviceId: string;
-  field: boolean;
   registered: boolean;
   enabled: boolean;
   label: string;
@@ -31,6 +32,8 @@ export type Machine = Readonly<{
   reader: Readonly<{baseUrl: string; user: string; password: string}> | null;
   holdSecret: string | null;
   defaultCurve: string | null;
+  quiet: boolean;
+  outputLimit: number | null;
 }>;
 export type ShownMachine = {
   projectId: string;
@@ -45,7 +48,8 @@ export type ShownMachine = {
   defaultCurve: string | null;
 };
 export function isProjectId(value: unknown): value is string;
-export function buildMachine(input: {projectId: string; deviceId: string; record?: MachineRecord | null; routes?: readonly MachineRouteRow[]; env?: Record<string, string | undefined>}): Machine;
+export function reportedAddress(state: unknown, now?: number): string | null;
+export function buildMachine(input: {projectId: string; deviceId: string; record?: MachineRecord | null; routes?: readonly MachineRouteRow[]; env?: Record<string, string | undefined>; reported?: string | null}): Machine;
 // deno-lint-ignore no-explicit-any
 export function machineDevice(db: any, projectId: string): Promise<string | null>;
 // deno-lint-ignore no-explicit-any

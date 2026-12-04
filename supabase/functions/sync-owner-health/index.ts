@@ -14,15 +14,29 @@ import {
 } from "./rd-evidence-policy.mjs";
 import { uptimeSecondsFromSources } from "./uptime-policy.mjs";
 import { acquireLeaseWithin, leaseWaitMs } from "./lease-policy.mjs";
-import { healthSyncInstallation } from "../_shared/installation-config.mjs";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { anySecretMatches } from "../_shared/secret-compare.mjs";
+import { machinesToSync } from "./machines-to-sync.mjs";
 
-const healthSync = healthSyncInstallation(Deno.env.toObject());
-const healthSyncProjectId = healthSync?.projectId ?? "";
-const healthSyncOrganizationId = healthSync?.organizationId ?? "";
-const healthSyncDeviceId = healthSync?.deviceId ?? "";
-const healthSyncDeviceName = healthSync?.deviceName ?? "";
-const ownerHealthBaseUrl = healthSync?.ownerHealthBaseUrl ?? "";
+// Every registered machine's health is read the same way: from its own health program, at its
+// own address, with its own reader login (see machines.mjs). One request reads one machine; a
+// scheduled call reads each machine in turn. Nothing here names a particular machine.
+type SyncedMachine = {
+  label: string;
+  projectId: string;
+  organizationId: string;
+  deviceId: string;
+  deviceName: string;
+  baseUrl: string;
+  user: string;
+  password: string;
+};
+const machineStore = new AsyncLocalStorage<SyncedMachine>();
+function synced(): SyncedMachine {
+  const machine = machineStore.getStore();
+  if (!machine) throw new Error("No machine chosen for this health sync");
+  return machine;
+}
 const ignoredDiagnosticPairingNames = new Set(["cwd-lowercaset", "720-1539"]);
 const ignoredDiagnosticSensorKeys = new Set(["t", "d30gqn2d:t"]);
 const ignoredDiagnosticValveKeys = new Set([
@@ -54,6 +68,8 @@ type FetchResult = {
 };
 
 type SyncRequest = {
+  project_id?: unknown;
+  device_id?: unknown;
   source?: unknown;
   include_config?: unknown;
   include_history?: unknown;
@@ -694,9 +710,9 @@ function isIgnoredDiagnosticValveEvent(event: ValveEventInsert) {
 function valveEventWriteRow(event: ValveEventInsert): ValveEventWriteRow {
   return {
     ...event,
-    organization_id: healthSyncOrganizationId,
-    project_id: healthSyncProjectId,
-    device_id: healthSyncDeviceId,
+    organization_id: synced().organizationId,
+    project_id: synced().projectId,
+    device_id: synced().deviceId,
   };
 }
 
@@ -836,7 +852,7 @@ async function insertMissingValveEvents(
   }
 
   const eventIds = events.map((event) => event.event_id);
-  const existingResult = await selectExistingValveEventIds(admin, eventIds, healthSyncDeviceId);
+  const existingResult = await selectExistingValveEventIds(admin, eventIds, synced().deviceId);
   const selectError = existingResult.error;
 
   if (selectError) {
@@ -879,9 +895,9 @@ async function mirrorLiveReadings(
 ) {
   const enabled = Deno.env.get("RD_LIVE_READING_MIRROR_ENABLED") !== "false";
   const rows = collectLiveReadingRows(health, {
-    organizationId: healthSyncOrganizationId,
-    projectId: healthSyncProjectId,
-    deviceId: healthSyncDeviceId,
+    organizationId: synced().organizationId,
+    projectId: synced().projectId,
+    deviceId: synced().deviceId,
     serverReceivedAt: nowIso,
   });
   if (!enabled) {
@@ -1284,32 +1300,10 @@ serve(async (request) => {
 
   const supabaseUrl = cleanSecret(Deno.env.get("SUPABASE_URL"));
   const serviceRoleKey = cleanSecret(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"));
-  const ownerUser = cleanSecret(
-    Deno.env.get("OWNER_HEALTH_USER") ?? Deno.env.get("MATT_OWNER_HEALTH_USER"),
-  );
-  const ownerPassword = cleanSecret(
-    Deno.env.get("OWNER_HEALTH_PASSWORD") ?? Deno.env.get("MATT_OWNER_HEALTH_PASSWORD"),
-  );
 
   if (!supabaseUrl || !serviceRoleKey) {
     return jsonResponse(
       { error: "Server is missing Supabase configuration" },
-      500,
-      origin,
-    );
-  }
-
-  if (!healthSync) {
-    return jsonResponse(
-      { error: "Server is missing health-sync installation configuration" },
-      500,
-      origin,
-    );
-  }
-
-  if (!ownerUser || !ownerPassword) {
-    return jsonResponse(
-      { error: "Server is missing owner-health credentials" },
       500,
       origin,
     );
@@ -1338,6 +1332,24 @@ serve(async (request) => {
     // Scheduled watchdog calls intentionally use an empty request body.
   }
 
+  const machines = await machinesToSync(admin, syncRequest, Deno.env.toObject()) as SyncedMachine[];
+  if (!machines.length) {
+    return jsonResponse({ ok: true, machines: [], skipped: "No registered machine can be read yet." }, 200, origin);
+  }
+  if (machines.length === 1) {
+    return machineStore.run(machines[0], () => syncMachine(admin, syncRequest, origin));
+  }
+  const results: { machine: string; status: number }[] = [];
+  for (const machine of machines) {
+    const response = await machineStore.run(machine, () => syncMachine(admin, syncRequest, origin));
+    results.push({ machine: machine.label, status: response.status });
+    await response.body?.cancel();
+  }
+  const ok = results.every((result) => result.status === 200);
+  return jsonResponse({ ok, machines: results }, ok ? 200 : 503, origin);
+});
+
+async function syncMachine(admin: AdminClient, syncRequest: SyncRequest, origin: string | null): Promise<Response> {
   const requestedSource = (asString(syncRequest.source) ?? "scheduled_watchdog")
     .slice(0, 80);
   const trustedSyncSources = new Set([
@@ -1355,8 +1367,8 @@ serve(async (request) => {
   const leaseHolder = crypto.randomUUID();
   const { data: leaseAcquired, error: leaseError } = await acquireLeaseWithin(
     () => admin.rpc("acquire_device_ingest_lease", {
-      lease_project_id: healthSyncProjectId,
-      lease_device_id: healthSyncDeviceId,
+      lease_project_id: synced().projectId,
+      lease_device_id: synced().deviceId,
       lease_holder: leaseHolder,
       lease_seconds: 300,
     }),
@@ -1378,8 +1390,8 @@ serve(async (request) => {
 
   const releaseLease = async () => {
     const { error } = await admin.rpc("release_device_ingest_lease", {
-      lease_project_id: healthSyncProjectId,
-      lease_device_id: healthSyncDeviceId,
+      lease_project_id: synced().projectId,
+      lease_device_id: synced().deviceId,
       lease_holder: leaseHolder,
     });
     if (error) console.error("Could not release health ingest lease", error);
@@ -1428,8 +1440,8 @@ serve(async (request) => {
             .select(
               "created_at, captured_at, status_endpoint_ok, ingest_complete",
             )
-            .eq("project_id", healthSyncProjectId)
-            .eq("device_id", healthSyncDeviceId)
+            .eq("project_id", synced().projectId)
+            .eq("device_id", synced().deviceId)
             // Served by (project_id, device_id, captured_at desc); snapshots
             // are written in capture order, so this is the newest row.
             .order("captured_at", { ascending: false })
@@ -1438,8 +1450,8 @@ serve(async (request) => {
           admin
             .from("device_runtime_state")
             .select("updated_at, state_observed_at, state_fresh_until")
-            .eq("project_id", healthSyncProjectId)
-            .eq("device_id", healthSyncDeviceId)
+            .eq("project_id", synced().projectId)
+            .eq("device_id", synced().deviceId)
             .maybeSingle(),
         ]);
         const latestSnapshot = latestSnapshotResult.data;
@@ -1494,8 +1506,8 @@ serve(async (request) => {
         .select(
           "updated_at, config_hash, pairings, calibrations, board_config, sensors, valves, groups",
         )
-        .eq("project_id", healthSyncProjectId)
-        .eq("device_id", healthSyncDeviceId)
+        .eq("project_id", synced().projectId)
+        .eq("device_id", synced().deviceId)
         .maybeSingle(),
       admin
         .from("device_maintenance_state")
@@ -1529,7 +1541,7 @@ serve(async (request) => {
       source === "control_executor";
     const includeConfig = configRefreshRequired || configIsStale;
 
-    const authHeader = basicAuthHeader(ownerUser, ownerPassword);
+    const authHeader = basicAuthHeader(synced().user, synced().password);
     const optionalEndpointTimeoutMs = 6_000;
     const [
       statusResponse,
@@ -1540,35 +1552,35 @@ serve(async (request) => {
       configResponse,
       pairingsResponse,
     ] = await Promise.all([
-      fetchJson(`${ownerHealthBaseUrl}/api/status`, authHeader),
-      fetchJson(`${ownerHealthBaseUrl}/api/health`, authHeader),
+      fetchJson(`${synced().baseUrl}/api/status`, authHeader),
+      fetchJson(`${synced().baseUrl}/api/health`, authHeader),
       includeHistory
-        ? fetchJson(`${ownerHealthBaseUrl}/api/history?days=2`, authHeader)
+        ? fetchJson(`${synced().baseUrl}/api/history?days=2`, authHeader)
         : Promise.resolve(skippedFetchResult("history_not_requested")),
       includeConfig
         ? fetchJson(
-          `${ownerHealthBaseUrl}/api/system`,
+          `${synced().baseUrl}/api/system`,
           authHeader,
           optionalEndpointTimeoutMs,
         )
         : Promise.resolve(skippedFetchResult("config_not_due")),
       includeConfig
         ? fetchJson(
-          `${ownerHealthBaseUrl}/api/system-config`,
+          `${synced().baseUrl}/api/system-config`,
           authHeader,
           optionalEndpointTimeoutMs,
         )
         : Promise.resolve(skippedFetchResult("config_not_due")),
       includeConfig
         ? fetchJson(
-          `${ownerHealthBaseUrl}/api/config`,
+          `${synced().baseUrl}/api/config`,
           authHeader,
           optionalEndpointTimeoutMs,
         )
         : Promise.resolve(skippedFetchResult("config_not_due")),
       includeConfig
         ? fetchJson(
-          `${ownerHealthBaseUrl}/api/pairings`,
+          `${synced().baseUrl}/api/pairings`,
           authHeader,
           optionalEndpointTimeoutMs,
         )
@@ -1759,9 +1771,9 @@ serve(async (request) => {
       : new Date(Date.now() - 1).toISOString();
 
     const snapshot = {
-      project_id: healthSyncProjectId,
-      device_id: healthSyncDeviceId,
-      device_name: healthSyncDeviceName,
+      project_id: synced().projectId,
+      device_id: synced().deviceId,
+      device_name: synced().deviceName,
       source,
       captured_at: capturedAt,
       observation_key: capturedAt,
@@ -1828,8 +1840,8 @@ serve(async (request) => {
       const existingResult = await admin
         .from("device_health_snapshots")
         .select("id")
-        .eq("project_id", healthSyncProjectId)
-        .eq("device_id", healthSyncDeviceId)
+        .eq("project_id", synced().projectId)
+        .eq("device_id", synced().deviceId)
         .eq("observation_key", snapshot.observation_key)
         .single();
       if (existingResult.error || !existingResult.data?.id) {
@@ -1871,9 +1883,9 @@ serve(async (request) => {
     }
 
     const runtimeRow: DeviceRuntimeStateWrite = {
-      project_id: healthSyncProjectId,
-      device_id: healthSyncDeviceId,
-      device_name: healthSyncDeviceName,
+      project_id: synced().projectId,
+      device_id: synced().deviceId,
+      device_name: synced().deviceName,
       source,
       controller_state: controllerState.normalized,
       controller_state_raw: controllerState.raw,
@@ -1939,9 +1951,9 @@ serve(async (request) => {
 
     const configWrite = shouldWriteConfig && nextConfigHash
       ? await upsertDeviceConfigState(admin, {
-        project_id: healthSyncProjectId,
-        device_id: healthSyncDeviceId,
-        device_name: healthSyncDeviceName,
+        project_id: synced().projectId,
+        device_id: synced().deviceId,
+        device_name: synced().deviceName,
         source,
         observed_at: nowIso,
         pairings,
@@ -2139,4 +2151,4 @@ serve(async (request) => {
   } finally {
     await releaseLease();
   }
-});
+}

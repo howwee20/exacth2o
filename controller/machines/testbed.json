@@ -1,0 +1,57 @@
+{
+  "label": "4 Pot Testbed",
+  "projectId": "ef09cfa5-2efe-49bb-b628-3272300092f7",
+  "deviceId": "a3aff410ae08406cbf6a3545df4c7472",
+  "install": {
+    "method": "docker",
+    "directory": "/opt/exacth2o-controller",
+    "composeProject": "exacth2o_testbed",
+    "replaces": [
+      "exacth2o-testbed-control.service",
+      "exacth2o-relay-guard.service",
+      "exacth2o.service",
+      "the sensor logger service"
+    ]
+  },
+  "confirm": [
+    "First valve test on the shared program with someone watching",
+    "Saved database carried over from the old program"
+  ],
+  "valves": {
+    "backend": "gpio_relay",
+    "boards": [
+      "0x20"
+    ],
+    "channels": 4,
+    "maxOpenSeconds": 120
+  },
+  "probes": {
+    "valuesPerReading": 2,
+    "adapters": {
+      "mappings": [
+        {
+          "boardSerial": "D30GQN2Q",
+          "sensorAddresses": [
+            "1",
+            "2",
+            "3",
+            "4"
+          ]
+        }
+      ],
+      "lastAssignedAddress": 4
+    }
+  },
+  "pulse": {
+    "maxSeconds": 60,
+    "maxValveSeconds": 120
+  },
+  "health": {
+    "publicUrl": "",
+    "controllerIpv4": "",
+    "potMap": null
+  },
+  "pairingHistory": {
+    "changes": []
+  }
+}

@@ -107,6 +107,7 @@ export function SystemHealthView({
   };
   const sensorEvidenceKnown = currentSensors != null && expectedSensors != null && staleMissing != null;
 
+  const release = healthOwnerValue(snapshot, runtimeState, "release");
   const upText = spanText(currentUptime);
   const stale = "at last report";
   const speedText = speed != null && speed > 0 ? `${speed} Mbps${duplex ? " · " + duplex + " duplex" : ""}` : null;
@@ -129,7 +130,7 @@ export function SystemHealthView({
       ) : null}
 
       <h1 className="px-title">{systemName ? `${systemName} system health` : "System health"}</h1>
-      <p className="px-subtitle">{runtimeFresh ? "Online. " : connection.status === "offline" ? "Offline. " : ""}{lastReport}</p>
+      <p className="px-subtitle">{runtimeFresh ? "Online. " : connection.status === "offline" ? "Offline. " : ""}{lastReport}{typeof release === "string" && release ? ` Version ${release}.` : ""}</p>
 
       <div className="sh-stats">
         <Stat label={runtimeFresh ? "Controller" : "Last uptime"} value={currentUptime == null ? "Not synced" : runtimeFresh ? `Up ${upText}` : upText}

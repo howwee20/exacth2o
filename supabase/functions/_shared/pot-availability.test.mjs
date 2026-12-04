@@ -1,7 +1,7 @@
 // Run: node --test supabase/functions/_shared/pot-availability.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {FIELD_MAP} from './installation-field-map.mjs';
+import {RHEE_MAP as FIELD_MAP} from './fixtures/rhee-routes.mjs';
 import {
   heldLabel, heldValveReason, listedPots, loadHoldingStudies, pairingHolders, potHolders, selectionConflicts, shownStudyName, studyHolds, valveIdentity,
 } from './pot-availability.mjs';

@@ -1,0 +1,146 @@
+{
+  "label": "Walker Pi",
+  "projectId": "33333333-3333-4333-8333-333333333331",
+  "deviceId": "balena:a1c4ace2b367fbee8521f1aff6a6329b",
+  "install": {
+    "method": "balena",
+    "fleet": "basyalbi/walker-labs-pi5"
+  },
+  "confirm": [
+    "Relay board addresses and RESET pin",
+    "Which valve waters which pot",
+    "No live study is running on the old program",
+    "Saved database carried over from the old program"
+  ],
+  "valves": {
+    "backend": "expand13",
+    "boards": [],
+    "resetGpios": []
+  },
+  "probes": {
+    "valuesPerReading": 3,
+    "adapters": {
+      "mappings": [
+        {
+          "boardSerial": "D30GQN2S",
+          "sensorAddresses": [
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            "p",
+            "q",
+            "r",
+            "s",
+            "t",
+            "u",
+            "v",
+            "w",
+            "x",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X"
+          ]
+        },
+        {
+          "boardSerial": "D30GQN2F",
+          "sensorAddresses": [
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            "p",
+            "q",
+            "r",
+            "s",
+            "t",
+            "u",
+            "v",
+            "w",
+            "x"
+          ]
+        }
+      ],
+      "lastAssignedAddress": 0
+    }
+  },
+  "pulse": {
+    "maxSeconds": 60,
+    "maxValveSeconds": 120
+  },
+  "health": {
+    "publicUrl": "",
+    "controllerIpv4": "",
+    "potMap": null
+  },
+  "pairingHistory": {
+    "changes": []
+  }
+}

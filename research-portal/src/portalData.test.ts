@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   dedupeReadings,
   mergeRollingExperimentReadings,
+  pairingsFromDeviceConfigState,
   rollingExperimentHistoryMs,
   rollingExperimentReadLimit,
 } from "./portalData";
@@ -87,4 +88,18 @@ it('keeps scoped experiment pot labels separate from older sensors with the same
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatchObject({name:'Huiqiao-Zone3-Pot68',zone:3,pot_number:68,sensor_key:'D30GQN2E:R'});
   expect(rows[1].sensor_key).toBe('D30GQN2D:R');
+});
+
+describe("machines with their own pot names", () => {
+  const pairing = (name: string, n: number, relayAddress = "0x20") => ({ name, sensorId: n, valveId: n, Sensor: { boardSerialId: "D30GQN2Q", address: String(n) },
+    Valve: { relayAddress, address: String(n) }, WTCPercentLimit: -999999, ValveOpenTime: 0, MeasurementInterval: 60000 });
+  const pots = (rows: ReturnType<typeof pairing>[]) => pairingsFromDeviceConfigState(rows, []).map((row) => [row.name, row.pot_number]);
+  it("keeps the testbed's and Walker's pots, before and after AutoPair adds its own names", () => {
+    expect(pots([pairing("Sensor One", 1), pairing("Zone1-Pot02", 2)])).toEqual([["Sensor One", 1], ["Zone1-Pot02", 2]]);
+    expect(pots([pairing("7-g", 1), pairing("Q-41", 2, "0x24"), pairing("Zone1-Pot03", 3)])).toEqual([["7-g", 7], ["Q-41", 41], ["Zone1-Pot03", 3]]);
+  });
+  it("never guesses a pot on a machine with several boards, or takes one that is named", () => {
+    expect(pots([pairing("Zone1-Pot05", 5, "0x24"), pairing("Spare", 1)])).toEqual([["Zone1-Pot05", 5]]);
+    expect(pots([pairing("Zone1-Pot01", 1), pairing("Sensor One", 1)])).toEqual([["Zone1-Pot01", 1]]);
+  });
 });

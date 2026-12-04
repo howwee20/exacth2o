@@ -65,13 +65,14 @@ describe("project directory", () => {
   });
 
   it("preserves the existing lab name without relabeling new systems", () => {
-    expect(portalSystemName("22222222-2222-4222-8222-222222222222", "Matt Greenhouse")).toBe("Rhee Lab");
+    expect(portalSystemName("22222222-2222-4222-8222-222222222222", "Rhee Lab")).toBe("Rhee Lab");
     expect(portalSystemName("new-project", "Jake's testbed")).toBe("Jake's testbed");
     expect(portalSystemName("new-project")).toBe("System");
   });
 
   it("avoids an extra lookup for the existing single-project home", () => {
-    expect(needsProjectDirectory(["22222222-2222-4222-8222-222222222222"])).toBe(false);
+    expect(needsProjectDirectory([])).toBe(false);
+    expect(needsProjectDirectory(["22222222-2222-4222-8222-222222222222"])).toBe(true);
     expect(needsProjectDirectory(["22222222-2222-4222-8222-222222222222", "new-project"])).toBe(true);
   });
 });

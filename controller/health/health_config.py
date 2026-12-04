@@ -11,25 +11,22 @@ ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 
 
-DEFAULT_API_BASE = "http://35.8.86.10:8888"
-
-
-DEFAULT_PUBLIC_URL = "https://3100e37ee3205651fe3dd86dafd4dc0c.balena-devices.com"
+DEFAULT_API_BASE = "http://api_svc:8888"
 
 
 API_BASE = os.environ.get("PI_API_BASE", DEFAULT_API_BASE).rstrip("/")
 
 
-PUBLIC_URL = os.environ.get("PI_PUBLIC_URL", DEFAULT_PUBLIC_URL).rstrip("/")
+PUBLIC_URL = os.environ.get("PI_PUBLIC_URL", "").rstrip("/")
 
 
-HEALTH_SIDECAR_URL = os.environ.get("PI_HEALTH_SIDECAR_URL", "http://35.8.86.10:8788").rstrip("/")
+HEALTH_SIDECAR_URL = os.environ.get("PI_HEALTH_SIDECAR_URL", "").rstrip("/")
 
 
 API_HTTP_TIMEOUT = float(os.environ.get("PI_API_HTTP_TIMEOUT", "1.5"))
 
 
-HOST_SSH_TARGET = os.environ.get("PI_HOST_SSH_TARGET", "root@35.8.86.10")
+HOST_SSH_TARGET = os.environ.get("PI_HOST_SSH_TARGET", "")
 
 
 HOST_SSH_PORT = os.environ.get("PI_HOST_SSH_PORT", "22222")
@@ -38,7 +35,7 @@ HOST_SSH_PORT = os.environ.get("PI_HOST_SSH_PORT", "22222")
 DEVICE_API_BASE = os.environ.get("PI_DEVICE_API_BASE", "http://127.0.0.1:8888").rstrip("/")
 
 
-DEVICE_ID = os.environ.get("PI_BALENA_DEVICE_ID", "3100e37ee3205651fe3dd86dafd4dc0c")
+DEVICE_ID = os.environ.get("PI_BALENA_DEVICE_ID") or os.environ.get("EXACTH2O_DEVICE_ID", "")
 
 
 DEVICE_SSH_TARGET = os.environ.get("PI_BALENA_SSH_TARGET", "basyalbi@ssh.balena-devices.com")
@@ -73,7 +70,7 @@ WATERING_LOOKBACK_DAYS = max(1, int(os.environ.get("PI_WATERING_LOOKBACK_DAYS", 
 
 EXPECTED_BOARDS = [
     item.strip().lower()
-    for item in os.environ.get("PI_EXPECTED_BOARDS", "0x20,0x24,0x26").split(",")
+    for item in os.environ.get("PI_EXPECTED_BOARDS", "").split(",")
     if item.strip()
 ]
 
@@ -108,6 +105,16 @@ REDIS_TIMEOUT = float(os.environ.get("PI_REDIS_TIMEOUT", "2"))
 PI_ETHERNET_STATUS_FILE = Path(
     os.environ.get("PI_ETHERNET_STATUS_FILE", str(ROOT / "pi_ethernet_status.json"))
 )
+
+
+VALVE_BACKEND = os.environ.get("PI_VALVE_BACKEND", "expand13")
+
+
+RELEASE = os.environ.get("EXACTH2O_RELEASE", "")
+
+
+# Where this machine's outside-access service says its current address is. Empty with a fixed address.
+TUNNEL_URL = os.environ.get("PI_TUNNEL_URL", "")
 
 
 I2C_BUS = os.environ.get("PI_I2C_BUS", "1")

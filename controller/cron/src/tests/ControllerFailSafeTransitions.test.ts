@@ -126,9 +126,20 @@ describe('manual hold route validation', () => {
     const order: string[] = []
     machine.openValvePairId = 'hold:test-hold-session'
     machine.manualHoldManager = {stopAll: jest.fn(async () => { order.push(`stop:${machine.openValvePairId}`) })}
+    machine.manualPulseManager = {closeActive: jest.fn(async () => null), unclosedPulseId: () => null}
     machine.eventQueueService = {setLoadingPairings: jest.fn(() => { order.push(`load:${machine.openValvePairId}`); throw new Error('halt after reset') })}
     await expect(machine.start()).rejects.toThrow('halt after reset')
     expect(order).toEqual(['stop:hold:test-hold-session', 'load:null'])
+  })
+
+  it('start() keeps the lock for a timed pulse that will not close', async () => {
+    const machine = Object.create(StateMachine.prototype) as any
+    machine.openValvePairId = 'manual:c1:0x20:3'
+    machine.manualHoldManager = {stopAll: jest.fn(async () => undefined)}
+    machine.manualPulseManager = {closeActive: jest.fn(async () => { throw new Error('i2c') }), unclosedPulseId: () => 'c1:0x20:3'}
+    machine.eventQueueService = {setLoadingPairings: jest.fn(() => { throw new Error('halt after reset') })}
+    await expect(machine.start()).rejects.toThrow('halt after reset')
+    expect(machine.openValvePairId).toBe('manual:c1:0x20:3')
   })
 
   it('retries a hold close, then closes every output, and throws (keeping the lock) if both fail', async () => {

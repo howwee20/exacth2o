@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { FIELD_MAP, physicalPairings } from "./autocalibrate/fieldMap";
+import { physicalPairings } from "./autocalibrate/fieldMap";
+import { RHEE_MAP as FIELD_MAP } from "../../supabase/functions/_shared/fixtures/rhee-routes.mjs";
 import { autopairBlockReason } from "./autocalibrate/selection";
 import { experimentFieldPots } from "./ExperimentPotPicker";
 import { activeExperimentPotOccupancy, experimentPotHolds, readingsForExperiment, type PortalExperiment } from "./experimentRegistry";

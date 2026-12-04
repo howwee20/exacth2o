@@ -9,6 +9,8 @@ export type Match = {
   sensorKey: string;
   valveKey: string;
   delta: number;
+  // This pot already had this pairing on the controller before the run.
+  installed?: boolean;
 };
 // t is when the worker received the reading; c is when the controller captured it.
 // Samples saved before capture time was kept have no c.
@@ -73,6 +75,8 @@ export type Setup = {
   curve: string;
   pots: Choice[];
   existing?: Choice[];
+  // Water and measure pots that already have a pairing, instead of skipping them.
+  retest?: boolean;
 };
 export type Pair = {
   name: string;
@@ -87,7 +91,7 @@ export function validateSetup(input: Setup, map: readonly FieldMapRow[]) {
     !input || !input.name?.trim() || input.name.length > 120 ||
     !["calibration", "controlled"].includes(input.mode) ||
     !Array.isArray(input.pots) || !input.pots.length ||
-    input.pots.length > 100 || !input.curve
+    input.pots.length > map.length || !input.curve
   ) throw Error("Choose an experiment name, soil curve and pots.");
   const seen = new Set<number>();
   for (const p of input.pots) {
@@ -141,9 +145,12 @@ export function rankResponses(
       Math.max(...raw) - Math.min(...raw),
       1.4826 * median(raw.map((v) => Math.abs(v - base))),
     );
+    // Water reaches a sensor over minutes, so the first reading may still be small. Every reading
+    // must be on the wet side and the newest two must hold. A spike that falls back does not.
     const sustained = post.length >= 3 &&
-      post.every((s) =>
-        s.v > center && (s.raw! - base) * direction >= Math.abs(rawDelta) * .5
+      post.every((s) => s.v > center && (s.raw! - base) * direction > 0) &&
+      post.slice(-2).every((s) =>
+        (s.raw! - base) * direction >= Math.abs(rawDelta) * .5
       );
     rises.push({
       key,

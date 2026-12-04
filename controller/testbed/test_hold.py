@@ -44,3 +44,38 @@ class HoldTests(TestCase):
         self.agent.dispatch(self.body)
         with self.assertRaises(ValueError):self.agent.dispatch({**self.body,'action':'stop','ownerId':'other'})
         self.assertTrue(self.outputs.open)
+
+
+class OpenTests(TestCase):
+    def setUp(self):
+        self.t=1000.;self.outputs=Outputs();self.saved={}
+        self.agent=agent.RelayAgent({'boardAddress':32},self.outputs,clock=lambda:self.t,save=lambda s:self.saved.update(s))
+    def open(self,channel=1,limit=5000): return self.agent.dispatch({'op':'open','channel':channel,'maxMilliseconds':limit})
+    def test_close_then_open_again(self):
+        self.assertEqual(self.open()['active']['channel'],1)
+        self.assertIsNone(self.agent.dispatch({'op':'close','channel':1})['active'])
+        self.assertFalse(self.outputs.open)
+        self.open();self.assertEqual(self.outputs.open,{1})
+    def test_closes_on_its_own_deadline(self):
+        self.open(limit=5000);self.t+=5.01;self.agent.tick()
+        self.assertFalse(self.outputs.open);self.assertIsNone(self.agent.status()['active'])
+    def test_one_valve_at_a_time_and_bad_requests_stay_closed(self):
+        self.open()
+        with self.assertRaises(ValueError): self.open(channel=2)
+        self.assertEqual(self.outputs.open,{1})
+        self.agent.dispatch({'op':'close_all'})
+        for channel,limit in [(0,1000),(5,1000),('1',1000),(1,0),(1,180001),(1,None)]:
+            with self.assertRaises(ValueError): self.open(channel,limit)
+        self.assertFalse(self.outputs.open)
+    def test_lockout_blocks_until_reconciled(self):
+        self.open();self.agent.dispatch({'op':'trip'})
+        self.assertFalse(self.outputs.open)
+        with self.assertRaises(ValueError): self.open()
+        self.agent.dispatch({'op':'reconcile'});self.open();self.assertEqual(self.outputs.open,{1})
+    def test_a_failed_open_locks_out(self):
+        def broken(ch,on):
+            if on: raise OSError('write failed')
+            self.outputs.open.discard(ch)
+        self.outputs.write=broken
+        with self.assertRaises(OSError): self.open()
+        self.assertTrue(self.agent.tripped)

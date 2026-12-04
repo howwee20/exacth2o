@@ -10,8 +10,10 @@ import { recordedOnly } from "../recording";
 import { countText } from "../countText";
 export { minuteInputEnd } from "./exportWindow";
 
-export function ExperimentExport({experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, controllerUnavailable, onClose}: {
+export function ExperimentExport({walkerArchive, experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, controllerUnavailable, onClose}: {
   experiment: PortalExperiment; pairings: readonly PairingRow[]; readings: readonly SensorReading[]; projectId: string; deviceId: string;
+  /** Walker's old recording pages only; see loadExportReadings. */
+  walkerArchive?: boolean;
   loadPlanRecord?: () => Promise<RecordItem[]>;
   /** Set for a system that reports no controller watering state: the export says unavailable instead of "Off". */
   controllerUnavailable?: boolean;
@@ -74,7 +76,7 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
         const scope = await loadExportExperiment(experiment,selectionOnly ? selectedNames : undefined);
         if (!active) return;
         setExportExperiment(scope);
-        const measurements = await loadExportReadings({projectId,deviceId,pairingNames:scope.pairingNames,startMs:queryStartMs,endMs,signal:cancel.signal,onProgress:(count)=>{if(active)setProgress(count);}});
+        const measurements = await loadExportReadings({walkerArchive,projectId,deviceId,pairingNames:scope.pairingNames,startMs:queryStartMs,endMs,signal:cancel.signal,onProgress:(count)=>{if(active)setProgress(count);}});
         if (!active) return;
         // The export is the experiment's record: nothing from while its recording was paused or after it stopped.
         setExportReadings(recordedOnly(measurements.readings, experiment));
@@ -103,7 +105,7 @@ export function ExperimentExport({experiment, pairings, readings, projectId, dev
       if (active) {setProblems(warnings);setLoading(false);}
     })();
     return () => { active = false; cancel.abort(); };
-  }, [loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
+  }, [walkerArchive, loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
   const input: ExperimentReportInput = useMemo(() => ({experiment:exportExperiment,currentExperiment:selectedExperiment,pairings,readings:exportReadings,events,problems,startMs,endMs,generatedAt:anchor,preserveRecordedLabels:true,controllerUnavailable,source:document.documentElement.dataset.portalMode === "demo" ? "demo data" : ""}),[anchor,endMs,events,selectedExperiment,exportExperiment,pairings,problems,exportReadings,startMs,controllerUnavailable]);
   const prepared = useMemo(() => reportReadings(input), [input]);
   const html = useMemo(() => experimentBriefHtml(input, prepared), [input, prepared]);

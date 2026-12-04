@@ -1,6 +1,7 @@
 // Drives the real worker against an in-memory database and probe reader.
 // Run: deno test --allow-env --allow-net supabase/functions/rhee-discovery/worker_test.ts
 // deno-lint-ignore-file no-explicit-any
+import { RHEE_ROUTES } from "../_shared/fixtures/rhee-routes.mjs";
 const RealDate = Date;
 let skew = 0;
 class Clock extends RealDate {
@@ -17,7 +18,7 @@ for (
   const [k, v] of Object.entries({
     SUPABASE_URL: "http://db.test",
     SUPABASE_SERVICE_ROLE_KEY: "service",
-    OWNER_HEALTH_BASE_URL: "http://pi.test/owner-health",
+    // Rhee's own reader credentials, named by its machine record like every machine's.
     OWNER_HEALTH_USER: "u",
     OWNER_HEALTH_PASSWORD: "p",
     RHEE_DISCOVERY_PULSES_ENABLED: "1",
@@ -34,35 +35,44 @@ const curve = [100.68, -.1289, .00004];
 const keys = ["B1:A", "B1:B", "B1:C", "B1:D", "B1:E", "B1:F"];
 let inventoryKeys = keys;
 let graphHistoryKeys:string[] = [];
-let holdRows:any[] = [];
+let holdRows:any[] = [], valveRows:any[] = [];
 let pairingRows: any[] = [], scheduledRows: any[] = [], experimentRows: any[] = [], assignmentRows: any[] = [];
 let traceRows: any[] = [];
 // A second, separate machine: its own project, controller, sensors, routes and reader.
 const RHEE = { project_id: "22222222-2222-4222-8222-222222222222", device_id: "3100e37ee3205651fe3dd86dafd4dc0c" };
 const BENCH = { project_id: "ef09cfa5-2efe-49bb-b628-3272300092f7", device_id: "a3aff410ae08406cbf6a3545df4c7472" };
-const benchKeys = ["Q1:1", "Q1:2", "Q1:3", "Q1:4"];
+const benchFour = ["Q1:1", "Q1:2", "Q1:3", "Q1:4"];
+let benchKeys = benchFour, benchOutlets = 4, benchPairings: any[] = [];
+let online = () => true;
+let install: ((b: any) => void) | null = null;
 let others: any[] = [], machineRows: any[] = [], accessRows: any[] | null = null, second = false;
 const piCalls: { host: string; auth: string; key: string }[] = [], rpcBodies: any[] = [];
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 type Cmd = Record<string, any>;
 let run: Record<string, any>, commands: Cmd[], rpcCalls: number;
 let reader: (key: string, n: number) => Response | Promise<Response>;
-let rpcMode: "ok" | "committed-then-502" | "lost";
+let rpcMode: "ok" | "committed-then-502" | "lost" | "cooling";
 let level: Record<string, number>;
 const asked: Record<string, number> = {};
 const normal = (key: string) => json({ sensorKey: key, rawValue: level[key] });
 
 function reset(pots: number[], probes = keys) {
   others = [];
-  machineRows = [];
+  // Rhee is an ordinary machine record; there is no copy of it in code.
+  machineRows = [{ ...rheeRecord, pulse_seconds: 10 }];
   accessRows = null;
   second = false;
   piCalls.length = 0;
   rpcBodies.length = 0;
+  benchKeys = benchFour;
+  benchOutlets = 4;
+  benchPairings = [];
+  online = () => true;
   for (const k of benchKeys) asked[k] = 0;
   inventoryKeys = probes;
   graphHistoryKeys=[];
   holdRows=[];
+  valveRows=[];
   pairingRows = [];
   traceRows = [];
   scheduledRows = [];
@@ -122,11 +132,12 @@ const tables: Record<string, () => unknown[]> = {
   project_control_commands: () => commands,
   sensor_readings: () => scheduledRows,
   manual_hold_sessions: () => holdRows,
+  valve_events: () => valveRows,
   experiments: () => experimentRows,
   experiment_assignments: () => assignmentRows,
   device_config_state: () => {
     const config = (list: string[], relay: string, outlets: number) => ({
-      pairings: relay === "0x24" ? pairingRows : [],
+      pairings: relay === "0x24" ? pairingRows : benchPairings,
       sensors: list.map((k, i) => ({
         id: i + 1,
         boardSerialId: k.split(":")[0],
@@ -142,12 +153,12 @@ const tables: Record<string, () => unknown[]> = {
       }],
       config_hash: "h",
     });
-    return scoped(config(inventoryKeys, "0x24", 12), config(benchKeys, "0x20", 4));
+    return scoped(config(inventoryKeys, "0x24", 12), config(benchKeys, "0x20", benchOutlets));
   },
   device_runtime_state: () => {
     const state = {
       controller_state: "running",
-      state_fresh_until: new Date(Date.now() + 60000).toISOString(),
+      state_fresh_until: new Date(Date.now() + (online() ? 60000 : -1000)).toISOString(),
     };
     return scoped(state, state);
   },
@@ -160,14 +171,13 @@ const tables: Record<string, () => unknown[]> = {
     };
     return scoped(status, status);
   },
-  // Rhee has twelve confirmed outlets here, the second machine four of its own.
-  manual_valve_routes: () =>
-    Array.from({ length: 12 }, (_, n) => n + 1).flatMap((n) => {
-      const rhee = { pot_number: n, status: "confirmed", relay_address: 36, channel: n };
-      if (!second) return [rhee];
-      const bench = { ...BENCH, pot_number: n, status: "confirmed", relay_address: 32, channel: n };
-      return [{ ...RHEE, ...rhee }, ...(n <= 4 ? [bench] : [])];
-    }),
+  // Rhee's stored routes as production holds them, the second machine four of its own.
+  manual_valve_routes: () => {
+    const rhee = RHEE_ROUTES.map((route) => ({ ...route }));
+    if (!second) return rhee;
+    const bench = Array.from({ length: benchOutlets }, (_, n) => ({ ...BENCH, pot_number: n + 1, status: "confirmed", relay_address: 32, channel: n + 1 }));
+    return [...rhee.map((route) => ({ ...RHEE, ...route })), ...bench];
+  },
   portal_access: () => accessRows ?? [{ role: "researcher" }],
 };
 const anyRun = (id: string) => [run, ...others].find((x) => x.id === id) ?? run;
@@ -181,6 +191,7 @@ function matches(row: any, q: URLSearchParams) {
     if (!(col in row) && !col.includes("->>")) continue; // fixture rows omit scope columns
     const [op, ...rest] = cond.split("."), value = rest.join(".");
     if (op === "eq" && String(cell(row, col)) !== value) return false;
+    if (op === "gte" && col === "requested_at" && !(Date.parse(cell(row, col)) >= Date.parse(value))) return false;
     if (op === "gt" && !(Date.parse(cell(row, col)) > Date.parse(value))) return false;
     if (
       op === "in" &&
@@ -213,6 +224,9 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     rpcBodies.push(b);
     const run = anyRun(b.run_id);
     if (rpcMode === "lost") throw new TypeError("connection reset");
+    if (rpcMode === "cooling") {
+      return json({ code: "P0001", message: "Manual watering is already active or cooling down for this device" }, 400);
+    }
     if (
       run.status !== "running" || run.revision !== b.expected_revision ||
       run.progress.phase !== "pulse" || run.progress.command !== b.cmd
@@ -224,6 +238,8 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     }
     commands.push({
       client_request_id: b.cmd,
+      command_type: "manual_water",
+      requested_at: new Date().toISOString(),
       pot: b.pot,
       status: "queued",
       started_at: null,
@@ -236,6 +252,10 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     return rpcMode === "committed-then-502"
       ? new Response("<html>502 Bad Gateway</html>", { status: 502 })
       : new Response(null, { status: 204 });
+  }
+  if (install && url.pathname === "/rest/v1/rpc/apply_rhee_discovery_batch") {
+    install(await req.json());
+    return new Response(null, { status: 204 });
   }
   if (url.pathname === "/rest/v1/rpc/stop_rhee_discovery") {
     const b = await req.json();
@@ -431,7 +451,7 @@ Deno.test(
         new Request("http://fn/rhee-discovery", {
           method: "POST",
           headers: { Authorization: "Bearer user" },
-          body: JSON.stringify({ id: RUN, ...body }),
+          body: JSON.stringify({ id: RUN, projectId: RHEE.project_id, ...body }),
         }),
       )).json();
     await act({ action: "retry" });
@@ -530,7 +550,7 @@ const act = async (body: Record<string, unknown>) =>
     new Request("http://fn/rhee-discovery", {
       method: "POST",
       headers: { Authorization: "Bearer user" },
-      body: JSON.stringify({ id: RUN, ...body }),
+      body: JSON.stringify({ id: RUN, projectId: RHEE.project_id, ...body }),
     }),
   )).json();
 
@@ -819,7 +839,7 @@ Deno.test("a missing field probe, stale capture, or wrong outlet receipt stops t
   }
 });
 // ---------------------------------------------------------------- more than one machine
-const rheeRecord = { ...RHEE, label: "Rhee", calibration_enabled: true, single_probe_pattern: "^[A-Z]$", pulse_seconds: 3, single_pulse_seconds: 10, protected_pots: Array.from({ length: 12 }, (_, i) => i + 65), reader_base_url: null, reader_secret: "MATT_OWNER_HEALTH", hold_secret: "EXACTH2O_MANUAL_HOLD_SECRET", default_curve: "matts greenhouse pots" };
+const rheeRecord = { ...RHEE, label: "Rhee", calibration_enabled: true, single_probe_pattern: "^[A-Z]$", pulse_seconds: 3, single_pulse_seconds: 10, protected_pots: Array.from({ length: 12 }, (_, i) => i + 65), reader_base_url: "https://pi.test/owner-health", reader_secret: "OWNER_HEALTH", hold_secret: "EXACTH2O_MANUAL_HOLD_SECRET", default_curve: "matts greenhouse pots" };
 const benchRecord = () => ({ ...BENCH, label: "4 Pot Testbed", calibration_enabled: true, disabled_reason: null, single_probe_pattern: null, pulse_seconds: 3, single_pulse_seconds: 5, protected_pots: [], reader_base_url: "https://pi2.test/owner-health", reader_secret: "TESTBED_OWNER_HEALTH", hold_secret: null, default_curve: null });
 const benchSetup = (pots: number[]) => ({ name: "bench", mode: "calibration", curve: "curve", pots: pots.map((pot) => ({ pot, group: "g", target: null })) });
 const basic = (user: string, pass: string) => "Basic " + btoa(user + ":" + pass);
@@ -849,7 +869,7 @@ Deno.test("a second machine runs its own Autopair: own reader, own valve map, ow
   check(bench.progress.phase === "receipt" && rpcBodies.length === 1 && rpcBodies[0].run_id === bench.id && rpcBodies[0].expected_valve === "0x20:1", "the pulse is asked for this machine's own valve route: " + JSON.stringify(rpcBodies));
   confirm();
   await tick(bench);
-  level["Q1:2"] += 13;
+  level["Q1:2"] += 40;
   skew += 61000;
   await until(() => bench.status === "review", 40, bench);
   const m = bench.progress.matches[0];
@@ -1022,7 +1042,7 @@ Deno.test("a saved record is read with the same access as an open run, on its ow
   Object.assign(run, { status: "closed" });
   traceRows = [{ run_id: RUN, pot: 1, saved_at: "2026-12-02T03:00:00Z", trace: { pot: 1, command: "c1", before: {}, after: {}, queuedAt: 1 } }];
   accessRows = [{ project_id: BENCH.project_id, role: "researcher" }];
-  check((await act({ action: "record" })).error === "Rhee project access is required.", "no Rhee access, no Rhee record");
+  check((await act({ action: "record" })).error === "Access to this system is required.", "no Rhee access, no Rhee record");
   const elsewhere = await act({ action: "record", projectId: BENCH.project_id });
   check(elsewhere.run === null && !elsewhere.error, "Rhee's run is not found under the testbed: " + JSON.stringify(elsewhere));
   check((await act({ action: "trace", pot: 1, projectId: BENCH.project_id })).error === "This pot is unavailable in the current setup.", "nor are its traces");
@@ -1037,4 +1057,297 @@ Deno.test("record on an open run answers as status does and leaves it running", 
   reset([1]);
   const open = (await act({ action: "record" })).run;
   check(open?.id === RUN && open.status === "running" && open.readOnly === undefined && open.owner === true, "the open run is not turned into a record");
+});
+
+const operate = async (body: Record<string, unknown>) =>
+  await (await handler(new Request("http://fn/rhee-discovery", {
+    method: "POST", headers: { Authorization: "Bearer user" }, body: JSON.stringify({ id: RUN, projectId: RHEE.project_id, ...body }),
+  }))).json();
+const pair = (name: string, key: string, channel: number) => ({
+  name, Sensor: { boardSerialId: key.split(":")[0], address: key.split(":")[1] }, Valve: { relayAddress: "0x24", address: String(channel) },
+});
+// One pot: baseline, one pulse, then `rise` happens and the verdict is read.
+async function trial(pot: number, rise: string | null) {
+  await until(() => run.progress.phase === "receipt");
+  check(commands.at(-1)!.pot === pot, "the pulse went to pot " + pot);
+  confirm();
+  await tick();
+  if (rise) level[rise] += 40;
+  skew += 61000;
+  const before = commands.length;
+  await until(() => run.status !== "running" || !!run.progress.evidence[pot] && run.progress.lastPot === pot);
+  check(commands.length === before, "no second pulse while pot " + pot + " was being judged");
+}
+
+Deno.test("a sequence opens the next valve only after a match, and a pause keeps the rest unwatered", options, async () => {
+  reset([1, 2, 3]);
+  run.progress.sequence = true;
+  await trial(1, "B1:A");
+  check(run.status === "running" && run.progress.matches.length === 1, "a match moves on");
+  await trial(2, null);
+  check(run.status === "review" && /Paused at pot 2/.test(run.progress.message), "no response pauses at that pot");
+  check(commands.length === 2, "pot 3 was not watered");
+  check(run.progress.missing.join() === "2,3", "pot 2 and the pots not reached stay on the list");
+  await operate({ action: "retry", skip: [2] });
+  check(run.status === "running" && run.setup.pots[run.progress.potIndex].pot === 3, "skip continues with pot 3");
+  await trial(3, "B1:C");
+  check(run.status === "review" && run.progress.missing.join() === "2", "pot 2 is still unresolved, never matched by elimination");
+  check(commands.length === 3, "one pulse per tested pot");
+});
+
+Deno.test("the rest time between waterings is waited out with a fresh baseline", options, async () => {
+  reset([1, 2]);
+  run.progress.sequence = true;
+  rpcMode = "cooling";
+  await until(() => rpcCalls > 0);
+  check(run.status === "running" && run.progress.phase === "baseline", "it waits and does not pause");
+  check(Object.keys(run.progress.baseline).length === 0, "the old baseline is dropped");
+  check(commands.length === 0, "no water");
+  rpcMode = "ok";
+  await trial(1, "B1:A");
+  check(run.progress.matches.length === 1, "it carries on and matches");
+});
+
+Deno.test("two sensors rising together pause the sequence", options, async () => {
+  reset([1, 2]);
+  run.progress.sequence = true;
+  await until(() => run.progress.phase === "receipt");
+  confirm();
+  await tick();
+  level["B1:A"] += 13;
+  level["B1:B"] += 12;
+  skew += 61000;
+  await until(() => run.status !== "running");
+  check(!run.progress.matches.length && commands.length === 1, "no match and no second valve");
+});
+
+Deno.test("other watering during a trial pauses the sequence", options, async () => {
+  for (const kind of ["hold", "automatic", "pulse"]) {
+    reset([1, 2]);
+    run.progress.sequence = true;
+    await until(() => run.progress.phase === "receipt");
+    confirm();
+    await tick();
+    if (kind === "hold") holdRows = [{ id: "h" }];
+    if (kind === "automatic") valveRows = [{ event_id: "v", valve_key: "0x24:9" }];
+    if (kind === "pulse") commands.push({ client_request_id: "someone-else", pot: 9, command_type: "manual_water", requested_at: new Date(Date.now() + 1000).toISOString(), status: "succeeded" });
+    level["B1:A"] += 13;
+    skew += 61000;
+    await until(() => run.status !== "running");
+    check(/Other watering overlapped/.test(run.progress.message) && !run.progress.matches.length, kind + " holds the verdict");
+  }
+});
+
+Deno.test("a retest confirms saved pairings, finds the missing one, and flags a wrong one", options, async () => {
+  reset([1, 2, 3]);
+  run.progress.sequence = true;
+  run.setup.retest = true;
+  // Pot 1 is paired. Pot 2 is unpaired, but its usual name is already on pot 4's outlet (the pot 96 case).
+  // Pot 3 is paired to the wrong sensor.
+  pairingRows = [pair("Zone1-Pot01", "B1:A", 1), pair("Zone1-Pot02", "B1:D", 4), pair("Zone1-Pot03", "B1:E", 3)];
+  await trial(1, "B1:A");
+  check(run.progress.matches[0].installed === true && run.progress.matches[0].name === "Zone1-Pot01", "saved pairing confirmed");
+  await trial(2, "B1:B");
+  check(run.progress.matches[1].sensorKey === "B1:B" && !run.progress.matches[1].installed, "the unpaired pot is found despite the old name");
+  await trial(3, "B1:C");
+  check(run.status === "review" && run.progress.evidence[3].reason === "Saved sensor is B1:E but B1:C responded", "disagreement is held, not changed");
+  run.progress.missing = [];
+  run.setup.pots.pop();
+  await operate({ action: "apply" });
+  check(/Zone1-Pot02 is already used for another outlet/.test(run.progress.message) && commands.length === 3, "installing never overwrites the other outlet's name");
+});
+
+Deno.test("a retest never matches a sensor that belongs to another pot", options, async () => {
+  reset([1]);
+  run.progress.sequence = true;
+  run.setup.retest = true;
+  pairingRows = [pair("Zone1-Pot04", "B1:D", 4)];
+  await trial(1, "B1:D");
+  check(run.status === "review" && !run.progress.matches.length && /already has a controller route/.test(run.progress.evidence[1].reason), "held for review");
+});
+
+Deno.test("a fully confirmed retest is ready with no controller change", options, async () => {
+  reset([1]);
+  run.progress.sequence = true;
+  run.setup.retest = true;
+  pairingRows = [pair("Zone1-Pot01", "B1:A", 1)];
+  await trial(1, "B1:A");
+  await until(() => run.status === "review");
+  await operate({ action: "apply" });
+  check(run.status === "ready" && commands.length === 1, "nothing to install");
+});
+
+Deno.test("a paired pot still needs the retest choice before it can be watered", options, async () => {
+  reset([1]);
+  run.status = "closed";
+  pairingRows = [pair("Zone1-Pot01", "B1:A", 1)];
+  const setup = { name: "x", mode: "calibration", curve: "curve", pots: [{ pot: 1, group: "g", target: null }] };
+  const refused = await operate({ action: "start", version: 2, setup });
+  check(/already has a controller pairing/.test(refused.error), "refused without it");
+  const started = await operate({ action: "start", version: 2, setup: { ...setup, retest: true } });
+  check(started.run?.status === "running", "accepted with it");
+});
+
+// ---------------------------------------------------------------- any number of pots
+// A whole run at the pace measured on Rhee on December 1: 4.9 s a read, about 7 minutes a pass over 85 sensors.
+type Plant = {
+  pots: number; sensors: number; readMs?: number; tauMs?: number; rise?: number;
+  wrong?: Record<number, string | null>; bad?: (key: string, n: number, at: number) => boolean;
+  offline?: (at: number) => boolean; gap?: (pot: number) => number; maxTicks?: number;
+};
+async function wholeRun(p: Plant) {
+  twoMachines();
+  const list = Array.from({ length: p.sensors }, (_, n) => "Q" + (1 + Math.floor(n / 60)) + ":" + n);
+  benchKeys = list;
+  benchOutlets = p.pots;
+  for (const k of list) asked[k] = 0;
+  machineRows = [rheeRecord, { ...benchRecord(), pulse_seconds: 10, single_pulse_seconds: 10 }];
+  const wet: Record<string, number> = {}; // when water reached each sensor
+  const begun = Date.now();
+  online = () => !p.offline?.(Date.now() - begun);
+  // Pot n's true sensor is deliberately not in pot order.
+  const truth = (pot: number) => list[(pot * 37 + 5) % p.sensors];
+  reader = (key, n) => {
+    skew += p.readMs ?? 4900;
+    if (p.bad?.(key, n, Date.now() - begun)) return json({ error: "The probe returned no valid reading." }, 503);
+    const i = list.indexOf(key), since = wet[key] ? Date.now() - wet[key] : -1;
+    const up = since < 0 ? 0 : (p.rise ?? 130) * (1 - Math.exp(-since / (p.tauMs ?? 300000)));
+    return json({ sensorKey: key, rawValue: 1800 + i + up + Math.sin(n * 2.3 + i), capturedAt: new Date().toISOString() });
+  };
+  const call = async (body: Record<string, unknown>) => await (await handler(new Request("http://fn/rhee-discovery", {
+    method: "POST", headers: { Authorization: "Bearer user" },
+    body: JSON.stringify({ projectId: BENCH.project_id, deviceId: BENCH.device_id, ...body }),
+  }))).json();
+  const started = await call({ action: "start", version: 2, setup: benchSetup(Array.from({ length: p.pots }, (_, n) => n + 1)) });
+  if (!started.run) throw Error("did not start: " + started.error);
+  const target = others.at(-1)!;
+  let ticks = 0, largest = 0;
+  const drive = async () => {
+    for (; target.status === "running" && ticks < (p.maxTicks ?? 60000); ticks++) {
+      skew += 5000; // the scheduler looks every 5 seconds
+      const pot = commands.at(-1)?.pot;
+      if (target.progress.phase === "receipt" && commands.at(-1)!.status === "queued") {
+        const reached = p.wrong && pot in p.wrong ? p.wrong[pot] : truth(pot);
+        if (reached) wet[reached] = Date.now();
+        confirm({ result: { dryRun: false, pulses: [{ startedAt: new Date(Date.now()).toISOString() }] } });
+        skew += 10000;
+        Object.assign(commands.at(-1)!, { completed_at: new Date().toISOString() });
+        skew += p.gap?.(pot) ?? 0;
+      }
+      await tick(target);
+      largest = Math.max(largest, JSON.stringify(target.progress).length);
+    }
+    return { ticks, right: target.progress.matches.filter((m: any) => m.sensorKey === truth(m.pot)).length,
+      wrongMatches: target.progress.matches.filter((m: any) => m.sensorKey !== truth(m.pot)).length,
+      pulses: commands.length, minutes: Math.round((Date.now() - begun) / 60000), kb: Math.round(largest / 1024), status: target.status, message: target.progress.message };
+  };
+  return { target, drive, call, truth, list };
+}
+
+Deno.test("every run size matches each pot to its own sensor with one 10-second pulse per pot", options, async () => {
+  for (const plant of [{ pots: 1, sensors: 1 }, { pots: 4, sensors: 12 }, { pots: 10, sensors: 85 }, { pots: 24, sensors: 120 }]) {
+    const w = await wholeRun(plant), out = await w.drive();
+    check(out.status === "review" && out.right === plant.pots && !out.wrongMatches && out.pulses === plant.pots, plant.pots + " pots: " + JSON.stringify(out));
+  }
+});
+Deno.test("the same run gives the same matches every time", options, async () => {
+  const seen = new Set<string>();
+  for (let n = 0; n < 3; n++) {
+    const w = await wholeRun({ pots: 6, sensors: 40 });
+    await w.drive();
+    seen.add(w.target.progress.matches.map((m: any) => m.pot + m.sensorKey).join());
+  }
+  check(seen.size === 1 && [...seen][0].split(",").length === 6, "identical results");
+});
+Deno.test("slow soil, missed reads, a short controller outage and a worker gap do not end a run", options, async () => {
+  for (const extra of [
+    { tauMs: 900000 },
+    { bad: (_: string, n: number) => n > 1 && n % 13 === 0 },
+    { offline: (t: number) => t > 40 * 60000 && t < 45 * 60000 },
+    { gap: (pot: number) => pot === 3 ? 240000 : 0 },
+  ] as Partial<Plant>[]) {
+    const w = await wholeRun({ pots: 6, sensors: 85, ...extra }), out = await w.drive();
+    check(out.status === "review" && out.right === 6 && out.pulses === 6, JSON.stringify(out));
+  }
+});
+Deno.test("a long controller outage pauses the run without opening another valve", options, async () => {
+  const w = await wholeRun({ pots: 4, sensors: 40, offline: (t) => t > 12 * 60000 }), out = await w.drive();
+  const pulses = out.pulses;
+  check(out.status === "review" && /Waiting for a fresh/.test(out.message) && pulses <= 2 && !out.wrongMatches, JSON.stringify(out));
+});
+Deno.test("a pot whose water reaches no sensor, another pot's sensor, or two sensors pauses before the next valve", options, async () => {
+  const none = await wholeRun({ pots: 4, sensors: 40, wrong: { 2: null } }), a = await none.drive();
+  check(a.status === "review" && a.pulses === 2 && a.right === 1 && !a.wrongMatches, "no response: " + JSON.stringify(a));
+  const w = await wholeRun({ pots: 4, sensors: 40, tauMs: 60000 });
+  const shared = await wholeRun({ pots: 4, sensors: 40, tauMs: 60000, wrong: { 2: w.truth(1) } }), b = await shared.drive();
+  check(b.status === "review" && b.pulses === 2 && !b.wrongMatches, "another pot's sensor: " + JSON.stringify(b));
+});
+Deno.test("a sensor that drops out stops the run before water; the operator can continue without it", options, async () => {
+  const w = await wholeRun({ pots: 4, sensors: 40, bad: (k, n) => k === "Q1:3" && n > 1 }), first = await w.drive();
+  check(first.status === "review" && first.pulses === 0 && /Q1:3 stopped giving readings/.test(first.message), JSON.stringify(first));
+  const status = await w.call({ action: "status" });
+  check(status.run.coverage.short.join() === "Q1:3", "the screen is told which sensor");
+  check((await w.call({ action: "leave_out", id: w.target.id, keys: ["Q1:9"] })).error, "a working sensor cannot be left out");
+  const left = await w.call({ action: "leave_out", id: w.target.id, keys: ["Q1:3"] });
+  check(left.run?.leftOut.join() === "Q1:3" && !left.run.coverage?.short.length && commands.length === 0, "recorded, and no water moved");
+  await w.call({ action: "retry", id: w.target.id });
+  const out = await w.drive();
+  check(out.status === "review" && out.right === 4 && out.pulses === 4, JSON.stringify(out));
+});
+Deno.test("an experiment watering its own pots does not stop a run; any other watering does", options, async () => {
+  for (const own of [true, false]) {
+    const w = await wholeRun({ pots: 3, sensors: 24 });
+    benchOutlets = 12;
+    experimentRows = [{ id: "e", name: "Study", status: "active", current_revision_id: "r", project_id: BENCH.project_id }];
+    assignmentRows = [{ experiment_id: "e", revision_id: "r", pairing_name: "Study pot", sensor_key_snapshot: "ZZ:1", valve_key_snapshot: "0x20:9", pot_number: 9, project_id: BENCH.project_id }];
+    let added = false;
+    const inner = reader;
+    reader = (key, n) => {
+      if (!added && w.target.progress.phase === "observe") {
+        added = true;
+        commands.unshift({ client_request_id: "other", pot: 9, command_type: "manual_water", status: "succeeded", requested_at: new Date().toISOString(), payload: { valve_keys: [own ? "0x20:9" : "0x20:8"] } });
+      }
+      return inner(key, n);
+    };
+    const out = await w.drive();
+    check(added && out.status === "review" && (own ? out.right === 3 : /Other watering overlapped/.test(out.message)), own + JSON.stringify(out));
+  }
+});
+Deno.test("more than 19 matches install in batches from one approval", options, async () => {
+  const w = await wholeRun({ pots: 24, sensors: 30 });
+  await w.drive();
+  const batches: any[] = [];
+  install = (b) => {
+    batches.push(b);
+    check(w.target.status === "review" && w.target.revision === b.expected_revision && Date.parse(w.target.lease_until) > Date.now(), "the database's own rules for a batch hold");
+    const made = b.commands.filter((c: any) => c.command_type === "create_pairing").map((c: any) => c.payload);
+    benchPairings.push(...made.map((c: any) => ({ name: c.name, Sensor: { boardSerialId: c.sensor_key.split(":")[0], address: c.sensor_key.split(":")[1] }, Valve: { relayAddress: c.valve_key.split(":")[0], address: c.valve_key.split(":")[1] }, Calibration: { name: "curve" } })));
+    commands.push({ batch_id: b.batch_id, status: "succeeded", completed_at: new Date().toISOString() });
+    Object.assign(w.target, { status: "applying", revision: w.target.revision + 1, lease_until: null });
+    w.target.progress.batch = b.batch_id;
+  };
+  try {
+    const asked = await w.call({ action: "apply", id: w.target.id });
+    check(!asked.error, "install starts: " + asked.error + " revision " + w.target.revision + " lease " + w.target.lease_until);
+    for (let n = 0; n < 6 && w.target.status !== "ready"; n++) await tick(w.target);
+  } finally { install = null; }
+  check(w.target.status === "ready" && batches.length === 2 && benchPairings.length === 24, batches.length + " batches, " + benchPairings.length + " pairings " + w.target.progress.message);
+});
+
+Deno.test("a pot whose name is on another pot's valve is never reported as saved", options, async () => {
+  const w = await wholeRun({ pots: 2, sensors: 6 });
+  await w.drive();
+  const [first, second] = w.target.progress.matches;
+  // Pot 2's valve carries pot 1's name, as Zone4-Pot96 does on pot 97's valve.
+  second.name = first.name;
+  second.installed = true;
+  benchPairings.push({ name: second.name, Sensor: { boardSerialId: second.sensorKey.split(":")[0], address: second.sensorKey.split(":")[1] }, Valve: { relayAddress: second.valveKey.split(":")[0], address: second.valveKey.split(":")[1] }, Calibration: { name: "curve" } });
+  let installs = 0;
+  install = () => { installs++; };
+  let asked: any;
+  try { asked = await w.call({ action: "apply", id: w.target.id }); } finally { install = null; }
+  const said = String(asked.error ?? "") + " " + w.target.progress.message;
+  check(w.target.status !== "ready", "not ready: " + said);
+  check(/already used for another outlet/.test(said), "it says why: " + said);
+  check(installs === 0, "nothing was sent to the controller");
 });

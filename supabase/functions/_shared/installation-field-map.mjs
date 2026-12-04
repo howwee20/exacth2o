@@ -1,51 +1,9 @@
-// User-confirmed physical routes, 2026-11-01. Pot numbers are physical identities.
-export const FIELD_PROJECT_ID = '22222222-2222-4222-8222-222222222222';
-export const FIELD_DEVICE_ID = '3100e37ee3205651fe3dd86dafd4dc0c';
-export const FIELD_MAP_VERSION = '2026-11-01';
-export const UNRESOLVED_POTS = Object.freeze([63, 87, 88, 89, 90]);
-export const PROTECTED_POTS = Object.freeze(Array.from({length: 12}, (_, i) => i + 65));
-
-export const FIELD_MAP = Object.freeze(Array.from({length: 100}, (_, i) => {
-  const pot = i + 1;
-  const status = UNRESOLVED_POTS.includes(pot) ? 'unresolved' : PROTECTED_POTS.includes(pot) ? 'protected' : 'verified';
-  let output = status === 'unresolved' ? null : pot;
-  if (pot === 83) output = 84;
-  if (pot === 84) output = 83;
-  if (pot === 86) output = 96;
-  if (pot >= 96) output = pot - 10;
-  const relayAddress = output == null ? null : output <= 48 ? 36 : 32;
-  const channel = output == null ? null : output <= 48 ? output : output - 48;
-  return Object.freeze({pot, output, relayAddress, channel, status});
-}));
-
-export function isFieldInstallation(projectId, deviceId) {
-  return projectId === FIELD_PROJECT_ID && deviceId === FIELD_DEVICE_ID;
-}
-
+// Valve keys and the AutoPair route check shared by every machine. Each machine's map comes from
+// its own manual_valve_routes rows (see machines.mjs); no machine's map is kept in code.
 export function normalizedValveKey(value) {
   const match = /^(0x[0-9a-f]+|\d+):(\d+)$/i.exec(String(value ?? '').trim());
   if (!match) return null;
   return `${Number(match[1])}:${Number(match[2])}`;
-}
-
-export function fieldPotForValve(value) {
-  const key = normalizedValveKey(value);
-  return FIELD_MAP.find(row => row.relayAddress != null && `${row.relayAddress}:${row.channel}` === key) ?? null;
-}
-
-export function fieldValveBlockReason(value) {
-  const key = normalizedValveKey(value);
-  if (key === '32:15') return 'Pot 63 is excluded until its route is fixed.';
-  const row = fieldPotForValve(value);
-  if (!row) return 'This output has no confirmed physical pot route.';
-  if (row.status === 'protected') return 'Pan’s live experiment is protected.';
-  return null;
-}
-
-/** Enforced at command intake as well as in the map. No hardware is operated here. */
-export function assertAutocalibrationCommandsAllowed({projectId, deviceId, commands, pairings}) {
-  if (!isFieldInstallation(projectId, deviceId)) return;
-  assertAutocalibrationRoutes({commands, pairings, blockReason: fieldValveBlockReason});
 }
 
 /** The same check for any machine: blockReason judges a valve against that machine's own map. */

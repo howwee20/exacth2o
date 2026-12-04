@@ -64,7 +64,7 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
   await expect(card.getByRole('button',{name:'Stop live readings'})).toBeVisible();
   await expect(card.getByRole('button',{name:'Pairing',exact:true})).toHaveAttribute('aria-expanded','false');
   await more.click();
-  await expect(card.getByRole('group',{name:/VWC .* for 37 sensors/})).toBeVisible();
+  await expect(card.getByRole('group',{name:/Change in VWC \(points\) for 37 sensors/})).toBeVisible();
   await expect(card.locator('canvas')).toBeVisible();
   await expect(card.getByRole('button',{name:'Overlay',exact:true})).toHaveAttribute('aria-pressed','true');
   await expect(card.getByRole('button',{name:/Pot 1 .*Manual hold/})).toBeVisible();
@@ -79,7 +79,6 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
   await card.getByRole('button',{name:'Hide all',exact:true}).click();
   await card.getByRole('button',{name:/^D30GQN2D:A,/}).click();
   await pots.click();
-  await choose('Change since first reading');
   await choose('Raw counts');
   await expect(card.getByRole('group',{name:/Change in raw counts for 1 sensor/})).toBeVisible();
   await pots.click();

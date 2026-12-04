@@ -1,6 +1,7 @@
 import { readFileSync, renameSync, writeFileSync } from 'fs'
 import { ValveWatchdog, WatchdogState } from './ValveWatchdog'
 import { monotonicMs } from '../services/ValveArbiter'
+import { gpioRelayFromEnv } from '../services/GpioRelayBackend'
 
 // Entry point for the valve_watchdog service. See ValveWatchdog for the design.
 const cronUrl = (process.env.VALVE_WATCHDOG_CRON_URL || 'http://cron_svc:3000/v1').replace(/\/+$/, '')
@@ -12,8 +13,10 @@ const pins = String(process.env.VALVE_WATCHDOG_RESET_GPIOS || '16')
   .map((pin) => Number(pin.trim()))
   .filter((pin) => Number.isInteger(pin) && pin >= 0 && pin <= 27)
 
+// GPIO relay machines have no RESET line: the relay agent locks its outputs off instead.
+const relay = gpioRelayFromEnv()
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const rpio = process.platform === 'linux' ? require('rpio') : require('../controllers/mocks/rpio')
+const rpio = relay ? null : process.platform === 'linux' ? require('rpio') : require('../controllers/mocks/rpio')
 
 function loadState(): WatchdogState | null {
   try {
@@ -25,8 +28,8 @@ function loadState(): WatchdogState | null {
 
 const initial = loadState()
 // Match the controller's GPIO backend; this installation has no /dev/gpiomem.
-rpio.init({ mapping: 'gpio', gpiomem: false })
-for (const pin of pins) rpio.open(pin, rpio.OUTPUT, initial?.tripped ? rpio.LOW : rpio.HIGH)
+if (rpio) rpio.init({ mapping: 'gpio', gpiomem: false })
+if (rpio) for (const pin of pins) rpio.open(pin, rpio.OUTPUT, initial?.tripped ? rpio.LOW : rpio.HIGH)
 
 const watchdog = new ValveWatchdog({
   mono: monotonicMs,
@@ -35,8 +38,18 @@ const watchdog = new ValveWatchdog({
     if (!response.ok) throw new Error(`arbiter status ${response.status}`)
     return response.json()
   },
-  assertReset: () => { for (const pin of pins) rpio.write(pin, rpio.LOW) },
-  releaseReset: () => { for (const pin of pins) rpio.write(pin, rpio.HIGH) },
+  assertReset: () => {
+    if (relay) {
+      // Unreachable agent: it still closes on its own deadline. The next tick asserts again.
+      try { relay.trip() } catch (error) { console.error('Relay lockout not confirmed', error) }
+      return
+    }
+    for (const pin of pins) rpio.write(pin, rpio.LOW)
+  },
+  releaseReset: () => {
+    if (relay) { relay.release(); return }
+    for (const pin of pins) rpio.write(pin, rpio.HIGH)
+  },
   notifyTrip: async (reason) => {
     await fetch(`${cronUrl}/valves/watchdog`, {
       method: 'POST',

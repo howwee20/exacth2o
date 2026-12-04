@@ -65,6 +65,21 @@ function finiteNumber(value: unknown): number | null {
  * device_config_state is the authoritative live configuration; public.pairings
  * is retained only as a legacy fallback because it can drift from the device.
  */
+const pairingLabel = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i;
+
+/** "12-a" and "Q-41" carry their pot's number; "Sensor One" does not. */
+function numberFromOwnName(name: string) {
+  const match = /^(\d{1,3})-|-(\d{1,3})$/.exec(name);
+  const pot = Number(match?.[1] ?? match?.[2] ?? 0);
+  return pot >= 1 ? pot : null;
+}
+
+/** On a one-board machine a pot with no number in its name is its valve output. A confirmed valve map overrides this. */
+function valveOutput(relayAddress: string, channel: string) {
+  const output = Number(channel);
+  return Number(relayAddress) === 0x20 && Number.isInteger(output) && output >= 1 ? output : null;
+}
+
 export function pairingsFromDeviceConfigState(
   pairings: unknown,
   groups: unknown,
@@ -81,24 +96,31 @@ export function pairingsFromDeviceConfigState(
     }
   }
 
+  // A pot may have its machine's own name, unless a Zone1-Pot01 name already has that pot.
+  const labelledPots = new Set(pairings.map((raw) => Number(pairingLabel.exec(String(recordValue(raw)?.name ?? "").trim())?.[2])));
+  const relayBoards = new Set(pairings.map((raw) => recordValue(recordValue(raw)?.Valve)?.relayAddress).filter(Boolean));
+  const ownPot = (name: string, relayAddress: string, channel: string) => {
+    const pot = numberFromOwnName(name) ?? (relayBoards.size === 1 ? valveOutput(relayAddress, channel) : null);
+    return pot === null || labelledPots.has(pot) ? null : pot;
+  };
   const normalized: PairingRow[] = [];
   for (const rawPairing of pairings) {
     const pairing = recordValue(rawPairing);
     if (!pairing) continue;
 
     const name = typeof pairing.name === "string" ? pairing.name.trim() : "";
-    const label = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i.exec(name);
+    const label = pairingLabel.exec(name);
     const sensor = recordValue(pairing.Sensor);
     const valve = recordValue(pairing.Valve);
     const calibration = recordValue(pairing.Calibration);
     const sourceSensorId = finiteNumber(pairing.sensorId);
     const sourceValveId = finiteNumber(pairing.valveId);
-    const zone = label ? Number(label[1]) : null;
-    const potNumber = label ? Number(label[2]) : null;
     const sensorBoard = typeof sensor?.boardSerialId === "string" ? sensor.boardSerialId.trim() : "";
     const sensorAddress = typeof sensor?.address === "string" ? sensor.address.trim() : String(sensor?.address ?? "").trim();
     const relayAddress = typeof valve?.relayAddress === "string" ? valve.relayAddress.trim() : "";
     const valveAddress = typeof valve?.address === "string" ? valve.address.trim() : String(valve?.address ?? "").trim();
+    const potNumber = label ? Number(label[2]) : ownPot(name, relayAddress, valveAddress);
+    const zone = label ? Number(label[1]) : potNumber === null ? null : Math.ceil(potNumber / 25);
     const target = finiteNumber(pairing.WTCPercentLimit);
     const openTime = finiteNumber(pairing.ValveOpenTime);
     const interval = finiteNumber(pairing.MeasurementInterval);

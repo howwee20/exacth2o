@@ -1,0 +1,316 @@
+{
+  "label": "Rhee",
+  "projectId": "22222222-2222-4222-8222-222222222222",
+  "deviceId": "3100e37ee3205651fe3dd86dafd4dc0c",
+  "install": {
+    "method": "balena",
+    "fleet": "basyalbi/matt"
+  },
+  "confirm": [],
+  "valves": {
+    "backend": "expand13",
+    "boards": [
+      "0x20",
+      "0x24",
+      "0x26"
+    ],
+    "resetGpios": [
+      16
+    ]
+  },
+  "probes": {
+    "valuesPerReading": 3,
+    "adapters": {
+      "mappings": [
+        {
+          "boardSerial": "D30GQN2E",
+          "sensorAddresses": [
+            "1",
+            "2",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            "p",
+            "q",
+            "r",
+            "s",
+            "t",
+            "u",
+            "v",
+            "w",
+            "x"
+          ]
+        },
+        {
+          "boardSerial": "D30GQN2D",
+          "sensorAddresses": [
+            "1",
+            "2",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "U",
+            "V",
+            "W",
+            "X",
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            "p",
+            "q",
+            "r",
+            "s",
+            "u",
+            "v",
+            "w",
+            "x"
+          ]
+        }
+      ],
+      "lastAssignedAddress": 0
+    }
+  },
+  "pulse": {
+    "maxSeconds": 60,
+    "maxValveSeconds": 120
+  },
+  "health": {
+    "publicUrl": "https://3100e37ee3205651fe3dd86dafd4dc0c.balena-devices.com",
+    "controllerIpv4": "35.8.86.10",
+    "potMap": [
+      {
+        "pot": 41,
+        "name": "Zone2-Pot41",
+        "sensor": "D30GQN2D:p",
+        "valve": "0x24:41",
+        "note": "standard"
+      },
+      {
+        "pot": 42,
+        "name": "Zone2-Pot42",
+        "sensor": "D30GQN2D:q",
+        "valve": "0x24:42",
+        "note": "standard"
+      },
+      {
+        "pot": 43,
+        "name": "Zone2-Pot43",
+        "sensor": "D30GQN2D:r",
+        "valve": "0x24:43",
+        "note": "standard"
+      },
+      {
+        "pot": 44,
+        "name": "Zone2-Pot44",
+        "sensor": "D30GQN2D:s",
+        "valve": "0x24:44",
+        "note": "standard"
+      },
+      {
+        "pot": 45,
+        "name": "Zone2-Pot45",
+        "sensor": "D30GQN2D:o",
+        "valve": "0x24:45",
+        "note": "replacement o"
+      },
+      {
+        "pot": 46,
+        "name": "Zone2-Pot46",
+        "sensor": "D30GQN2D:u",
+        "valve": "0x24:46",
+        "note": "standard"
+      },
+      {
+        "pot": 47,
+        "name": "Zone2-Pot47",
+        "sensor": "D30GQN2D:v",
+        "valve": "0x24:47",
+        "note": "standard"
+      },
+      {
+        "pot": 48,
+        "name": "Zone2-Pot48",
+        "sensor": "D30GQN2D:w",
+        "valve": "0x24:48",
+        "note": "standard"
+      },
+      {
+        "pot": 49,
+        "name": "Zone2-Pot49",
+        "sensor": "D30GQN2D:x",
+        "valve": "0x20:1",
+        "note": "standard"
+      },
+      {
+        "pot": 50,
+        "name": "Zone2-Pot50",
+        "sensor": "D30GQN2D:2",
+        "valve": "0x20:2",
+        "note": "standard"
+      },
+      {
+        "pot": 91,
+        "name": "Zone4-Pot91",
+        "sensor": "D30GQN2E:p",
+        "valve": "0x20:44",
+        "note": "standard"
+      },
+      {
+        "pot": 92,
+        "name": "Zone4-Pot92",
+        "sensor": "D30GQN2E:q",
+        "valve": "0x20:45",
+        "note": "standard"
+      },
+      {
+        "pot": 93,
+        "name": "Zone4-Pot93",
+        "sensor": "D30GQN2E:o",
+        "valve": "0x20:46",
+        "note": "software assignment updated July 23"
+      },
+      {
+        "pot": 94,
+        "name": "Zone4-Pot94",
+        "sensor": "D30GQN2E:s",
+        "valve": "0x20:47",
+        "note": "standard"
+      },
+      {
+        "pot": 95,
+        "name": "Zone4-Pot95",
+        "sensor": "D30GQN2E:r",
+        "valve": "0x20:48",
+        "note": "software assignment updated July 23"
+      },
+      {
+        "pot": 96,
+        "name": "Zone4-Pot96",
+        "sensor": "D30GQN2E:u",
+        "valve": "0x20:39",
+        "note": "piped from row 86"
+      },
+      {
+        "pot": 97,
+        "name": "Zone4-Pot97",
+        "sensor": "D30GQN2E:v",
+        "valve": "0x20:40",
+        "note": "piped from row 87"
+      },
+      {
+        "pot": 98,
+        "name": "Zone4-Pot98",
+        "sensor": "D30GQN2E:w",
+        "valve": "0x20:41",
+        "note": "piped from row 88"
+      },
+      {
+        "pot": 99,
+        "name": "Zone4-Pot99",
+        "sensor": "D30GQN2E:x",
+        "valve": "0x20:42",
+        "note": "piped from row 89"
+      },
+      {
+        "pot": 100,
+        "name": "Zone4-Pot100",
+        "sensor": "D30GQN2E:2",
+        "valve": "0x20:43",
+        "note": "piped from row 90"
+      }
+    ]
+  },
+  "pairingHistory": {
+    "changes": [
+      {
+        "changedAt": "2026-07-26T18:08:26.000Z",
+        "mappings": [
+          {
+            "sensorId": 641,
+            "beforePairingName": "Zone1-Pot19",
+            "afterPairingName": "Zone3-Pot69"
+          },
+          {
+            "sensorId": 645,
+            "beforePairingName": "Zone1-Pot23",
+            "afterPairingName": "Zone3-Pot73"
+          },
+          {
+            "sensorId": 691,
+            "beforePairingName": "Zone3-Pot69",
+            "afterPairingName": "Zone1-Pot19"
+          },
+          {
+            "sensorId": 695,
+            "beforePairingName": "Zone3-Pot73",
+            "afterPairingName": "Zone1-Pot23"
+          }
+        ]
+      }
+    ]
+  }
+}

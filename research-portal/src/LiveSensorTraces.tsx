@@ -1,3 +1,5 @@
+import { AutoPairProgress } from "./AutoPairProgress";
+import { autoPairColor } from "./autoPairColors";
 import { fixed } from "./countText";
 import { vwcText } from "./readingQuality";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -48,11 +50,11 @@ const boardOf = (key:string) => key.slice(0, key.lastIndexOf(":"));
 const describeNothing = () => null;
 
 /** Calibration traces on the experiment page layout: the same header, toolbar, pot list, chart and time bar. */
-export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;menu?:ReactNode}) {
+export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
   const [graph,setGraph] = useState<Graph|null>(null);
   const [error,setError] = useState("");
   const [raw,setRaw] = useState(false);
-  const [change,setChange] = useState(false);
+  const [change,setChange] = useState(true);
   const [selected,setSelected] = useState<string|null>(null);
   const [hidden,setHidden] = useState<Set<string>>(()=>new Set());
   const [mode,setMode] = useState<"vwc"|"watering"|"overlay">("overlay");
@@ -65,17 +67,20 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
   const [moment,setMoment] = useState("");
   const [window,setWindow] = useState({start:0,end:100});
   const attempted = useRef("");
+  const decisionPending = !!run.sequence && run.status === "review" && (run.missing.length > 0 || run.matches.length === run.setup.pots.length);
   const pauseKey = "calibration-traces-paused:"+run.id;
   const canStart = !!onAction && run.owner && run.workerVersion === 2 && run.status === "review";
   const autoToken = run.id+":"+(run.watch?.startedAt ?? 0);
   useEffect(()=>{
+    // A paused or fully matched AutoPair run waits for a decision. Starting live readings would hide it.
+    if (decisionPending) return;
     if (run.setup.mode!=="calibration" || run.watch?.paused || !canStart || busy || !onAction || attempted.current === autoToken || sessionStorage.getItem(pauseKey)) return;
     // An expired monitor can renew while the graph is open. A failed or intentionally stopped
     // monitor stays stopped until the operator asks to resume.
     if (run.watch && run.message !== "" && !run.message.startsWith("Live readings ended after") && attempted.current) return;
     attempted.current=autoToken;
     onAction("monitor");
-  },[autoToken,canStart,busy,onAction,pauseKey,run.message,run.watch,run.setup.mode]);
+  },[autoToken,canStart,busy,onAction,pauseKey,run.message,run.watch,run.setup.mode,decisionPending]);
 
   useEffect(()=>{
     let active=true, pending=false;
@@ -94,25 +99,36 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
     const stop=scheduleVisiblePolling(refresh,15000);
     return ()=>{active=false;stop();};
   },[run.id,run.projectId,run.deviceId]);
+  const matched=useMemo(()=>{
+    const groups=new Map([...run.setup.pots,...(run.setup.existing ?? [])].map(p=>[p.pot,p.group]));
+    return new Map(run.matches.map(m=>[m.sensorKey,{pot:m.pot,group:groups.get(m.pot) ?? ""}]));
+  },[run.matches,run.setup.pots,run.setup.existing]);
+  // Baseline: the last readings before this run's first opening, so one noisy first reading cannot shift a trace.
+  const firstOpening=useMemo(()=>Math.min(Infinity,...(graph?.events ?? []).map(e=>e.at)),[graph]);
   const series=useMemo<ChartSeries[]>(()=> (graph?.keys ?? []).map(name=>{
     const seen = new Map<number,number>();
     // Only the fresh graph inventory can admit a key. Status polls publish new reads between history refreshes.
     for(const [at,value] of [...(graph?.samples[name] ?? []), ...(run.watch?.samples?.[name] ?? [])]){
       if(at >= (graph?.asOf ?? 0)-86400000 && Number.isFinite(value) && value>0) seen.set(at,value);
     }
-    let first:number|undefined;
-    const points=[...seen].sort(([a],[b])=>a-b).flatMap(([timestampMs,count])=>{
+    const levels=[...seen].sort(([a],[b])=>a-b).flatMap(([timestampMs,count])=>{
       const value=raw ? count : graph?.coefficients.length ? graph.coefficients.reduceRight((v,c)=>v*count+c,0) : NaN;
       if(!Number.isFinite(value))return [];
-      first ??= value;
-      return [{timestampMs,value:change ? value-first : value}];
+      return [{timestampMs,value}];
     });
-    return {name,kind:"sensor",potNumber:0,zone:0,treatment:"unknown",plantGroup:"unknown",color:sensorColor(name),
+    const before=levels.filter(p=>p.timestampMs<firstOpening).slice(-3).map(p=>p.value).sort((a,b)=>a-b);
+    const base=before.length ? before[Math.floor(before.length/2)] : levels[0]?.value ?? 0;
+    const points=change ? levels.map(p=>({...p,value:p.value-base})) : levels;
+    const pot=matched.get(name);
+    const treatment=/drought/i.test(pot?.group ?? "") ? "drought" : /control/i.test(pot?.group ?? "") ? "control" : "unknown";
+    return {name,kind:"sensor",potNumber:pot?.pot ?? 0,zone:0,treatment,plantGroup:"unknown",color:pot ? autoPairColor(run.setup.pots,pot.pot) : sensorColor(name),
       points,rawPointCount:points.length,
       // Field trials can take several rapid readings from one probe. The newest intervals
       // describe its current sweep better than the median across those earlier trials.
       expectedIntervalMs:observedCadenceMs(points.slice(-9)),invalidCount:0,duplicateCount:0,conflictingDuplicateCount:0};
-  }),[graph,run.watch?.samples,raw,change]);
+  }),[graph,run.watch?.samples,raw,change,matched,firstOpening,run.setup.pots]);
+  // Before the first match every sensor is equal. After it, the rest step back.
+  const quietNames=useMemo(()=>matched.size ? new Set(series.filter(s=>!matched.has(s.name)).map(s=>s.name)) : undefined,[series,matched]);
   const reporting=series.filter(s=>s.points.length);
   const activeSensor=selected && reporting.some(s=>s.name===selected) && !hidden.has(selected) ? selected : null;
   const visible=useMemo(()=>new Set(series.filter(s=>!hidden.has(s.name)).map(s=>s.name)),[series,hidden]);
@@ -122,9 +138,9 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
     return [...groups].sort(([a],[b])=>a.localeCompare(b));
   },[series]);
   const marks=useMemo(()=>[
-    ...(graph?.events ?? []).map(e=>({id:e.id,at:e.at,end:e.end,label:eventLabel(e),note:false})),
-    ...(run.setup.observations ?? []).filter(n=>n.t>=(graph?.asOf ?? 0)-86400000).map(n=>({id:"note-"+n.t,at:n.t,label:clock(n.t)+" · "+n.text,note:true})),
-  ].sort((a,b)=>a.at-b.at),[graph,run.setup.observations]);
+    ...(graph?.events ?? []).map(e=>({id:e.id,at:e.at,end:e.end,label:eventLabel(e),note:false,pot:e.pot,color:run.matches.some(m=>m.pot===e.pot) ? autoPairColor(run.setup.pots,e.pot) : undefined})),
+    ...(run.setup.observations ?? []).filter(n=>n.t>=(graph?.asOf ?? 0)-86400000).map(n=>({id:"note-"+n.t,at:n.t,label:clock(n.t)+" · "+n.text,note:true,pot:undefined,color:undefined})),
+  ].sort((a,b)=>a.at-b.at),[graph,run.setup.observations,run.setup.pots,run.matches]);
   const bounds=useMemo(()=>{
     if(!graph) return null;
     const earliest=Math.min(...series.map(s=>s.points[0]?.timestampMs ?? Infinity),...marks.map(e=>e.at),graph.asOf-minutes);
@@ -132,7 +148,7 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
     return {startMs:Math.max(graph.asOf-86400000,earliest-minutes),endMs:latest};
   },[graph,series,marks]);
   const domain=useMemo(()=>bounds && ({startMs:timeFromPercent(bounds,window.start),endMs:timeFromPercent(bounds,window.end)}),[bounds,window]);
-  const measurement=useMemo(()=>({axis:(change?"Change in ":"")+(raw?"raw counts":"VWC (%)"),unit:raw?"counts":change?"VWC points":"% VWC"}),[change,raw]);
+  const measurement=useMemo(()=>({axis:change ? raw ? "Change in raw counts" : "Change in VWC (points)" : raw ? "Raw counts" : "VWC (%)", fromZero:change,unit:raw?"counts":change?"VWC points":"% VWC"}),[change,raw]);
   const selectedMark=marks.find(m=>m.id===moment);
   function zoomToEvent(id:string, at:number) {
     setMoment(id);
@@ -166,6 +182,12 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
     URL.revokeObjectURL(link.href);
   }
   const timeline=view==="overlay" ? marks : undefined;
+  function showPot(pot:number) {
+    const opening=marks.filter(m=>m.pot===pot).at(-1);
+    const key=run.matches.find(m=>m.pot===pot)?.sensorKey;
+    setSelected(key ?? null);
+    if(opening) zoomToEvent(opening.id,opening.at);
+  }
   return <section className="dt-trace-screen" aria-label="Calibration traces">
     <div className="px-exp-head"><div className="px-exp-head-row">
       <h1 className="px-title" id="experiment-builder-title">{run.setup.name}</h1>
@@ -174,7 +196,7 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
         <DisclosureMenu className="px-menu px-more-actions">
           <summary>More</summary><div className="px-menu-panel" onClick={(event) => { if ((event.target as HTMLElement).closest("a,button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
             <button type="button" onClick={()=>setRaw(!raw)}>{raw?"VWC %":"Raw counts"}</button>
-            <button type="button" onClick={()=>setChange(!change)}>{change?"Level":"Change since first reading"}</button>
+            <button type="button" onClick={()=>setChange(!change)}>{change?"Level":"Change from baseline"}</button>
             {canStop && <button type="button" disabled={busy} onClick={()=>{sessionStorage.setItem(pauseKey,"1");onAction!("stop");}}>Stop live readings</button>}
             {!canStop && canStart && <button type="button" disabled={busy} onClick={()=>{sessionStorage.removeItem(pauseKey);attempted.current=autoToken;onAction!("monitor");}}>Resume live readings</button>}
             {menu}
@@ -218,6 +240,7 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
               })}
             </div>
           </aside>
+          <AutoPairProgress run={run} sensors={reporting.length} busy={busy} onAction={onAction} onPot={showPot} onUse={onUse} />
           <section className="chart-panel-main" aria-label={view==="watering" ? "Watering activity" : "Sensor chart"}>
             {view==="watering" ? <>
               {bounds && <div className="chart-bottom-controls watering-time-controls"><TimeRangeControl bounds={bounds} value={window} onChange={setWindow} initialHours={6}/></div>}
@@ -235,7 +258,7 @@ export function LiveSensorTraces({run,busy,onAction,menu}:{run:DiscoveryRun;busy
             : split && panels.length>1 ? <SplitTraceGraphs panels={panels} series={series} selectedName={activeSensor} onSelectSeries={setSelected} loading={!graph&&!error}
                 xDomain={domain} describeTarget={describeNothing} measurement={measurement} timeline={timeline} onSelectMoment={setMoment} />
             : <SensorCanvasChart series={series} visibleNames={visible} selectedName={activeSensor} onSelectSeries={setSelected}
-                viewMode="traces" xDomain={domain} loading={!graph&&!error} measurement={measurement} timeline={timeline} onSelectMoment={setMoment}/>}
+                viewMode="traces" xDomain={domain} loading={!graph&&!error} measurement={measurement} timeline={timeline} quietNames={quietNames} onSelectMoment={setMoment}/>}
           </section>
           {bounds && view!=="watering" && <div className="chart-bottom-controls">
             {selectedMark && <p className="dt-moment" role="status">{selectedMark.label}</p>}

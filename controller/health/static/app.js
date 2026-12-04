@@ -340,8 +340,6 @@ function readingValueText(reading) {
 
 function sensorNode(row) {
   const sensor = String((row && (row.actualSensor || row.expectedSensor)) || "");
-  if (sensor.includes("D30GQN2D")) return "Node4";
-  if (sensor.includes("D30GQN2E")) return "Node2";
   return sensor.split(":")[0] || "--";
 }
 

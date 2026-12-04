@@ -55,6 +55,7 @@ from health_history import (
     record_history,
 )
 from health_host import (
+    controller_url,
     mac_network_health,
     pi_local_health,
 )
@@ -69,6 +70,7 @@ from health_scheduler import (
     scheduler_health,
 )
 from health_status import (
+    device_status,
     canonical_owner_status,
     overall_status,
 )
@@ -85,6 +87,10 @@ SAMPLER_RUNNING = False
 
 
 def public_url_health():
+    if not PUBLIC_URL:
+        # No fixed outside address on this machine, so there is nothing to check.
+        empty = {"ok": None}
+        return {"url": None, "dashboard": empty, "ownerHealth": empty, "systemConfig": empty}
     checks = {
         "dashboard": f"{PUBLIC_URL}/dashboard",
         "ownerHealth": f"{PUBLIC_URL}{public_path('/')}",
@@ -289,6 +295,14 @@ class Handler(BaseHTTPRequestHandler):
             status=200 if ok else 503,
         )
 
+    def send_device_status(self):
+        """What a machine without a fixed outside address sends to the server about itself."""
+        expected = os.environ.get("EXACTH2O_CONTROLLER_COMMAND_SECRET", "")
+        supplied = self.headers.get("X-ExactH2O-Controller-Secret", "")
+        if not expected or not hmac.compare_digest(supplied, expected):
+            return self.send_json({"error": "Controller authentication required"}, status=401)
+        return self.send_json(device_status(collect_health(notify=False, write_history=False), controller_url()))
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = internal_path(parsed.path)
@@ -299,6 +313,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_healthz(query)
         if path == "/api/owner-healthz":
             return self.send_owner_healthz(query)
+        if path == "/api/device-status":
+            return self.send_device_status()
         if path == "/login":
             if self.request_authenticated():
                 return self.redirect(query.get("next", ["/"])[0] or "/")

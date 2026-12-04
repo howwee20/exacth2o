@@ -1,5 +1,10 @@
 # Four-pot commissioning runtime
 
+The testbed's program is now the shared controller, built from `controller/machines/testbed.json`
+(see `controller-release/README.md`). It runs `gpio_relay_agent.py` in its own container and
+replaces `control.py` and `sensor-logger.py`. Those two files describe what the Pi runs until it
+is switched over; everything below is about that older setup.
+
 The saved pairing is Sensor One → Pot 1/output 1, Sensor Two → Pot 2/output 2,
 Sensor Three → Pot 3/output 3, Sensor Four → Pot 4/output 4. The sensor serials,
 SDI-12 adapter and exact Pan calibration are in `sensors.json`.

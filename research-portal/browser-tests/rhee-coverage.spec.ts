@@ -66,7 +66,7 @@ test('Rhee phone replay shows the silent board on the saved pot 4 run', async ({
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
   await page.screenshot({path:test.info().outputPath('rhee-pot4-silent-board-phone.png'),fullPage:true});
   // An earlier pot from the 84-probe pass kept no eligible list: say so instead of implying full coverage.
-  await page.getByRole('button',{name:/^Pot 1,/}).click();
+  await page.getByRole('button',{name:'Pot 1, unresolved'}).click();
   await expect(page.getByText(/pot 1 unresolved/)).toBeVisible();
   // A reload returns to the same saved state, and nothing but reads was sent.
   await page.reload();

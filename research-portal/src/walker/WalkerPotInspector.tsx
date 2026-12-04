@@ -32,7 +32,7 @@ export function WalkerPotInspector({ study, experiment, pairing, nowMs, onClose 
       const from = completed && Number.isFinite(startMs) ? startMs : Math.max(now - loadedWindowMs, Number.isFinite(startMs) ? startMs : -Infinity);
       const to = completed && Number.isFinite(endMs) ? endMs : now;
       try {
-        const { readings } = await loadExportReadings({ projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: [pairing.name], startMs: from, endMs: to, signal: controller.signal });
+        const { readings } = await loadExportReadings({ walkerArchive: true, projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: [pairing.name], startMs: from, endMs: to, signal: controller.signal });
         if (active) { setLoaded({ name: pairing.name, readings: study ? recordedOnly(readings, walkerRecording(study)) : readings }); setError(false); }
       } catch { if (active) setError(true); }
     };

@@ -1,8 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import {
-  FIELD_PROJECT_ID,
-  normalizedValveKey,
-} from "../_shared/installation-field-map.mjs";
+import { normalizedValveKey } from "../_shared/installation-field-map.mjs";
 import {
   isProjectId,
   loadMachine,
@@ -79,6 +76,12 @@ type FieldPlan = {
   field: { pot: number; key: string; before: number; after: number }[];
 };
 type Progress = {
+  // One pot at a time: the next valve opens only after this pot has a clear match.
+  sequence?: boolean;
+  installNext?: boolean; // the controller takes 19 pairings at a time
+  outageAt?: number; // start of the outage this run is waiting through
+  // Sensors the operator chose to continue without, because they stopped giving readings.
+  leftOut?: { key: string; by: string; at: number }[];
   series?: { startedAt: number; known: string[] };
 
   singlePot?: number;
@@ -172,12 +175,22 @@ const cors = {
 const reply = (data: unknown, status = 200) =>
   Response.json(data, { status, headers: cors });
 const msg = (e: unknown) => e instanceof Error ? e.message : String(e);
+// A short outage (controller check-in or database reply). Nothing was decided and nothing was queued.
+class Outage extends Error {}
+const OUTAGE_MS = 15 * 60_000;
 function requireData<T>(
-  r: { data: T; error: { message: string } | null },
+  r: { data: T; error: { message: string; code?: string } | null },
 ): NonNullable<T> {
-  if (r.error) throw Error(r.error.message);
+  // An answer from the database carries a code. No code means the reply itself was lost.
+  if (r.error) throw r.error.code ? Error(r.error.message) : new Outage("Waiting for the database.");
   return r.data as NonNullable<T>;
 }
+// One pot at a time, next valve only after a match. Every new run works this way.
+const oneByOne = (g: Progress) => g.sequence === true && !g.singlePot;
+// Time limits follow the real pace: a full pass over 85 sensors takes about 7 minutes.
+const passMs = (g: Progress) => g.candidates.length * (g.readMs ?? 0) * 1.25;
+const baselineAgeMs = (g: Progress) => Math.max(15 * 60_000, 1.5 * passMs(g));
+const observeMs = (g: Progress) => Math.max(30 * 60_000, 5 * passMs(g) + 10 * 60_000);
 // Every query names the machine. One machine's run, readings and commands are never another's.
 const machineFor = (projectId: string, deviceId: string) =>
   loadMachine(db, projectId, deviceId, Deno.env.toObject()) as Promise<Machine>;
@@ -214,8 +227,9 @@ function liveTrace(r: Run, m: Machine): Trace | null {
 }
 const postPasses = (g: Progress) => g.series ? 3 : g.singlePot ? 4 : 3;
 function covered(g: Progress, post = 0): Coverage {
+  const out = new Set(g.leftOut?.map((p) => p.key));
   return coverage(
-    g.probes.map((p) => p.key),
+    g.probes.map((p) => p.key).filter((key) => !out.has(key)),
     g.baseline,
     g.after,
     g.reads,
@@ -299,6 +313,7 @@ const visible = (
       canClose: admin || r.owner_id === uid,
       updatedAt: r.updated_at,
       workerVersion: r.worker_version,
+      sequence: r.progress.sequence === true,
       singlePot: r.progress.series ? undefined : r.progress.singlePot,
       continuation: r.field_continuation ? {
         ...r.field_continuation,
@@ -311,6 +326,7 @@ const visible = (
       evidence: r.progress.evidence ?? {},
       coverage: shownCoverage(r),
       decisions: r.progress.decisions ?? [],
+      leftOut: r.progress.leftOut?.map((p) => p.key) ?? [],
       watch: shownWatch(r, detail),
       preview: r.progress.phase === "observe"
         ? rankResponses(
@@ -490,11 +506,17 @@ function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
           : "Pot " + choice.pot + " is reserved by an active experiment.",
       );
     }
-    const owners = i.pairs.filter((p) =>
-      valveId(p) === vk || p.name.toLowerCase() === v.name.toLowerCase()
-    );
+    // The physical valve is the pot's identity. Another valve may carry this pot's number in an
+    // older controller name; that is a label and does not make this pot paired.
+    const owners = i.pairs.filter((p) => valveId(p) === vk);
+    if (owners.length > 1) {
+      throw Error(
+        "Pot " + choice.pot + " has more than one controller pairing: " +
+          owners.map((p) => p.name).join(", ") + ".",
+      );
+    }
     if (
-      owners.length &&
+      owners.length && !setup.retest &&
       !(owners.length === 1 &&
         installed.some((m) =>
           m.pot === choice.pot && m.name === owners[0].name &&
@@ -536,7 +558,7 @@ function checkController(i: Inventory) {
     Date.now() - Date.parse(i.executor.observed_at) > 180000 ||
     !i.executor.local_api_reachable || i.executor.dry_run
   ) {
-    throw Error(
+    throw new Outage(
       "Waiting for a fresh, running " + i.machine.label + " controller.",
     );
   }
@@ -566,9 +588,43 @@ function unpairedProbes(inventory: Awaited<ReturnType<typeof sensorInventory>>):
   const paired = new Set(inventory.pairs.map(sensorId));
   return probes(inventory).filter(probe => !paired.has(probe.key));
 }
+// A retest reads every sensor outside an experiment, so a saved pairing can be confirmed or found wrong.
+const runProbes = (setup: Setup, i: Awaited<ReturnType<typeof sensorInventory>>, g?: Progress) => {
+  const out = new Set(g?.leftOut?.map((p) => p.key));
+  return (setup.retest ? probes(i) : unpairedProbes(i)).filter((p) => !out.has(p.key));
+};
+// Water that was not this trial's own pulse can make the wrong sensor rise.
+async function otherWatering(r: Run, i: Inventory) {
+  const g = r.progress, since = new Date(g.pulseAt).toISOString();
+  const [holds, commands, automatic] = await Promise.all([
+    db.from("manual_hold_sessions").select("id,relay_address,channel").eq("project_id", r.project_id)
+      .eq("device_id", r.device_id).gte("started_at", since),
+    db.from("project_control_commands").select("client_request_id,payload").eq("project_id", r.project_id)
+      .eq("device_id", r.device_id).eq("command_type", "manual_water")
+      .in("status", ["accepted", "running", "succeeded"]).gte("requested_at", since),
+    db.from("valve_events").select("event_id,valve_key").eq("project_id", r.project_id)
+      .eq("device_id", r.device_id).eq("action", "open").eq("source_class", "automatic")
+      .gte("device_recorded_at", since),
+  ]);
+  // An experiment's own valves cannot reach a sensor this run reads.
+  const inExperiment = (key: unknown) => {
+    const valve = normalizedValveKey(key);
+    return valve !== null && i.occupiedValves.has(valve);
+  };
+  return requireData(holds).some((h) => !inExperiment(h.relay_address + ":" + h.channel)) ||
+    requireData(commands).some((c) => {
+      const valves = c.payload?.valve_keys;
+      return c.client_request_id !== g.command &&
+        !(Array.isArray(valves) && valves.length > 0 && valves.every(inExperiment));
+    }) ||
+    requireData(automatic).some((e) => !inExperiment(e.valve_key));
+}
+const noReader = (m: Machine) => m.quiet
+  ? new Outage("Waiting for " + m.label + " to report in.")
+  : Error(m.label + " probe access is unavailable.");
 async function rawProbe(probe: Probe, m: Machine): Promise<Read> {
   // Each machine is read through its own reader with its own credentials.
-  if (!m.reader) throw Error(m.label + " probe access is unavailable.");
+  if (!m.reader) throw noReader(m);
   const { baseUrl: base, user, password: pass } = m.reader;
   let status = 0, text = "";
   try {
@@ -687,7 +743,7 @@ async function scan(r: Run, i: Inventory) {
     : g.pass < passes
     ? g.candidates
     : g.fill ?? [];
-  const eligible = new Set(unpairedProbes(i).map((s) => s.key));
+  const eligible = new Set(runProbes(r.setup, i, g).map((s) => s.key));
   const readings = baseline ? g.baseline : g.after;
   const pot = r.setup.pots[g.potIndex].pot;
   const label = () =>
@@ -753,7 +809,11 @@ async function scan(r: Run, i: Inventory) {
       const raw = "raw" in read ? read.raw : NaN;
       const v = g.coefficients.reduceRight((value, c) => value * raw + c, 0);
       const c = "raw" in read ? read.capturedAt : undefined;
-      const fresh = !g.series || (c && c > (readings[key]?.at(-1)?.c ?? 0) &&
+      const last = readings[key]?.at(-1)?.c ?? 0;
+      const fresh = oneByOne(g)
+        // A repeated or pre-water capture is not a new reading. Both times are the controller's own.
+        ? c === undefined || (c > last && (baseline || c >= (g.openedAt ?? 0)))
+        : !g.series || (c && c > (readings[key]?.at(-1)?.c ?? 0) &&
         c >= asked - 60000 && c <= Date.now() + 5000 && (baseline || c >= (g.openedAt ?? g.pulseAt)));
       if (Number.isFinite(raw) && raw > 0 && Number.isFinite(v) && fresh) {
         (readings[key] ??= []).push({
@@ -770,9 +830,9 @@ async function scan(r: Run, i: Inventory) {
     }
     g.tries = 0;
     g.cursor++;
-    if (g.series && !baseline && g.pass === 2) {
+    if ((g.series || oneByOne(g)) && !baseline && g.pass === 2) {
       // Two complete comparisons on both boards, plus a third independent capture of the winner.
-      const ranks = rankResponses(g.baseline, g.after, g.candidates);
+      const ranks = rankResponses(g.baseline, g.after, comparable(g));
       if (ranks[0]?.delta >= .3 && clearResponse(ranks, !coverageGap(covered(g, 2)))) {
         early = true;
         break;
@@ -821,8 +881,8 @@ async function scan(r: Run, i: Inventory) {
   g.cursor = 0;
   g.pass++;
   if (g.pass < passes) {
-    if (g.series && !baseline && g.pass === 2) {
-      const leader = rankResponses(g.baseline, g.after, g.candidates)[0]?.key;
+    if ((g.series || oneByOne(g)) && !baseline && g.pass === 2) {
+      const leader = rankResponses(g.baseline, g.after, comparable(g))[0]?.key;
       if (leader) g.candidates = [leader, ...g.candidates.filter(k => k !== leader)];
     }
     return;
@@ -860,12 +920,20 @@ async function scan(r: Run, i: Inventory) {
     }
     if (
       g.candidates.some((k) => {
-        if (g.series && g.matches.some(m => m.sensorKey === k)) return false;
+        // A pot this run already watered and matched may still be soaking.
+        if ((g.series || oneByOne(g)) && g.matches.some(m => m.sensorKey === k)) return false;
         const v = g.baseline[k].map((s) => s.v);
         return Math.max(...v) - Math.min(...v) > .5;
       })
     ) {
       g.baselineRetries = (g.baselineRetries ?? 0) + 1;
+      if (oneByOne(g) && g.baselineRetries <= 6) {
+        // Keep the two newest readings and take one more pass, until the soil settles.
+        for (const k of g.candidates) g.baseline[k] = g.baseline[k].slice(-2);
+        g.pass = 2;
+        g.message = "Waiting for stable moisture before watering pot " + pot + ".";
+        return;
+      }
       if (g.baselineRetries > 2) {
         throw Error(
           "Moisture is still changing before watering. Review and retry when the readings settle.",
@@ -879,7 +947,12 @@ async function scan(r: Run, i: Inventory) {
     // Last check before water: every eligible board must be read or explicitly ruled out.
     const ready = covered(g);
     if (ready.blind.length) throw blindBoards(g, ready);
-    if (g.series && (short.length || coverageGap(ready))) {
+    if ((g.series || oneByOne(g)) && (short.length || coverageGap(ready))) {
+      g.coverage = ready;
+      if (oneByOne(g) && ready.short.length) {
+        throw Error((ready.short.length === 1 ? "Sensor " + ready.short[0] + " stopped" :
+          ready.short.length + " sensors stopped") + " giving readings.");
+      }
       throw Error("Baseline incomplete. " + (coverageGap(ready) || short.join(", ")));
     }
     g.phase = "pulse";
@@ -897,11 +970,11 @@ async function scan(r: Run, i: Inventory) {
   const forMatching = g.singlePot
     ? Object.fromEntries(g.candidates.map(k => [k, (g.after[k] ?? []).slice(-3)]))
     : g.after;
-  const rises = rankResponses(g.baseline, forMatching, g.candidates);
+  const rises = rankResponses(g.baseline, forMatching, comparable(g));
   const winner = clearResponse(rises, complete);
-  const best = g.series && winner && winner.delta < .3 ? null : winner;
+  const best = (g.series || oneByOne(g)) && winner && winner.delta < .3 ? null : winner;
   const evidence = (g.evidence ??= {})[pot] = {
-    rises,
+    rises: rises.slice(0, 8), // the saved trace keeps every sensor
     complete,
     coverage: cov,
     reason: best
@@ -922,18 +995,28 @@ async function scan(r: Run, i: Inventory) {
     g.missing.push(prior.pot, pot);
     evidence.reason = "More than one outlet produced this response";
     if (!g.series && g.evidence?.[prior.pot]) g.evidence[prior.pot].reason = evidence.reason;
-  } else if (best && i.pairs.some((p) => sensorId(p) === best.key)) {
-    g.missing.push(pot);
-    evidence.reason = "Responding probe already has a controller route";
   } else if (best) {
     const v = route(i.machine.map, pot);
-    g.matches.push({
-      pot,
-      name: v.name,
-      valveKey: v.key,
-      sensorKey: best.key,
-      delta: best.delta,
-    });
+    const saved = i.pairs.find((p) => valveId(p) === normalizedValveKey(v.key));
+    const elsewhere = i.pairs.filter((p) => sensorId(p) === best.key && p !== saved);
+    if (elsewhere.length) {
+      g.missing.push(pot);
+      evidence.reason = "Responding probe already has a controller route" +
+        (r.setup.retest ? " (" + elsewhere.map((p) => p.name).join(", ") + ")" : "");
+    } else if (saved && sensorId(saved) && sensorId(saved) !== best.key) {
+      // A disagreement is shown for a person to settle. Nothing is changed on the controller.
+      g.missing.push(pot);
+      evidence.reason = "Saved sensor is " + sensorId(saved) + " but " + best.key + " responded";
+    } else {
+      g.matches.push({
+        pot,
+        name: saved?.name ?? v.name,
+        valveKey: v.key,
+        sensorKey: best.key,
+        delta: best.delta,
+        ...(saved ? { installed: true } : {}),
+      });
+    }
   } else g.missing.push(pot);
   g.lastPot = pot;
   g.archive = liveTrace(r, i.machine)!;
@@ -958,6 +1041,14 @@ async function scan(r: Run, i: Inventory) {
     g.message = "Pot " + pot + " · " + evidence.reason + ". Single-pot test finished.";
     return;
   }
+  if (g.sequence && !g.matches.some((m) => m.pot === pot)) {
+    // No match means no next valve. Pots not reached yet stay on the list for the retry.
+    r.status = "review";
+    g.phase = "review";
+    g.missing = r.setup.pots.filter((p) => !g.matches.some((m) => m.pot === p.pot)).map((p) => p.pot);
+    g.message = "Paused at pot " + pot + ": " + evidence.reason + ". No other valve was opened.";
+    return;
+  }
   g.command = "";
   g.pulseAt = 0;
   delete g.openedAt;
@@ -970,8 +1061,9 @@ async function scan(r: Run, i: Inventory) {
   // reading per probe and run the ordinary stability check before opening a valve.
   const reuse = complete && g.candidates.every((key) => {
     const samples = g.after[key];
-    return samples.length >= 3 &&
-      Date.now() - samples[samples.length - 2].t < 5 * 60000;
+    return oneByOne(g)
+      ? samples.length >= 2 && Date.now() - samples[samples.length - 2].t < Math.max(15 * 60000, 3 * passMs(g))
+      : samples.length >= 3 && Date.now() - samples[samples.length - 2].t < 5 * 60000;
   });
   g.baseline = reuse
     ? Object.fromEntries(
@@ -990,6 +1082,16 @@ async function scan(r: Run, i: Inventory) {
     g.message = "Collecting a fresh baseline for pot " +
       r.setup.pots[g.potIndex].pot;
   }
+}
+// A matched pot still soaking would look like a response to the next pot's water. While its sensor is
+// climbing before the valve opens, it cannot count for or against the pot being tested.
+function comparable(g: Progress) {
+  if (!oneByOne(g)) return g.candidates;
+  const matched = new Set(g.matches.map((m) => m.sensorKey));
+  return g.candidates.filter((k) => {
+    const pre = g.baseline[k] ?? [];
+    return !matched.has(k) || !pre.length || pre.at(-1)!.v - pre[0].v <= .1;
+  });
 }
 const vwc = (g: Progress, raw: number) =>
   g.coefficients.reduceRight((value, c) => value * raw + c, 0);
@@ -1231,7 +1333,7 @@ async function pulse(r: Run, i: Inventory) {
   if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
     throw Error("The outlet is outside the current continuation step.");
   }
-  const free = unpairedProbes(i);
+  const free = g.series || g.singlePot ? unpairedProbes(i) : runProbes(r.setup, i, g);
   if (g.probes.some(probe => !free.some(current => current.key === probe.key && current.id === probe.id))) {
     throw Error("Available probes changed. Refresh the baseline before continuing.");
   }
@@ -1240,7 +1342,7 @@ async function pulse(r: Run, i: Inventory) {
       throw Error("Available probes changed. Refresh the baseline before continuing.");
     }
   }
-  if (!m.reader) throw Error(m.label + " probe access is unavailable.");
+  if (!m.reader) throw noReader(m);
   const liveRoute = requireData(
     await db.from("manual_valve_routes").select("status,relay_address,channel")
       .eq("project_id", project).eq("device_id", device).eq("pot_number", pot)
@@ -1263,7 +1365,7 @@ async function pulse(r: Run, i: Inventory) {
   const last = Math.min(
     ...g.candidates.map((k) => g.baseline[k]?.at(-1)?.t ?? 0),
   );
-  if (Date.now() - last > 15 * 60_000) {
+  if (Date.now() - last > baselineAgeMs(g)) {
     g.phase = "baseline";
     resetScans(g);
     g.baseline = {};
@@ -1287,6 +1389,13 @@ async function pulse(r: Run, i: Inventory) {
     // An SQLSTATE means the database rejected the pulse and rolled back: nothing was queued.
     if (/^[0-9A-Z]{5}$/.test(queued.error.code ?? "") &&
         !queued.error.code.startsWith("08") && queued.error.code !== "40003") {
+      // Every machine rests between waterings. Wait it out, then read a fresh baseline before any water.
+      if (oneByOne(g) && /already active or cooling down/.test(queued.error.message)) {
+        g.phase = "baseline";
+        resetScans(g);
+        g.baseline = {};
+        throw new Outage("Waiting for the rest time between waterings.");
+      }
       throw Error(queued.error.message);
     }
     // Otherwise the reply was lost and the pulse may have queued. Queuing moves the run to
@@ -1368,13 +1477,18 @@ async function receipt(r: Run, m: Machine) {
     c.result.pulses.length === 1 && !c.result?.interruptions?.length &&
     !c.result?.interrupted && !c.result?.interruptedBy;
   if (!clean) {
+    // The controller names why a pulse did not end on its own timer.
+    const cause = [c.result?.interrupted, c.result?.interruptedBy, ...(c.result?.interruptions ?? []).map(
+      (entry: { interruptedBy?: unknown }) => entry?.interruptedBy,
+    )];
+    const mayBeOpen = cause.some((by) => by === "close_failed" || by === "close_not_confirmed");
     const settled = ["succeeded", "failed", "expired", "canceled"].includes(
       c.status,
     );
     if (!settled && Date.now() - g.pulseAt <= 180000) return;
     // Claimed by the controller without a clean receipt: the valve may have opened.
     const why = c.status === "succeeded"
-      ? !verifiedTimer ? "the timed receipt did not verify the expected outlet, duration and opening" : "the controller reported an interrupted or simulated pulse"
+      ? !verifiedTimer ? "the timed receipt did not verify the expected outlet, duration and opening" : mayBeOpen ? "the valve did not confirm that it closed, check this pot now" : "the controller reported an interrupted or simulated pulse"
       : settled
       ? "the controller reported " + c.status +
         (c.error ? " · " + c.error : "")
@@ -1404,16 +1518,29 @@ async function apply(r: Run, i: Inventory) {
       "Every selected pot needs a clear match before creating this experiment.",
     );
   }
-  const installed = i.pairs.filter((p) =>
-    matches.some((m) =>
+  // Saved means the same name, sensor and valve. A name alone can belong to another pot's valve.
+  const unsaved = matches.filter((m) =>
+    !i.pairs.some((p) =>
       m.name === p.name && m.sensorKey === sensorId(p) &&
       normalizedValveKey(m.valveKey) === valveId(p)
     )
   );
-  const pending = matches.filter((m) =>
-    !installed.some((p) => p.name === m.name)
-  ).slice(0, 19);
-  if (!pending.length) throw Error("No new matches to install.");
+  const pending = unsaved.slice(0, 19);
+  if (!pending.length) {
+    // Every pot was already paired to the sensor that responded. The controller needs no change.
+    r.status = "ready";
+    r.progress.message = "Saved pairings confirmed. Nothing to install.";
+    return;
+  }
+  const taken = unsaved.find((m) =>
+    i.pairs.some((p) => p.name.toLowerCase() === m.name.toLowerCase())
+  );
+  if (taken) {
+    throw Error(
+      "Pot " + taken.pot + " matched " + taken.sensorKey + ", but the controller name " + taken.name +
+        " is already used for another outlet. Rename that pairing, then save the matches.",
+    );
+  }
   const free = new Set(probes(i).map((p) => p.key));
   if (
     pending.some((m) =>
@@ -1483,8 +1610,9 @@ async function step(r: Run, action: string) {
       i.pairs.some((p) =>
         p.name === match.name && sensorId(p) === match.sensorKey &&
         valveId(p) === normalizedValveKey(match.valveKey) &&
-        (p as Pair & { Calibration?: { name: string } }).Calibration?.name ===
-          r.setup.curve
+        (match.installed ||
+          (p as Pair & { Calibration?: { name: string } }).Calibration?.name ===
+            r.setup.curve)
       )
     );
     if (done.length === g.matches.length) {
@@ -1493,7 +1621,8 @@ async function step(r: Run, action: string) {
         "Controller pairings and soil curve confirmed. Create the experiment below.";
     } else if (done.length >= 19 && g.matches.length > 19) {
       r.status = "review";
-      g.message = "Continue installing the remaining matches.";
+      g.installNext = true;
+      g.message = "Installing the remaining matches.";
     } else if (
       Date.now() -
           Math.max(...list.map((c) => Date.parse(c.completed_at) || 0)) > 180000
@@ -1508,6 +1637,7 @@ async function step(r: Run, action: string) {
   if (!m.enabled) throw Error(m.reason ?? "Calibration is not enabled here.");
   const i = await inventory(m);
   checkController(i);
+  delete g.outageAt;
   const coeff = checkSelection(
     i,
     r.setup,
@@ -1528,6 +1658,9 @@ async function step(r: Run, action: string) {
       .gte("started_at", new Date(g.pulseAt).toISOString()).limit(1));
     if (otherWater.length) throw Error("Manual watering overlapped this trial. Review the response before advancing.");
   }
+  if (g.sequence && !g.singlePot && g.phase === "observe" && await otherWatering(r, i)) {
+    throw Error("Other watering overlapped this trial. Review the response before advancing.");
+  }
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
   else if (g.phase === "receipt") await receipt(r, m);
@@ -1535,7 +1668,7 @@ async function step(r: Run, action: string) {
     g.phase === "observe" &&
     (!!g.singlePot || Date.now() - (g.acknowledgedAt ?? Date.now()) >= 60000)
   ) {
-    if (Date.now() - (g.acknowledgedAt ?? 0) > 30 * 60000) {
+    if (Date.now() - (g.acknowledgedAt ?? 0) > observeMs(g)) {
       throw Error(
         "The observation window expired. The pulse will not be repeated automatically.",
       );
@@ -1558,7 +1691,7 @@ async function advance(r: Run, action: string, ticket?: string) {
   r = leased;
   try {
     if (
-      action === "tick" && r.status === "running" &&
+      action === "tick" && r.status === "running" && !oneByOne(r.progress) &&
       Date.now() - Date.parse(r.updated_at) > 180000
     ) {
       throw Error(
@@ -1570,14 +1703,21 @@ async function advance(r: Run, action: string, ticket?: string) {
     // Say plainly whether water was involved, so the operator never has to guess.
     const g = r.progress;
     const pot = r.setup.pots[g.potIndex]?.pot;
-    if (action === "tick" && g.phase === "receipt" && pot != null &&
+    // Ride out a short outage. Each phase still has its own time limit, so nothing stale is used.
+    const waiting = e instanceof Outage && action === "tick" &&
+      (r.status === "applying" || (oneByOne(g) && g.phase !== "monitor")) &&
+      Date.now() - (g.outageAt ??= Date.now()) < OUTAGE_MS;
+    if (action === "tick" && !waiting && g.phase === "receipt" && pot != null &&
         !g.unconfirmed?.some((u) => u.pot === pot)) {
       unconfirmed(g, pot, msg(e));
     }
-    g.message = msg(e) + (action === "tick" && g.phase === "baseline"
+    g.message = msg(e) + (action === "tick" && !waiting && g.phase === "baseline"
       ? " Autopair did not open the valve for pot " + pot + " during this baseline."
       : "");
-    if (action === "tick") {
+    if (waiting) {
+      g.message += " Continues on its own until " + clock(g.outageAt! + OUTAGE_MS) + ".";
+    } else if (action === "tick") {
+      delete g.outageAt;
       r.status = "review";
       r.progress.phase = "review";
       r.progress.missing = r.setup.pots.filter((p) =>
@@ -1585,6 +1725,8 @@ async function advance(r: Run, action: string, ticket?: string) {
       ).map((p) => p.pot);
     }
   }
+  const next = r.progress.installNext && r.status === "review";
+  delete r.progress.installNext;
   const now = new Date().toISOString();
   const saved = await table().update({
     status: r.status,
@@ -1593,8 +1735,10 @@ async function advance(r: Run, action: string, ticket?: string) {
     dispatch_after: now,
     updated_at: now,
     revision: r.revision + 1,
-  }).eq("id", r.id).eq("revision", r.revision);
+  }).eq("id", r.id).eq("revision", r.revision).select("*");
   if (saved.error) throw Error(saved.error.message);
+  // The operator already chose to install every match. Queue the next batch from the saved state.
+  if (next && action === "tick" && saved.data?.length) await advance(saved.data[0] as Run, "apply");
 }
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -1620,9 +1764,8 @@ Deno.serve(async (req) => {
       req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "") ?? "";
     const { data: { user } } = await db.auth.getUser(token);
     if (!user) return reply({ error: "Sign in." }, 401);
-    // The caller names the system. A portal that predates per-system calibration names none
-    // and means Rhee, the only system that had it.
-    const project = body.projectId == null ? FIELD_PROJECT_ID : body.projectId;
+    // The caller always names the system.
+    const project = body.projectId;
     if (!isProjectId(project)) return reply({ error: "Choose a system." }, 400);
     const access = requireData(
       await db.from("portal_access").select("role").eq("project_id", project)
@@ -1630,9 +1773,7 @@ Deno.serve(async (req) => {
     );
     if (!access) {
       return reply({
-        error: project === FIELD_PROJECT_ID
-          ? "Rhee project access is required."
-          : "Access to this system is required.",
+        error: "Access to this system is required.",
       }, 403);
     }
     const device = typeof body.deviceId === "string" && body.deviceId
@@ -1706,7 +1847,7 @@ Deno.serve(async (req) => {
       }, 409);
     }
     if (["start", "single", "series", "retry"].includes(action) && !m.reader) {
-      return reply({ error: m.label + " needs a probe reader before AutoPair can start." }, 409);
+      return reply({ error: m.quiet ? m.label + " is not reporting right now." : m.label + " needs a probe reader before AutoPair can start." }, 409);
     }
     if (action === "start") {
       if (body.version !== 2) {
@@ -1726,11 +1867,12 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       const coefficients = checkSelection(i, setup);
-      const prospective = unpairedProbes(i);
+      const prospective = runProbes(setup, i);
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
       }
       const progress: Progress = {
+        sequence: true,
         evidence: {},
         phase: "baseline",
         potIndex: 0,
@@ -1743,7 +1885,9 @@ Deno.serve(async (req) => {
         matches: [],
         missing: [],
         coefficients,
-        message: "Reading unused probes before the first pulse.",
+        message: setup.retest
+          ? "Reading available probes before the first pulse."
+          : "Reading unused probes before the first pulse.",
         command: "",
         pulseAt: 0,
       };
@@ -1883,6 +2027,26 @@ Deno.serve(async (req) => {
       }).eq("id", r.id).eq("revision", r.revision).eq("status", "review")
         .select("id").single();
       if (decided.error) throw Error(decided.error.message);
+    } else if (action === "leave_out" && r.status === "review" && r.worker_version === 2 && r.progress.sequence) {
+      // A sensor that stopped answering blocks every verdict. Only the operator can continue without it.
+      const g = r.progress, short = new Set(shownCoverage(r)?.short ?? []);
+      const keys: string[] = Array.isArray(body.keys) ? [...new Set<string>(body.keys)] : [];
+      if (!keys.length || keys.some((k) => !short.has(k))) throw Error("Choose sensors that are missing readings.");
+      if (keys.some((k) => g.matches.some((m) => m.sensorKey === k))) {
+        throw Error("A matched sensor cannot be left out. Check its connection, then continue.");
+      }
+      const left = [...(g.leftOut ?? []), ...keys.map((key) => ({ key, by: user.id, at: Date.now() }))];
+      const { coverage: _seen, ...kept } = g;
+      const chosen = await table().update({
+        progress: {
+          ...kept,
+          leftOut: left,
+          message: "Continuing without " + keys.join(", ") + ". Choose the next pot to water.",
+        },
+        revision: r.revision + 1,
+        updated_at: new Date().toISOString(),
+      }).eq("id", r.id).eq("revision", r.revision).eq("status", "review").select("id").single();
+      if (chosen.error) throw Error(chosen.error.message);
     } else if (action === "single" && r.status === "review" && r.worker_version === 2) {
       const i = await inventory(m);
       checkController(i);
@@ -1906,8 +2070,12 @@ Deno.serve(async (req) => {
       const repulse: number[] = Array.isArray(body.repulse)
         ? body.repulse.filter((p: unknown) => held.includes(p as number))
         : [];
+      // Skipping leaves a pot unresolved and unwatered. It is never matched by elimination.
+      const skip: number[] = Array.isArray(body.skip)
+        ? body.skip.filter((p: unknown) => r!.progress.missing.includes(p as number))
+        : [];
       const remaining = r.setup.pots.flatMap((p, index) =>
-        r!.progress.missing.includes(p.pot) &&
+        r!.progress.missing.includes(p.pot) && !skip.includes(p.pot) &&
           (!held.includes(p.pot) || repulse.includes(p.pot))
           ? [index]
           : []
@@ -1925,7 +2093,7 @@ Deno.serve(async (req) => {
         phase: "baseline",
         potIndex,
         queue,
-        probes: unpairedProbes(i),
+        probes: runProbes(r.setup, i, r.progress),
         candidates: [],
         baseline: {},
         after: {},
@@ -1937,7 +2105,7 @@ Deno.serve(async (req) => {
         pulseAt: 0,
         // Pots left out of this retry stay unresolved instead of silently disappearing.
         missing: r.progress.missing.filter((p) =>
-          held.includes(p) && !repulse.includes(p)
+          skip.includes(p) || (held.includes(p) && !repulse.includes(p))
         ),
         repulse,
         tries: 0,
@@ -1951,6 +2119,7 @@ Deno.serve(async (req) => {
       delete g.unsure;
       delete g.coverage;
       delete g.singlePot;
+      delete g.outageAt;
       delete g.openedAt;
       delete g.acknowledgedAt;
       delete g.archive;

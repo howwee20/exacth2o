@@ -8,7 +8,7 @@ const base = {
   EXACTH2O_DEVICE_TOKEN: 'command-token', EXACTH2O_INGEST_TOKEN: 'observation-token',
   EXACTH2O_PROJECT_ID: 'project-a', EXACTH2O_DEVICE_ID: 'device-a',
   EXACTH2O_CONTROLLER_COMMAND_SECRET: 'local-secret',
-  EXACTH2O_LOCAL_API_BASE: 'http://controller.test/v1', EXACTH2O_STATE_SYNC_MODE: 'device_push',
+  EXACTH2O_LOCAL_API_BASE: 'http://controller.test/v1',
 };
 const config = () => getConfig(base);
 const snapshot = {
@@ -58,23 +58,29 @@ test('device push sends only the ingestion token in the RPC body and checks retu
   ]) await assert.rejects(publishConfiguration(config(), transport({ result }).fetch));
 });
 
-test('push-mode startup needs explicit scope and ingestion credentials in dry and live modes', () => {
+test('every machine reports the same way: live startup needs its scope and the health-read secret', () => {
   assert.doesNotThrow(() => assertRuntimeConfig(config()));
-  const live = getConfig({ ...base, EXACTH2O_CONTROL_EXECUTOR_DRY_RUN: '0' });
-  assert.doesNotThrow(() => assertRuntimeConfig(live));
-  assert.equal(live.manualWaterEnabled, false);
-  assert.equal(live.syncOwnerHealthSecret, '');
-  for (const key of ['EXACTH2O_INGEST_TOKEN', 'EXACTH2O_PROJECT_ID', 'EXACTH2O_DEVICE_ID']) {
-    assert.throws(() => assertRuntimeConfig(getConfig({ ...base, [key]: '' })), new RegExp(key));
+  const live = { ...base, EXACTH2O_CONTROL_EXECUTOR_DRY_RUN: '0', SYNC_OWNER_HEALTH_SECRET: 'sync' };
+  assert.doesNotThrow(() => assertRuntimeConfig(getConfig(live)));
+  assert.equal(getConfig(live).manualWaterEnabled, false);
+  for (const key of ['EXACTH2O_PROJECT_ID', 'EXACTH2O_DEVICE_ID', 'SYNC_OWNER_HEALTH_SECRET']) {
+    assert.throws(() => assertRuntimeConfig(getConfig({ ...live, [key]: '' })), new RegExp(key));
   }
-  assert.throws(() => assertRuntimeConfig(getConfig({ ...base, EXACTH2O_STATE_SYNC_MODE: 'unknown' })), /STATE_SYNC_MODE/);
+  // A machine at a fixed address may run without an ingest token; it is then read, not pushed.
+  assert.doesNotThrow(() => assertRuntimeConfig(getConfig({ ...live, EXACTH2O_INGEST_TOKEN: '' })));
+  // The old per-machine mode setting no longer exists.
+  assert.equal('stateSyncMode' in getConfig({ ...live, EXACTH2O_STATE_SYNC_MODE: 'device_push' }), false);
 });
 
-test('legacy owner-health mode and its live validation remain the default', () => {
-  const c = getConfig({ SUPABASE_URL: base.SUPABASE_URL, SUPABASE_ANON_KEY: 'key', EXACTH2O_DEVICE_TOKEN: 'token' });
-  assert.equal(c.stateSyncMode, 'owner_health');
-  assert.doesNotThrow(() => assertRuntimeConfig(c));
-  assert.throws(() => assertRuntimeConfig({ ...c, dryRun: false }), /SYNC_OWNER_HEALTH_SECRET/);
+test('a machine sends its configuration and then asks the server to read its health', async () => {
+  const c = { ...getConfig({ ...base, SYNC_OWNER_HEALTH_SECRET: 'sync' }), dryRun: false };
+  const t = transport();
+  const result = await refreshOwnerHealthMirror(null, c, t.fetch);
+  assert.equal(result.ok, true);
+  assert.ok(t.calls.some(call => call.url.includes('/rest/v1/rpc/device_publish_configuration')));
+  const read = t.calls.find(call => call.url.endsWith('/functions/v1/sync-owner-health'));
+  assert.deepEqual(JSON.parse(read.options.body).project_id, 'project-a');
+  assert.equal(read.options.headers.Authorization, 'Bearer sync');
 });
 
 test('both periodic and post-command readback use outbound push with the same device scope', async () => {
@@ -91,9 +97,9 @@ test('both periodic and post-command readback use outbound push with the same de
   assert.equal(dry.reason, 'dry_run');
 });
 
-test('readiness recognizes push-mode credentials without declaring live watering enabled', async () => {
+test('readiness counts the health-read secret without declaring live watering enabled', async () => {
   const calls = [];
-  const client = createSupabaseRpcClient(config(), async (_url, options) => {
+  const client = createSupabaseRpcClient(getConfig({ ...base, SYNC_OWNER_HEALTH_SECRET: 'sync' }), async (_url, options) => {
     calls.push(JSON.parse(options.body));
     return new Response('null', { status: 200 });
   });

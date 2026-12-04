@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {commandMachineRefusal, commandTargets, machineOutputs} from './machine-scope.mjs';
-import {FIELD_MAP} from './installation-field-map.mjs';
+import {RHEE_MAP as FIELD_MAP} from './fixtures/rhee-routes.mjs';
 import {heldValveReason, reportedPairings} from './pot-availability.mjs';
 
 const reported = (name, relay, channel, sensor = 'D30GQN2E:O') => ({name, Sensor: {boardSerialId: sensor.split(':')[0], address: sensor.split(':')[1]}, Valve: {relayAddress: relay, address: String(channel)}});

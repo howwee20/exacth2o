@@ -336,6 +336,10 @@
   border-top-style: dashed;
 }
 
+.chart-key i.is-opening {
+  border-top: 2px dashed #58a6e0;
+}
+
 .chart-key i.is-break {
   width: 18px;
   border-top: 2px solid #475569;

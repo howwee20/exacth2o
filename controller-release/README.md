@@ -9,12 +9,24 @@ The dated health and safety directories contain pinned baseline images,
 Dockerfiles, release notes and source maps. Their payloads are generated from
 `controller/` so each maintained source file has one copy.
 
+## Update every machine
+
+Every machine runs the program in `controller/`. Its only difference is its file in
+`controller/machines/`. One command builds that program for all of them from one version:
+
+```sh
+node scripts/release-controller.mjs          # show what would be sent
+node scripts/release-controller.mjs --send   # send it
+```
+
+A machine with anything left under `confirm` in its file is built and checked, never sent.
+
 ## Build a package
 
 Use Node 24. Output directories must be empty.
 
 ```sh
-node scripts/build-controller-release.mjs full /tmp/exacth2o-controller
+node scripts/build-controller-release.mjs machine-rhee /tmp/exacth2o-rhee
 node scripts/build-controller-release.mjs control-executor /tmp/exacth2o-executor
 node scripts/build-controller-release.mjs matt-health-reporting-20261020 /tmp/exacth2o-health
 npm ci --prefix controller/cron

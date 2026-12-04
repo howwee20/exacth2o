@@ -1,6 +1,5 @@
 import { isTestbed } from '../_shared/testbed-policy.mjs';
-import { assertKnownFieldRoute } from '../_shared/field-command-policy.mjs';
-import { isProjectId, loadMachine } from '../_shared/machines.mjs';
+import { isProjectId, loadMachine, machinePotForValve } from '../_shared/machines.mjs';
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import {
@@ -49,21 +48,21 @@ const sessionRoutes = ttlCache(15 * 60_000, 200);
 const inventoryCache = ttlCache(5_000, 20);
 const machineCache = ttlCache(60_000, 20);
 
-// A registered system other than the two wired in above. It is used only when calibration is
-// enabled for it and it has its own controller address and its own hold secret; it never
-// falls back to another system's. A lookup that fails reuses the last answer, so a database
-// blip cannot stand between an operator and Stop.
-const lastMachine = new Map<string, { base: string; secret: string }>();
-async function otherMachine(admin: SupabaseClient, projectId: string, deviceId: string, action: string) {
+type HoldMachine = { base: string; secret: string; outputLimit: number | null; map: readonly { relayAddress: number | null; channel: number | null; status: string }[] };
+// Every registered system, Rhee included, is reached at its own controller address with its own
+// hold secret; it never falls back to another system's. A lookup that fails reuses the last
+// answer, so a database blip cannot stand between an operator and Stop.
+const lastMachine = new Map<string, HoldMachine>();
+async function holdMachine(admin: SupabaseClient, projectId: string, deviceId: string, action: string) {
   if (!isProjectId(projectId) || !deviceId) return null;
   const key = projectId + ":" + deviceId;
-  const cached = machineCache.get(key) as { base: string; secret: string } | null | undefined;
+  const cached = machineCache.get(key) as HoldMachine | null | undefined;
   const opening = action === 'start' || action === 'takeover';
   if (!opening && cached !== undefined && (cached || action !== 'stop')) return cached;
   try {
     const machine = await loadMachine(admin, projectId, deviceId, Deno.env.toObject());
-    const found = !machine.field && machine.enabled && machine.controllerBase && machine.holdSecret
-      ? { base: machine.controllerBase, secret: machine.holdSecret }
+    const found = machine.registered && machine.controllerBase && machine.holdSecret
+      ? { base: machine.controllerBase, secret: machine.holdSecret, outputLimit: machine.outputLimit, map: machine.map }
       : null;
     machineCache.set(key, found);
     if (found) lastMachine.set(key, found);
@@ -166,16 +165,14 @@ serve(async (request) => {
     const action = String(body.action ?? "");
     const projectId = String(body.projectId ?? "");
     const deviceId = String(body.deviceId ?? "");
+    const fixedTestbed = isTestbed(projectId, deviceId);
     if (![...holdActions, ...readActions, ...adminActions].includes(action)) return reply({ error: "Invalid request" }, 400);
-    const testbed = isTestbed(projectId, deviceId);
-    const home = projectId === Deno.env.get("HEALTH_SYNC_PROJECT_ID") && deviceId === Deno.env.get("HEALTH_SYNC_DEVICE_ID");
-    // Any other registered system is reached at its own address with its own secret.
     // A project named with another machine's controller is no machine at all: refused, never guessed.
-    const other = testbed || home ? null : await otherMachine(admin, projectId, deviceId, action).catch((error) => {
-      if (!/identity changed|Choose a system/.test(String(error))) throw error;
+    const machine = await holdMachine(admin, projectId, deviceId, action).catch((error) => {
+      if (!/controller changed|Choose a system/.test(String(error))) throw error;
       return null;
     });
-    if (!testbed && !home && !other) {
+    if (!machine) {
       return reply({ error: "Hold-to-water is unavailable on this controller" }, 409);
     }
 
@@ -214,9 +211,10 @@ serve(async (request) => {
 
     if (action === "routes" || action === "inventory") {
       const { pots, boards, outputs } = await loadInventory(admin, projectId, deviceId);
-      return reply({ pots: testbed ? pots.filter((pot: {pot: number}) => pot.pot <= 4) : pots, boards, outputs: testbed ? outputs.filter((output: {channel: number}) => output.channel <= 4) : outputs, canConfirm: !testbed && role === "admin", canTakeover: !testbed, leaseMs: LEASE_MS, renewMs: RENEW_MS, wateringMode: "hold" });
+      const limit = machine.outputLimit ?? Infinity;
+      return reply({ pots: pots.filter((pot: { pot: number }) => pot.pot <= limit), boards, outputs: outputs.filter((output: { channel: number }) => output.channel <= limit), canConfirm: !fixedTestbed && role === "admin", canTakeover: !fixedTestbed, leaseMs: LEASE_MS, renewMs: RENEW_MS, wateringMode: "hold" });
     }
-    if (testbed && adminActions.includes(action)) return reply({error: "The commissioned testbed mapping is fixed"}, 409);
+    if (fixedTestbed && (adminActions.includes(action) || action === "takeover")) return reply({ error: "The commissioned testbed mapping is fixed" }, 409);
     if (adminActions.includes(action)) {
       if (role !== "admin") return reply({ error: "Project admin access is required" }, 403);
       const rpc = action === "confirm_route"
@@ -233,7 +231,7 @@ serve(async (request) => {
     }
 
     // ---------------------------------------------------------------- hold actions
-    const secret = other ? other.secret : Deno.env.get(testbed ? "EXACTH2O_TESTBED_HOLD_SECRET" : "EXACTH2O_MANUAL_HOLD_SECRET");
+    const secret = machine.secret;
     if (!secret) return reply({ error: "Hold-to-water is awaiting controller commissioning" }, 503);
     const starting = action === "start" || action === "takeover";
     let session = sessionRoutes.get(sessionId) as SessionRoute | undefined;
@@ -281,8 +279,8 @@ serve(async (request) => {
 
     const route = session?.resolved;
     if ((starting || action === "renew") && route) {
-      try { assertKnownFieldRoute(projectId, deviceId, `${route.relayAddress}:${route.channel}`); }
-      catch (error) { return reply({ error: error instanceof Error ? error.message : "Unconfirmed physical route" }, 409); }
+      const row = machinePotForValve(machine.map, `${route.relayAddress}:${route.channel}`);
+      if (!row || row.status === "unresolved") return reply({ error: "This valve has no confirmed physical pot route." }, 409);
     }
     const payload = {
       action: action === "takeover" ? "start" : action,
@@ -297,15 +295,7 @@ serve(async (request) => {
       label: route ? (route.solenoidNumber != null ? `Solenoid ${route.solenoidNumber}` : routeLabel(route.relayAddress, route.channel)) : undefined,
     };
 
-    let base = other ? other.base : Deno.env.get("OWNER_HEALTH_BASE_URL") || `https://${deviceId}.balena-devices.com/owner-health`;
-    if (testbed) {
-      const {data, error} = await admin.from('device_runtime_state').select('raw_status,state_observed_at').eq('project_id',projectId).eq('device_id',deviceId).maybeSingle();
-      const endpoint = data?.raw_status?.manual_hold_url;
-      if (error || typeof endpoint !== 'string' || !/^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(endpoint) || Date.now()-Date.parse(data?.state_observed_at ?? '') > 150_000) {
-        return reply({error: 'Testbed control connection is reconnecting'},503);
-      }
-      base = endpoint;
-    }
+    const base = machine.base;
     const started = Date.now();
     if (starting && route) {
       // Recorded while the controller acts, never before it: autocalibration reads these

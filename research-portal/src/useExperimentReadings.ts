@@ -7,7 +7,7 @@ import { loadExperimentValveEvents } from "./experimentValveHistory";
 
 type Result = { key: string; readings: SensorReading[]; valveEvents: ValveEvent[]; loading: boolean; progress: number; error: string | null };
 type Archive = { revisionId?: string; pairingNames: readonly string[]; readings: SensorReading[]; valveEvents: ValveEvent[]; readingsSince: string | null; valveEventsSince: string | null };
-type Query = { projectId: string; deviceId: string; pairingNames: readonly string[]; startMs: number | null; endMs: number; signal: AbortSignal };
+type Query = { walkerArchive?: boolean; projectId: string; deviceId: string; pairingNames: readonly string[]; startMs: number | null; endMs: number; signal: AbortSignal };
 const emptyReadings: SensorReading[] = [];
 const emptyValveEvents: ValveEvent[] = [];
 // Completed archives for the signed-in account, in memory only, least recently used first.

@@ -3,8 +3,6 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 
-const DEFAULT_DEVICE_ID = "3100e37ee3205651fe3dd86dafd4dc0c";
-
 function positiveInteger(value, fallback, maximum = Number.MAX_SAFE_INTEGER) {
   const parsed = Number.parseInt(String(value ?? ""), 10);
   if (!Number.isInteger(parsed) || parsed <= 0) return fallback;
@@ -120,7 +118,7 @@ function makeConfig() {
     deviceToken:
       process.env.EXACTH2O_PUBLISHER_DEVICE_TOKEN ||
       process.env.EXACTH2O_DEVICE_TOKEN,
-    deviceId: process.env.EXACTH2O_DEVICE_ID || DEFAULT_DEVICE_ID,
+    deviceId: process.env.EXACTH2O_DEVICE_ID,
     statePath:
       process.env.EXACTH2O_PUBLISHER_STATE || "/data/publisher-state.json",
     healthPath:
@@ -183,6 +181,7 @@ function validateConfig(config) {
   if (!config.supabaseUrl) missing.push("EXACTH2O_PUBLISHER_SUPABASE_URL");
   if (!config.anonKey) missing.push("EXACTH2O_PUBLISHER_SUPABASE_ANON_KEY");
   if (!config.deviceToken) missing.push("EXACTH2O_PUBLISHER_DEVICE_TOKEN");
+  if (!config.deviceId) missing.push("EXACTH2O_DEVICE_ID");
   if (missing.length > 0) {
     throw new Error(`missing publisher configuration: ${missing.join(", ")}`);
   }

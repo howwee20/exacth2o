@@ -1,33 +1,11 @@
 // One record per controller ("machine"). Anything that reads a probe, opens a valve or shows a
 // calibration screen asks here which machine it is working for. Nothing is shared between
 // machines: each has its own valve map, limits, probe reader address and credentials.
-import {
-  FIELD_DEVICE_ID,
-  FIELD_MAP,
-  FIELD_PROJECT_ID,
-  isFieldInstallation,
-  normalizedValveKey,
-} from './installation-field-map.mjs';
+import {normalizedValveKey} from './installation-field-map.mjs';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const secretName = /^[A-Z][A-Z0-9_]{2,60}$/;
 export const isProjectId = value => typeof value === 'string' && uuid.test(value);
-
-// Rhee as it ran before machine records existed. It applies only while Rhee has no saved record,
-// so releasing this code ahead of its migration changes nothing for Rhee.
-const FIELD_RECORD = Object.freeze({
-  label: 'Rhee',
-  calibration_enabled: true,
-  disabled_reason: null,
-  single_probe_pattern: '^[A-Z]$',
-  pulse_seconds: 3,
-  single_pulse_seconds: 10,
-  protected_pots: [],
-  reader_base_url: null,
-  reader_secret: 'MATT_OWNER_HEALTH',
-  hold_secret: 'EXACTH2O_MANUAL_HOLD_SECRET',
-  default_curve: 'matts greenhouse pots',
-});
 
 const seconds = (value, fallback) =>
   Number.isInteger(value) && value >= 1 && value <= 10 ? value : fallback;
@@ -37,13 +15,8 @@ function pattern(source) {
   try { return new RegExp(source); } catch { return null; }
 }
 
-// Rhee keeps its user-confirmed map from code. Every other machine's map is its confirmed routes.
-function mapFor(field, routes, protectedPots) {
-  if (field) {
-    if (!FIELD_MAP.some(row => row.status === 'verified' && protectedPots.has(row.pot))) return FIELD_MAP;
-    return Object.freeze(FIELD_MAP.map(row => row.status === 'verified' && protectedPots.has(row.pot)
-      ? Object.freeze({...row, status: 'protected'}) : row));
-  }
+// A machine's map is its confirmed routes. Every machine, Rhee included, keeps them in manual_valve_routes.
+function mapFor(routes, protectedPots) {
   return Object.freeze([...routes].sort((a, b) => a.pot_number - b.pot_number).map(route => {
     const pot = Number(route.pot_number);
     const confirmed = route.status === 'confirmed' &&
@@ -54,50 +27,55 @@ function mapFor(field, routes, protectedPots) {
       relayAddress: confirmed ? route.relay_address : null,
       channel: confirmed ? route.channel : null,
       status: !confirmed ? 'unresolved' : protectedPots.has(pot) ? 'protected' : 'verified',
+      // A route that was corrected by hand: automatic watering waits until its sensor is confirmed on it.
+      requiresBinding: route.requires_binding === true,
     });
   }));
 }
 
-// Where this machine's controller service answers. Rhee keeps its existing setting.
-function baseFor(field, record, deviceId, env) {
+// Where this machine's controller service answers: its saved address, else the address it last
+// reported with its own health (an old report is not used), else its balena public address.
+export function reportedAddress(state, now = Date.now()) {
+  const url = state?.raw_status?.controller_url ?? state?.raw_status?.manual_hold_url;
+  const age = now - Date.parse(state?.state_observed_at ?? '');
+  return typeof url === 'string' && /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(url) && age >= -30_000 && age <= 150_000
+    ? url : null;
+}
+
+function baseFor(record, deviceId, env, reported) {
   const saved = /^https:\/\//.test(record.reader_base_url ?? '') ? record.reader_base_url : '';
-  const base = (field && env.OWNER_HEALTH_BASE_URL) || saved ||
-    (/^[a-z0-9]+$/i.test(deviceId) ? `https://${deviceId}.balena-devices.com/owner-health` : '');
+  const base = saved ||
+    reported ||
+    (record.reports_address !== true && /^[a-z0-9]+$/i.test(deviceId) ? `https://${deviceId}.balena-devices.com/owner-health` : '');
   return base ? base.replace(/\/+$/, '') : null;
 }
 
 // A machine never borrows another machine's reader or credentials.
-function readerFor(field, record, base, env) {
+function readerFor(record, base, env) {
   const prefix = secretName.test(record.reader_secret ?? '') ? record.reader_secret : null;
   const own = name => (prefix && env[prefix + '_' + name]) || '';
-  const user = (field && env.OWNER_HEALTH_USER) || own('USER');
-  const password = (field && env.OWNER_HEALTH_PASSWORD) || own('PASSWORD');
+  const user = own('USER');
+  const password = own('PASSWORD');
   return user && password && base ? {baseUrl: base, user, password} : null;
 }
 
-export function buildMachine({projectId, deviceId, record = null, routes = [], env = {}}) {
-  const field = isFieldInstallation(projectId, deviceId);
-  // A field id paired with the wrong partner is a changed installation, never a second machine.
-  if (!field && (projectId === FIELD_PROJECT_ID || deviceId === FIELD_DEVICE_ID)) {
-    throw new Error('Field installation identity changed; verify its physical map before operating valves.');
-  }
-  const row = record ?? (field ? FIELD_RECORD : null);
+export function buildMachine({projectId, deviceId, record = null, routes = [], env = {}, reported = null}) {
+  const row = record;
   if (!row) {
     return Object.freeze({
-      projectId, deviceId, field, registered: false, enabled: false, label: 'This system',
+      projectId, deviceId, registered: false, enabled: false, label: 'This system',
       reason: 'Calibration is not set up on this system yet.',
       map: Object.freeze([]), singleProbePattern: null, pulseSeconds: 3, singlePulseSeconds: 10,
-      controllerBase: null, reader: null, holdSecret: null, defaultCurve: null,
+      controllerBase: null, reader: null, holdSecret: null, defaultCurve: null, quiet: false, outputLimit: null,
     });
   }
-  const base = baseFor(field, row, deviceId, env);
-  const map = mapFor(field, routes, new Set(row.protected_pots ?? []));
+  const base = baseFor(row, deviceId, env, row.reports_address === true ? reported : null);
+  const map = mapFor(routes, new Set(row.protected_pots ?? []));
   const usable = map.some(entry => entry.status === 'verified');
   const enabled = row.calibration_enabled === true && usable;
   return Object.freeze({
     projectId,
     deviceId,
-    field,
     registered: true,
     enabled,
     label: String(row.label || 'This system').slice(0, 60),
@@ -110,9 +88,12 @@ export function buildMachine({projectId, deviceId, record = null, routes = [], e
     pulseSeconds: seconds(row.pulse_seconds, 3),
     singlePulseSeconds: seconds(row.single_pulse_seconds, 10),
     controllerBase: base,
-    reader: readerFor(field, row, base, env),
+    reader: readerFor(row, base, env),
     holdSecret: secretName.test(row.hold_secret ?? '') ? (env[row.hold_secret] || null) : null,
     defaultCurve: row.default_curve || null,
+    // Set up, but not heard from lately: wait for it rather than treat it as having no reader.
+    quiet: row.reports_address === true && !base,
+    outputLimit: Number.isInteger(row.output_limit) && row.output_limit > 0 ? row.output_limit : null,
   });
 }
 
@@ -132,24 +113,32 @@ async function records(db, projectId) {
 /** The device a project's calibration runs on, when the caller named only the project. */
 export async function machineDevice(db, projectId) {
   const rows = await records(db, projectId);
-  if (rows.length === 1) return rows[0].device_id;
-  if (!rows.length && projectId === FIELD_PROJECT_ID) return FIELD_DEVICE_ID;
-  return null;
+  return rows.length === 1 ? rows[0].device_id : null;
 }
 
 export async function loadMachine(db, projectId, deviceId, env = {}) {
   if (!isProjectId(projectId) || typeof deviceId !== 'string' || !deviceId || deviceId.length > 200) {
     throw new Error('Choose a system.');
   }
-  const record = (await records(db, projectId)).find(row => row.device_id === deviceId) ?? null;
+  const rows = await records(db, projectId);
+  const record = rows.find(row => row.device_id === deviceId) ?? null;
+  // A registered system reached through a different controller is a changed installation, never a second machine.
+  if (!record && rows.length) throw new Error('This system’s controller changed; confirm its valve map before operating valves.');
   let routes = [];
-  if (!isFieldInstallation(projectId, deviceId) && record) {
-    const found = await db.from('manual_valve_routes').select('pot_number,status,relay_address,channel')
+  if (record) {
+    const found = await db.from('manual_valve_routes').select('pot_number,status,relay_address,channel,requires_binding')
       .eq('project_id', projectId).eq('device_id', deviceId);
     if (found.error) throw new Error(found.error.message);
     routes = found.data ?? [];
   }
-  return buildMachine({projectId, deviceId, record, routes, env});
+  let reported = null;
+  if (record?.reports_address === true) {
+    const found = await db.from('device_runtime_state').select('raw_status,state_observed_at')
+      .eq('project_id', projectId).eq('device_id', deviceId).maybeSingle();
+    if (found.error) throw new Error(found.error.message);
+    reported = reportedAddress(found.data);
+  }
+  return buildMachine({projectId, deviceId, record, routes, env, reported});
 }
 
 export function machinePotForValve(map, value) {

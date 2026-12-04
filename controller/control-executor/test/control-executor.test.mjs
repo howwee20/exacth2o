@@ -826,6 +826,48 @@ test("manual_water reports a pulse that manual troubleshooting interrupted early
   assert.ok(calls.some(([method, path]) => method === "GET" && path.startsWith("/valves/pulse/")));
 });
 
+test("manual_water reports a valve the controller never confirmed closed", async () => {
+  const calls = [];
+  const api = {
+    async get(path) {
+      calls.push(["GET", path]);
+      if (path === "/pairings") return [{ name: "Zone1-Pot1", sensorId: 1, valveId: 1001, Valve: { relayAddress: "0x24", address: "1" } }];
+      if (path === "/sensors" || path === "/groups" || path === "/calibrations") return [];
+      if (path === "/valves") return [{ id: 1001, relayAddress: "0x24", address: "1" }];
+      if (path.startsWith("/valves/pulse/")) return { status: "close_failed" };
+      throw new Error(`Unexpected GET ${path}`);
+    },
+    async post(path, body) { calls.push(["POST", path, body]); return { ok: true, pulseId: body.pulseId, status: "open" }; },
+  };
+  const result = await executeCommand(
+    { id: commandId, command_type: "manual_water", payload: { pairing_names: ["Zone1-Pot1"], duration_seconds: 0.01 } },
+    { api, dryRun: false, manualWaterEnabled: true, manualWaterMaxSeconds: 60, manualWaterMaxValveSeconds: 120 },
+  );
+  assert.equal(result.interrupted, "close_not_confirmed");
+  assert.ok(calls.some(([method, path]) => method === "GET" && path.startsWith("/valves/pulse/")));
+});
+
+test("manual_water waits for a normal close before reporting a clean pulse", async () => {
+  const calls = [];
+  const api = {
+    async get(path) {
+      calls.push(["GET", path]);
+      if (path === "/pairings") return [{ name: "Zone1-Pot1", sensorId: 1, valveId: 1001, Valve: { relayAddress: "0x24", address: "1" } }];
+      if (path === "/sensors" || path === "/groups" || path === "/calibrations") return [];
+      if (path === "/valves") return [{ id: 1001, relayAddress: "0x24", address: "1" }];
+      if (path.startsWith("/valves/pulse/")) return calls.filter(([m, p]) => p.startsWith("/valves/pulse/")).length < 3 ? { status: "closing" } : { status: "closed", closedAt: new Date().toISOString() };
+      throw new Error(`Unexpected GET ${path}`);
+    },
+    async post(path, body) { calls.push(["POST", path, body]); return { ok: true, pulseId: body.pulseId, status: "open" }; },
+  };
+  const result = await executeCommand(
+    { id: commandId, command_type: "manual_water", payload: { pairing_names: ["Zone1-Pot1"], duration_seconds: 0.01 } },
+    { api, dryRun: false, manualWaterEnabled: true, manualWaterMaxSeconds: 60, manualWaterMaxValveSeconds: 120 },
+  );
+  assert.equal(result.interrupted, undefined);
+  assert.ok(calls.some(([method, path]) => method === "GET" && path.startsWith("/valves/pulse/")));
+});
+
 test("sensor keys that differ only by SDI-12 address case resolve to different probes", async () => {
   const fixture = topologyFixture();
   const upper = fixture.sensorKey(18); // D30GQN2D:A

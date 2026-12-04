@@ -1,6 +1,8 @@
 """Reporting regressions only: never connect to or mutate a controller."""
 import copy
+import json
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from test_auth import load
 
@@ -8,6 +10,8 @@ from test_auth import load
 class ReportingTests(unittest.TestCase):
     def setUp(self):
         self.measurements = load("health_measurements")
+        rhee = json.loads((Path(__file__).parents[1] / "machines/rhee.json").read_text())
+        self.measurements.RESEARCHER_MAP = [tuple(row.values()) for row in rhee["health"]["potMap"]]
         self.module = load("health_status")
 
     def test_archived_experiment_uses_documented_software_assignments(self):
@@ -23,6 +27,23 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual(pairings, before)
         pairings[0]["Sensor"]["address"] = "r"
         self.assertEqual(self.measurements.validate_researcher_map(pairings)["wrong"][0]["physicalPot"], 93)
+
+    def test_machine_without_a_fixed_list_is_judged_on_its_pairings(self):
+        self.measurements.RESEARCHER_MAP = []
+        pairings = [{"name": name, "sensorId": n, "valveId": n, "Sensor": {"boardSerialId": "D30GQN2Q", "address": str(n)},
+            "Valve": {"relayAddress": "0x20", "address": n}} for n, name in enumerate(["Sensor One", "Zone1-Pot02"], 1)]
+        report = self.measurements.validate_researcher_map(pairings)
+        self.assertEqual([row["physicalPot"] for row in report["rows"]], [None, 2])
+        self.assertEqual((report["wrong"], report["missing"]), ([], []))
+        self.assertNotIn("Zone2-Pot41", str(report))
+
+    def test_device_upload_uses_the_levels_the_server_accepts(self):
+        for level, sent in [("OK", "ok"), ("WATCH", "warning"), ("DEGRADED", "warning"), ("DOWN", "critical")]:
+            report = self.module.device_status({"generatedAt": "2026-12-03T00:00:00Z", "ownerStatus": {
+                "overall_status": level, "active_alerts": ["x"]}}, "https://a.trycloudflare.com")
+            self.assertEqual(report["overall_status"], sent)
+            self.assertEqual(report["observed_at"], "2026-12-03T00:00:00Z")
+            self.assertEqual(report["controller_url"], "https://a.trycloudflare.com")
 
     def status(self, count=45, jobs=45, inventory_ok=True):
         health = {"api": {"healthcheck": {"ok": True},

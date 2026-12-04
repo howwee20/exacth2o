@@ -28,7 +28,18 @@ export function niceStep(range: number, targetTicks: number) {
 }
 
 /** Y-axis domain for VWC from the plotted points plus any reference values (e.g. targets). */
-export function vwcDomain(points: readonly ChartPoint[], extraValues: readonly number[] = [], signed = false) {
+/** Axis for a change from baseline: zero is always on it, with a little room and no 3-point padding. */
+function changeDomain(low: number, high: number) {
+  const span = Math.max(1, high - low);
+  const step = niceStep(span * 1.1, 6);
+  const yMin = low < -0.25 * step ? Math.floor(low / step) * step : -0.25 * step;
+  const yMax = Math.ceil((high + span * 0.04) / step) * step;
+  const yTicks: number[] = [];
+  for (let tick = Math.ceil(yMin / step) * step; tick <= yMax + step / 2; tick += step) yTicks.push(Number(tick.toFixed(3)) || 0);
+  return { yMin, yMax, ySpan: yMax - yMin, yTicks };
+}
+
+export function vwcDomain(points: readonly ChartPoint[], extraValues: readonly number[] = [], signed = false, fromZero = false) {
   let rawMin = Infinity;
   let rawMax = -Infinity;
   for (const point of points) {
@@ -48,6 +59,8 @@ export function vwcDomain(points: readonly ChartPoint[], extraValues: readonly n
       yTicks: [0, 15, 30, 45, 60],
     };
   }
+
+  if (fromZero) return changeDomain(Math.min(0, rawMin), Math.max(0, rawMax));
 
   const floor = signed ? -Infinity : 0;
   rawMin = Math.max(floor, rawMin);
@@ -95,6 +108,7 @@ export function chartBounds(
   /** Keep this y-axis exactly (e.g. while a target is dragged) instead of fitting the data. */
   fixedYDomain: ReturnType<typeof vwcDomain> | null = null,
   signed = false,
+  fromZero = false,
 ) {
   const margin = compact
     ? { top: 12 + headerSpace, right: 12, bottom: 42, left: 44 }
@@ -124,7 +138,7 @@ export function chartBounds(
       : item.points;
     for (const point of points) inDomain.push(point);
   }
-  const yDomain = fixedYDomain ?? vwcDomain(inDomain, extraValues, signed);
+  const yDomain = fixedYDomain ?? vwcDomain(inDomain, extraValues, signed, fromZero);
   const minX = domainIsValid && xDomain ? xDomain.startMs : Number.isFinite(firstTime) ? firstTime : 0;
   const maxX = domainIsValid && xDomain ? xDomain.endMs : Number.isFinite(lastTime) ? lastTime : 1;
   const spanX = Math.max(1, maxX - minX);

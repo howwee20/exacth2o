@@ -6,6 +6,7 @@ import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted } from "../experimentMeasurement";
 import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
 import { loadStudyOwners, loadWalkerStudyOwners } from "../studyOwnersClient";
+import { FleetStatus } from "./FleetStatus";
 import { buildAccessGraph, cardSize, columns, layoutAccessGraph, worldWidth, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
@@ -207,5 +208,6 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
         </li>)}</ul> : <p>No links</p>}
     </aside> : null}
     </div>
+    <FleetStatus />
   </section>;
 }

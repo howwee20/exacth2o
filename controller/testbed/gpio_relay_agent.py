@@ -193,6 +193,25 @@ class RelayAgent:
             self.close_all("reconciled")
             self.tripped = False
         elif op == "close_all": self.close_all("closed")
+        elif op == "open":
+            # The shared controller owns the timing. This deadline closes the valve if it never does.
+            channel, limit = request.get("channel"), request.get("maxMilliseconds")
+            if type(channel) is not int or not 1 <= channel <= 4: raise ValueError("invalid relay channel")
+            if type(limit) is not int or not 1 <= limit <= 180000: raise ValueError("maxMilliseconds must be 1-180000")
+            if self.tripped: raise ValueError("GPIO relay watchdog lockout requires reconciliation")
+            if self.active or self.hold: raise ValueError("another GPIO relay operation is already active")
+            key = "open:" + str(channel)
+            self.records[key] = {"channel": channel, "durationMilliseconds": limit, "status": "requested"}
+            self.persist()
+            self.active = {"channel": channel, "pulseId": key, "deadline": self.clock() + limit / 1000}
+            try:
+                self.outputs.write(channel, True)
+            except BaseException:
+                self.tripped = True
+                self.close_all("open_failed")
+                self.persist()
+                raise
+            return self.status()
         elif op in ("pulse", "close"):
             channel = request.get("channel")
             if type(channel) is not int or not 1 <= channel <= 4: raise ValueError("invalid relay channel")
