@@ -67,6 +67,9 @@ test("machine differences land where the programs read them", async () => {
   assert.ok(!a.includes("relay_guard") && !a.includes("env_file") && !a.includes("remote_access"));
   assert.match(b, /EXACTH2O_GPIO_RELAY_BOARD: "32"/);
   assert.match(b, /SDI12_VALUES_PER_READING: "2"/);
+  assert.match(a, /io\.balena\.features\.procfs/);
+  assert.doesNotMatch(a, /:\/host\/(sys|proc):ro/);
+  assert.match(b, /\/proc:\/host\/proc:ro/);
   assert.match(b, /^name: exacth2o_testbed$/m);
   assert.ok(!b.includes("/dev/i2c-1") && b.includes("relay_guard:\n    env_file: [.env]"));
   // Walker's RESET pin is not known yet: no pin may be driven.

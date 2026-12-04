@@ -251,13 +251,17 @@ services:
       - api_svc
       - redis_svc
     privileged: true
+    # @only balena
     labels:
       io.balena.features.balena-socket: "1"
+      io.balena.features.sysfs: "1"
+      io.balena.features.procfs: "1"
+    # @end
     volumes:
       - "health_data:/data"
+      # @only docker
       - "/sys:/host/sys:ro"
       - "/proc:/host/proc:ro"
-      # @only docker
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
       # @end
     environment:
