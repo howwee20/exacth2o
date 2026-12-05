@@ -8,7 +8,7 @@ import { createGzip } from 'zlib'
 import { EXPORT_CHUNK_SIZE, formatDateInCentralTime, escapeCsvValue, writeToGzip } from '../utils/csvExportUtils'
 import { sendApiError, withTimeout, fetchWithTimeout, SYSTEM_CRON_TIMEOUT_MS } from '../utils/requestTimeout'
 import { sequelize } from '../database'
-import { PairingRecord, parseRemapChanges, parseSettingsChanges, planRemap, planSettings } from '../utils/pairingTopology'
+import { PairingRecord, pairingSettingsErrors, parseRemapChanges, parseSettingsChanges, planRemap, planSettings } from '../utils/pairingTopology'
 
 async function stopIfSystemStateIsRunning(reply: FastifyReply): Promise<boolean> {
   const system = await withTimeout(System.findOne({ where: { id: 1 } }), 'system state database lookup')
@@ -114,6 +114,11 @@ const createPairing = async (request: FastifyRequest<{
     MeasurementInterval,
     calibrationId
   } = request.body;
+  const errors = pairingSettingsErrors({ WTCPercentLimit, ValveOpenTime, MeasurementInterval }, name ?? 'Pairing')
+  if (errors.length) {
+    reply.code(400).send({ message: errors.join('; '), errors })
+    return
+  }
 
   try {
     const pairing = await Pairing.create({
@@ -154,6 +159,12 @@ const updatePairing = async (request: FastifyRequest<{
     MeasurementInterval,
     calibrationId,
   } = request.body;
+  // The same check as the bulk settings change; fields left out keep their value.
+  const errors = pairingSettingsErrors({ WTCPercentLimit, ValveOpenTime, MeasurementInterval }, name ?? 'Pairing')
+  if (errors.length) {
+    reply.code(400).send({ message: errors.join('; '), errors })
+    return
+  }
   try {
     const pairing = await Pairing.findOne({ where: { sensorId, valveId } });
     if (pairing) {

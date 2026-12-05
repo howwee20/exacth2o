@@ -1,3 +1,4 @@
+import { wateringFields } from "../../supabase/functions/_shared/watering-rule.mjs";
 import type { PairingRow } from "./types";
 import type { PortalExperiment } from "./experimentRegistry";
 
@@ -90,6 +91,22 @@ export function emptyExperimentDraft(): ExperimentDraft {
   };
 }
 
+/**
+ * A pot's current controller watering, as the experiment editor shows it. One rule decides on/off
+ * (supabase/functions/_shared/watering-rule.mjs): an off pot opens as off and saves as off, and a
+ * 0 s opening is never raised to 1 s. The 0.5 min interval floor only keeps the field inside the
+ * editor's range; it never turns watering on.
+ */
+export function currentWateringAssignment(pairing: Pick<PairingRow, "wtc_percent_limit" | "valve_open_time_ms" | "measurement_interval_ms">) {
+  const fields = wateringFields(pairing);
+  return {
+    watering_enabled: fields.on,
+    target_vwc_percent: fields.targetPercent,
+    valve_open_seconds: fields.openSeconds,
+    measurement_interval_minutes: Math.max(0.5, pairing.measurement_interval_ms / 60_000),
+  };
+}
+
 export function manualExperimentDraft(
   pairings: PairingRow[],
   selectedNames: Iterable<string> = [],
@@ -103,12 +120,7 @@ export function manualExperimentDraft(
       treatment: null,
       block: null,
       substrate: null,
-      watering_enabled: pairing.wtc_percent_limit > -1_000,
-      target_vwc_percent: pairing.wtc_percent_limit > -1_000
-        ? pairing.wtc_percent_limit
-        : null,
-      valve_open_seconds: Math.max(1, pairing.valve_open_time_ms / 1_000),
-      measurement_interval_minutes: Math.max(0.5, pairing.measurement_interval_ms / 60_000),
+      ...currentWateringAssignment(pairing),
       notes: null,
     }));
 
@@ -157,7 +169,7 @@ export function experimentDraftFromPortalExperiment(
           block: assignment?.block ?? null,
           substrate: assignment?.substrate ?? null,
           target_vwc_percent: assignment?.target_vwc_percent ??
-            (pairing.wtc_percent_limit > -1_000 ? pairing.wtc_percent_limit : null),
+            currentWateringAssignment(pairing).target_vwc_percent,
           measurement_interval_minutes: assignment?.measurement_interval_minutes ??
             Math.max(0.5, pairing.measurement_interval_ms / 60_000),
         };

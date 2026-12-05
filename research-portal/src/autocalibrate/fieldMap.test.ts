@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {physicalPairings,fieldSelectionBlockReason} from './fieldMap';
+import {physicalPairings,fieldSelectionBlockReason,potCount,physicalPotRows} from './fieldMap';
 import {RHEE_MAP as FIELD_MAP} from '../../../supabase/functions/_shared/fixtures/rhee-routes.mjs';
 import type {PairingRow} from '../types';
 
@@ -22,5 +22,18 @@ describe('field map identity',()=>{
   it('judges every system only by the map it is given',()=>{
     expect(physicalPairings([pairing('Old-Pot83','32:35')],null)[0].pot_number).toBe(83);
     expect(fieldSelectionBlockReason([pairing('legacy','32:20')],null)).toBeNull();
+  });
+});
+
+describe('pot count comes from the machine, never Rhee',()=>{
+  const four=[1,2,3,4].map(pot=>({pot,relayAddress:32,channel:pot,output:pot,status:'verified' as const}));
+  it('a four-pot map has four pots',()=>{
+    expect(potCount(four)).toBe(4);
+    expect(physicalPotRows(four,[],new Map())).toHaveLength(4);
+    expect(potCount(FIELD_MAP)).toBe(100);
+  });
+  it('without a map, the machine\'s own pairings set the count, and nothing means none',()=>{
+    expect(potCount(null,[{pot_number:3},{pot_number:1}])).toBe(3);
+    expect(potCount(null)).toBe(0);
   });
 });

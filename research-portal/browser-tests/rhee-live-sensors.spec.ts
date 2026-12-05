@@ -1,3 +1,4 @@
+import { rheeShownMachine } from './rhee-machine';
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -34,7 +35,7 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
         const body=req.postDataJSON();
-        if(body.action==='machine'){data={machine:null};break;}
+        if(body.action==='machine'){data={machine:rheeShownMachine};break;}
         if(body.action==='graph'){
           const samples = includeAfternoon
             ? {...live.samples,'D30GQN2D:D':[...live.samples['D30GQN2D:D'],afternoonCapture]}
@@ -42,16 +43,20 @@ test('Rhee phone shows live readings for every sensor outside an experiment', as
           data={asOf:Math.max(...Object.values(samples).flatMap(list=>(list as number[][]).map(p=>p[0]))),keys:[...keys,...Object.keys(live.quiet)],samples:{...samples,'ACTIVE-PAN:A':[[opened,100,1]]},
             coefficients:[100.68,-0.1289,0.00004],events:[{id:'pot-1',pot:1,at:opened,end:opened+5000,source:'Manual hold'}]};break;
         }
-        if(!['status','trace'].includes(body.action))actions.push(body.action);
+        if(body.action==='readiness'){data={readiness:{ready:true,reasons:[]}};break;}
+        if(!['status','record','trace'].includes(body.action))actions.push(body.action);
         if(body.action==='trace'){data=saved.traces[body.pot]??{trace:null,coverage:null};break;}
         if(body.action==='monitor')state='live';
         else if(body.action==='stop')state='stopped';
         else if(body.action==='mark')notes.push({t:opened+240000,by:user.id,text:body.text});
-        else expect(body.action).toBe('status');
+        else expect(body.action).toMatch(/^(status|record)$/);
         data={run:run()};break;}
       case 'device_runtime_state':case 'latest_device_state':case 'commissioning_sessions':data=null;break;
       default:if(req.method()==='POST' && /control-command|manual-hold/.test(url.pathname))throw Error('Unexpected controller write');
     }
+    // A run always names its own machine; the portal shows no run from another one.
+    const shown=data as {run?:Record<string,unknown>|null};
+    if(shown&&typeof shown==='object'&&shown.run)data={...shown,run:{projectId:project,deviceId:device,...shown.run}};
     await route.fulfill({json:data,headers:{'content-range':'*/0'}});
   });
   await page.setViewportSize({width:390,height:844});

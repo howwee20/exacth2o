@@ -259,6 +259,11 @@ services:
     # @end
     volumes:
       - "health_data:/data"
+      - "watchdog_data:/watchdog:ro"
+      # @only gpio_relay
+      # Health asks the relay agent whether it has locked itself.
+      - "relay_socket:/run/exacth2o-relay:ro"
+      # @end
       # @only docker
       - "/sys:/host/sys:ro"
       - "/proc:/host/proc:ro"
@@ -270,6 +275,9 @@ services:
       PUBLIC_BASE_PATH: "/owner-health"
       PI_API_BASE: "http://api_svc:8888"
       PI_DEVICE_API_BASE: "http://api_svc:8888"
+      PI_CRON_BASE: "http://cron_svc:3000/v1"
+      PI_VALVE_WATCHDOG_STATE_FILE: "/watchdog/valve-watchdog.json"
+      PI_GPIO_RELAY_SOCKET: "/run/exacth2o-relay/relay.sock"
       PI_PUBLIC_URL: "${PUBLIC_URL}"
       PI_EXPECTED_BOARDS: "${VALVE_BOARDS}"
       PI_EXPECTED_SERVICES: "${EXPECTED_SERVICES}"

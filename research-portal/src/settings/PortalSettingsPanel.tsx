@@ -7,12 +7,13 @@ import { CalibrationStudio } from "../CalibrationStudio";
 import { CopyableId, QueuedChangeNote, ReadinessTile, SettingsEmptyState, StatusChip } from "../SettingsChrome";
 import { isObservationOnlyExperiment, type PortalExperiment } from "../experimentRegistry";
 import { type PortalRole } from "../portalAccess";
-import { boardConfigsFromPayload, formatIntervalFromMs, formatSecondsFromMs, formatSettingsTimestamp, formatTargetVwc, numberInputString, pairingGroupName, runtimeStateIsFresh, syncedCount } from "../portalFormat";
+import { boardConfigsFromPayload, formatIntervalFromMs, formatSecondsFromMs, formatSettingsTimestamp, pairingGroupName, runtimeStateIsFresh, syncedCount } from "../portalFormat";
 import { type CsvDownload, type DeviceConfigState, type DeviceRuntimeState, type LoadState, type QueueControlCommand, type SettingsNavItem, type SettingsSection } from "../portalTypes";
 import { downloadJsonFile } from "../readingsExport";
 import { type CommandProgress, type CommandStage } from "../commandLifecycle";
 import { controllerPresence, overviewNextAction, relativeAgeText, sensorsReportingText, settingsNavItems, settingsNavItemsFor } from "../settingsPresentation";
 import { type PairingRow } from "../types";
+import { pairingTargetLabel, singlePairingEditorValues, singlePairingUpdatePayload } from "./singlePairingEditor";
 
 export { settingsNavItems };
 
@@ -136,14 +137,10 @@ export function PortalSettingsPanel({
   const [singleNewName, setSingleNewName] = useState(pairings[0]?.name ?? "");
   const [singleGroupName, setSingleGroupName] = useState(pairings[0] ? pairingGroupName(pairings[0]) : "");
   const [deletePairingConfirm, setDeletePairingConfirm] = useState(false);
-  const [singleWateringEnabled, setSingleWateringEnabled] = useState((pairings[0]?.wtc_percent_limit ?? -999999) >= 0);
-  const [singleTarget, setSingleTarget] = useState(pairings[0] && pairings[0].wtc_percent_limit >= 0 ? numberInputString(pairings[0].wtc_percent_limit) : "20");
-  const [singleOpenSeconds, setSingleOpenSeconds] = useState(
-    pairings[0] ? numberInputString(pairings[0].valve_open_time_ms / 1000) : "5",
-  );
-  const [singleIntervalSeconds, setSingleIntervalSeconds] = useState(
-    pairings[0] ? numberInputString(pairings[0].measurement_interval_ms / 1000, 0) : "600",
-  );
+  const [singleWateringEnabled, setSingleWateringEnabled] = useState(() => singlePairingEditorValues(pairings[0]).wateringEnabled);
+  const [singleTarget, setSingleTarget] = useState(() => singlePairingEditorValues(pairings[0]).target);
+  const [singleOpenSeconds, setSingleOpenSeconds] = useState(() => (pairings[0] ? singlePairingEditorValues(pairings[0]).openSeconds : "5"));
+  const [singleIntervalSeconds, setSingleIntervalSeconds] = useState(() => (pairings[0] ? singlePairingEditorValues(pairings[0]).intervalSeconds : "600"));
   const [newPairingName, setNewPairingName] = useState("");
   const [newPairingSensor, setNewPairingSensor] = useState("");
   const [newPairingValve, setNewPairingValve] = useState("");
@@ -198,10 +195,11 @@ export function PortalSettingsPanel({
     // Polling replaces row objects. Keep unsaved inputs until the user changes
     // pairing or reopens Settings; the reviewed config hash guards stale saves.
     loadedPairingRef.current = selectedPairing.name;
-    setSingleWateringEnabled(selectedPairing.wtc_percent_limit >= 0);
-    setSingleTarget(selectedPairing.wtc_percent_limit >= 0 ? numberInputString(selectedPairing.wtc_percent_limit) : "20");
-    setSingleOpenSeconds(numberInputString(Math.max(1, selectedPairing.valve_open_time_ms / 1000)));
-    setSingleIntervalSeconds(numberInputString(selectedPairing.measurement_interval_ms / 1000, 0));
+    const editor = singlePairingEditorValues(selectedPairing);
+    setSingleWateringEnabled(editor.wateringEnabled);
+    setSingleTarget(editor.target);
+    setSingleOpenSeconds(editor.openSeconds);
+    setSingleIntervalSeconds(editor.intervalSeconds);
     setSingleNewName(selectedPairing.name);
     setSingleGroupName(pairingGroupName(selectedPairing));
     setDeletePairingConfirm(false);
@@ -239,13 +237,15 @@ export function PortalSettingsPanel({
 
   async function submitSinglePairingUpdate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    await onQueueCommand("update_pairing", {
-      pairing_name: selectedPairing?.name ?? singlePairingName,
-      new_name: singleNewName,
-      group_name: singleGroupName,
-      ...(singleWateringEnabled ? { target_vwc: parseNumber(singleTarget), open_time_seconds: parseNumber(singleOpenSeconds) } : { disable_watering: true }),
-      measurement_interval_seconds: parseNumber(singleIntervalSeconds),
-    });
+    await onQueueCommand("update_pairing", singlePairingUpdatePayload({
+      pairingName: selectedPairing?.name ?? singlePairingName,
+      newName: singleNewName,
+      groupName: singleGroupName,
+      wateringEnabled: singleWateringEnabled,
+      target: singleTarget,
+      openSeconds: singleOpenSeconds,
+      intervalSeconds: singleIntervalSeconds,
+    }));
   }
 
   async function submitCreatePairing(event: FormEvent<HTMLFormElement>) {
@@ -531,7 +531,7 @@ export function PortalSettingsPanel({
                       <td><code className="settings-identity">{pairing.sensor_key}</code></td>
                       <td><code className="settings-identity">{pairing.valve_key}</code></td>
                       <td>{pairingGroupName(pairing)}</td>
-                      <td>{formatTargetVwc(pairing.wtc_percent_limit)}</td>
+                      <td>{pairingTargetLabel(pairing)}</td>
                       <td>{formatSecondsFromMs(pairing.valve_open_time_ms)}</td>
                       <td>Every {formatIntervalFromMs(pairing.measurement_interval_ms)}</td>
                     </tr>
@@ -612,7 +612,7 @@ export function PortalSettingsPanel({
                   </label>
                   <label>
                     Check every (sec)
-                    <input type="number" min="30" max="3600" step="30" value={singleIntervalSeconds} onChange={(event) => setSingleIntervalSeconds(event.target.value)} required />
+                    <input type="number" min="30" max="3600" step="30" value={singleIntervalSeconds} onChange={(event) => setSingleIntervalSeconds(event.target.value)} placeholder="Keep current" />
                   </label>
                 </div>
                 <button type="submit" className="settings-primary-button" disabled={controlBusy || !selectedPairing}>
@@ -772,7 +772,7 @@ export function PortalSettingsPanel({
                   <p className="settings-muted">No groups have targets yet. Set them under Pairings.</p>
                 ) : null}
                 {projectGroups.map((group) => {
-                  const targets = Array.from(new Set(group.pairings.map((pairing) => formatTargetVwc(pairing.wtc_percent_limit))));
+                  const targets = Array.from(new Set(group.pairings.map(pairingTargetLabel)));
                   return (
                     <div className="settings-row" key={group.label}>
                       <span>{group.label}</span>
@@ -920,7 +920,7 @@ export function PortalSettingsPanel({
                   </div>
                   <div className="settings-row">
                     <span>Targets</span>
-                    <strong>{Array.from(new Set(group.pairings.map((pairing) => formatTargetVwc(pairing.wtc_percent_limit)))).join(", ") || "—"}</strong>
+                    <strong>{Array.from(new Set(group.pairings.map(pairingTargetLabel))).join(", ") || "—"}</strong>
                   </div>
                 </div>
               </section>

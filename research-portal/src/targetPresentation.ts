@@ -7,6 +7,8 @@
  * Nothing here changes a stored value.
  */
 
+import { wateringOn } from "../../supabase/functions/_shared/watering-rule.mjs";
+
 /** The controller's "watering disabled" sentinel for WTCPercentLimit. */
 export const wateringDisabledTarget = -999_999;
 
@@ -32,22 +34,16 @@ export type TargetPresentation = {
 export type TargetPairing = {
   wtc_percent_limit: number;
   valve_open_time_ms: number;
-  measurement_interval_ms?: number;
+  measurement_interval_ms: number;
 };
 
 /**
- * Mirrors the controller's isWateringConfigEnabled: watering runs only with a
- * 0-100 % target, a positive valve opening and a positive measurement interval.
- * The -999999 sentinel and a zero-length opening both disable it.
+ * The one watering rule (supabase/functions/_shared/watering-rule.mjs), which mirrors the
+ * controller's isWateringConfigEnabled: watering runs only with a 0-100 % target, a positive valve
+ * opening and a positive measurement interval. Anything else, including a missing interval, is off.
  */
 export function pairingWateringDisabled(pairing: TargetPairing) {
-  const target = pairing.wtc_percent_limit;
-  const interval = pairing.measurement_interval_ms;
-  return !(
-    Number.isFinite(target) && target >= 0 && target <= 100 &&
-    Number.isFinite(pairing.valve_open_time_ms) && pairing.valve_open_time_ms > 0 &&
-    (interval == null || (Number.isFinite(interval) && interval > 0))
-  );
+  return !wateringOn(pairing);
 }
 
 export function formatVwc(value: number | null | undefined, digits = 1) {

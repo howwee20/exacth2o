@@ -49,6 +49,7 @@ from health_controller import (
     api_health,
     collect_researcher_direct_reads,
     controller_config_snapshot,
+    valve_lock_health,
 )
 from health_history import (
     read_history,
@@ -162,6 +163,7 @@ def collect_health(notify=True, write_history=True):
         "publicUrl": public_url_health(),
         "piLocal": pi_local_health(),
         "scheduler": scheduler_health(),
+        "valveLock": valve_lock_health(),
     }
     health["overall"] = overall_status(health)
     health["ownerStatus"] = canonical_owner_status(health)

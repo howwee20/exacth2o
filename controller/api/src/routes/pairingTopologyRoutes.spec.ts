@@ -27,6 +27,16 @@ jest.mock('../models', () => {
   return {
     Pairing: {
       findAll: async () => table.map((row) => ({ ...row })),
+      findOne: async ({ where }: any) => {
+        const row = table.find((candidate) => matches(candidate, where))
+        if (!row) return null
+        const record: any = { ...row }
+        record.save = async () => {
+          const { save, ...values } = record
+          table = table.map((candidate) => (matches(candidate, where) ? values : candidate))
+        }
+        return record
+      },
       destroy: async ({ where }: any) => { table = table.filter((row) => !matches(row, where)) },
       create: async (values: Row) => {
         creates += 1
@@ -109,5 +119,24 @@ describe('atomic pairing routes', () => {
     expect(response.statusCode).toBe(200)
     expect(table.map((row) => row.WTCPercentLimit)).toEqual(pairings.map((item) => item.WTCPercentLimit))
     expect(table.every((row) => row.calibrationId === 2 && row.groupId === 1)).toBe(true)
+  })
+
+  it('a single PUT uses the same check as the bulk change and leaves fields it is not given alone', async () => {
+    const put = async (body: Record<string, unknown>) => {
+      const response = reply()
+      await (routes.updatePairingRoute.handler as any)({ params: { sensorId: 1, valveId: 1001 }, body }, response)
+      return response
+    }
+    const before = { ...table[0] }
+    for (const bad of [{ WTCPercentLimit: 101 }, { ValveOpenTime: 120_001 }, { ValveOpenTime: -1 }, { MeasurementInterval: 1000 }, { MeasurementInterval: 3_600_001 }]) {
+      const response = await put(bad)
+      expect(response.statusCode).toBe(400)
+      expect(table[0]).toEqual(before)
+    }
+    const ok = await put({ WTCPercentLimit: 40, ValveOpenTime: 0 })
+    expect(ok.statusCode).toBe(200)
+    // Target 40 with a 0 ms pulse is stored as given (watering off); the interval is untouched.
+    expect(table[0]).toMatchObject({ WTCPercentLimit: 40, ValveOpenTime: 0, MeasurementInterval: before.MeasurementInterval })
+    expect((await put({ WTCPercentLimit: -999999 })).statusCode).toBe(200)
   })
 })

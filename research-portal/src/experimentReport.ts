@@ -1,3 +1,4 @@
+import { wateringOn } from "../../supabase/functions/_shared/watering-rule.mjs";
 import { countText, fixed, plural } from "./countText";
 import { defaultGrouping, experimentFactors, levelLabel, potGroups } from "./experimentFactors";
 import { readingsForExperiment, timestampBelongsToExperiment, type PortalExperiment } from "./experimentRegistry";
@@ -65,7 +66,7 @@ export function experimentReadingsCsv(input: ExperimentReportInput, readings = r
   const rows = readings.map((reading) => {
     const plan = assignments.get(reading.pairing_name);
     const controller = input.pairings.find((pairing) => pairing.name === reading.pairing_name);
-    const controllerWatering = controller && !input.controllerUnavailable ? controller.wtc_percent_limit > -1000 : null;
+    const controllerWatering = controller && !input.controllerUnavailable ? wateringOn(controller) : null;
     return [input.experiment.name, input.experiment.currentVersion ?? "", reading.pairing_name, plan?.crop, plan?.treatment, plan?.block, plan?.target_vwc_percent, input.experiment.currentSpec?.assignments?.find((assignment) => assignment.pairing_name === reading.pairing_name)?.watering_enabled, controllerWatering, controllerWatering ? controller?.wtc_percent_limit : null, reading.sensor_key, reading.device_recorded_at, reading.server_received_at, reading.calibrated_value, reading.raw_value, reading.temperature, reading.electrical_conductivity, readingQualityNote(reading) ?? "", reading.event_id, reading.recorded_pairing_name ?? reading.pairing_name, reading.also_recorded_as?.join(" | "), input.experiment.currentSpec?.bench_calibration_name?.trim() || plan?.calibration_name_snapshot, controller?.calibration_name].map(cell).join(",");
   });
   return [headers.join(","), ...rows].join("\r\n");

@@ -9,11 +9,13 @@ test('unlabelled water cannot open unknown output in any accepted spelling',()=>
 test('unknown create, enable and restore fail closed',()=>{
  assert.throws(()=>run('create_pairing',{name:'new',valve_key:'32:15',target_vwc:20}),/confirmed/);
  assert.throws(()=>run('update_pairing',{pairing_name:'unknown',target_vwc:20}),/confirmed/);
- assert.throws(()=>run('restore_pairing_settings',{pairings:[{pairing_name:'unknown',target_vwc:20,valve_open_time_ms:2000}]}),/confirmed/);
+ assert.throws(()=>run('restore_pairing_settings',{pairings:[{pairing_name:'unknown',target_vwc:20,valve_open_time_ms:2000,measurement_interval_ms:60000}]}),/confirmed/);
 });
 test('sensing-only disable and stop remain possible',()=>{
  run('update_pairing',{pairing_name:'unknown',disable_watering:true});
- run('restore_pairing_settings',{pairings:[{pairing_name:'unknown',target_vwc:null,valve_open_time_ms:2000}]});
+ run('restore_pairing_settings',{pairings:[{pairing_name:'unknown',target_vwc:null,valve_open_time_ms:2000,measurement_interval_ms:60000}]});
+ // One watering rule: a 0 s opening is off whatever the target, so restoring it is sensing only.
+ run('restore_pairing_settings',{pairings:[{pairing_name:'unknown',target_vwc:40,valve_open_time_ms:0,measurement_interval_ms:60000}]});
  run('update_system_state',{state:'stopped'});
 });
 test('ordinary Pan watering remains available',()=>run('update_pairing',{pairing_name:'Pan',target_vwc:30},[p('Pan','32:17')]));

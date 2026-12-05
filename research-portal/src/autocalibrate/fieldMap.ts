@@ -9,9 +9,10 @@ export {type FieldMapRow};
 // Every system's map is loaded from its own record (see useSystemMachine) and passed to the
 // helpers below, which only ever use the map they are given.
 
-/** The highest physical pot number on this system. Systems without a map keep the 100-pot bench. */
-export function potCount(map: readonly FieldMapRow[] | null): number {
-  return map?.length ? Math.max(...map.map(row => row.pot)) : 100;
+/** The highest physical pot number on this system: from its own map, else its own pairings. */
+export function potCount(map: readonly FieldMapRow[] | null, pairings: readonly Pick<PairingRow, 'pot_number'>[] = []): number {
+  if (map?.length) return Math.max(...map.map(row => row.pot));
+  return Math.max(0, ...pairings.map(pairing => pairing.pot_number).filter(Number.isFinite));
 }
 
 // Preserve controller identities and settings. Only the displayed physical pot changes.
@@ -28,7 +29,7 @@ export function physicalPotRows(
   pairings: readonly PairingRow[],
   availability: ReadonlyMap<string, PotAvailability>,
 ) {
-  return Array.from({length: potCount(map)}, (_, index) => {
+  return Array.from({length: potCount(map, pairings)}, (_, index) => {
     const pot = index + 1;
     const field = map?.find(row => row.pot === pot);
     const owners = pairings.filter(pairing => {

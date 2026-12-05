@@ -1,3 +1,5 @@
+import { WATERING_LIMITS } from "../_shared/watering-rule.mjs";
+
 export const settingsPlanSchema = {
   type: "object",
   additionalProperties: false,
@@ -139,18 +141,26 @@ export function settingsInventoryFromDeviceConfig(configRow) {
   };
 }
 
+// Target and interval limits come from the one watering rule; the cloud sends an opening of at
+// least 1 s, and switching a pot off is sent as disable_watering.
+const CLOUD_MIN_OPEN_SECONDS = 1;
+
+/** One check for update, bulk update and create. A field left out keeps the pot's current value. */
 function targetSettings(payload) {
   const output = {};
-  if ("target_vwc" in payload) output.target_vwc = numberInRange(payload.target_vwc, 0, 80, "Target VWC");
+  const { targetPercent, openSeconds, intervalSeconds } = WATERING_LIMITS;
+  if ("target_vwc" in payload) {
+    output.target_vwc = numberInRange(payload.target_vwc, targetPercent.min, targetPercent.max, "Target VWC");
+  }
   if ("disable_watering" in payload) output.disable_watering = payload.disable_watering === true;
   if ("open_time_seconds" in payload) {
-    output.open_time_seconds = numberInRange(payload.open_time_seconds, 1, 120, "Valve open time");
+    output.open_time_seconds = numberInRange(payload.open_time_seconds, CLOUD_MIN_OPEN_SECONDS, openSeconds.max, "Valve open time");
   }
   if ("measurement_interval_seconds" in payload) {
     output.measurement_interval_seconds = numberInRange(
       payload.measurement_interval_seconds,
-      30,
-      3600,
+      intervalSeconds.min,
+      intervalSeconds.max,
       "Measurement interval",
     );
   }
@@ -220,14 +230,12 @@ export function normalizeSettingsPlan(value, configRow, role) {
           sensor_key: exactString(payload.sensor_key, sensorKeys, "Sensor", 120),
           valve_key: exactString(payload.valve_key, valveKeys, "Valve", 120),
           group_name: exactString(payload.group_name, groupNames, "Group", 120),
-          target_vwc: numberInRange(payload.target_vwc, 0, 80, "Target VWC"),
-          open_time_seconds: numberInRange(payload.open_time_seconds, 1, 120, "Valve open time"),
-          measurement_interval_seconds: numberInRange(
-            payload.measurement_interval_seconds,
-            30,
-            3600,
-            "Measurement interval",
-          ),
+          // A new pot needs all three; giving each key makes a missing one fail the same check.
+          ...targetSettings({
+            target_vwc: payload.target_vwc,
+            open_time_seconds: payload.open_time_seconds,
+            measurement_interval_seconds: payload.measurement_interval_seconds,
+          }),
         };
       } else if (commandType === "delete_pairing") {
         normalized = {

@@ -1,3 +1,5 @@
+import { wateringOn } from "../_shared/watering-rule.mjs";
+
 const maxConversationMessages = 12;
 const maxMessageLength = 4_000;
 
@@ -888,7 +890,7 @@ export function aggregateExperimentReadings(rows, assignments, inventory) {
     const assignment = assignmentByPairing.get(pairingName) ?? {};
     const configured = inventoryByPairing.get(pairingName) ?? {};
     const target = finiteNumber(configured.wtc_percent_limit);
-    const wateringEnabled = target !== null ? target > -1_000 : assignment.watering_enabled === true;
+    const wateringEnabled = target !== null ? wateringOn(configured) : assignment.watering_enabled === true;
     return {
       pairing_name: pairingName,
       pot_number: finiteNumber(configured.pot_number),

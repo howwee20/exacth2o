@@ -111,3 +111,21 @@ describe("live partial installation", () => {
     expect(new Set(readingOrder(model).map((pot) => pot.pairingName)).size).toBe(101);
   });
 });
+
+describe("a machine smaller than Rhee", () => {
+  it("draws only its own four pots, with no empty Rhee slots", () => {
+    const pairings = installation(4, 1);
+    const model = buildAutocalibrationAerialModel(pairings, null, 4);
+    expect(model.benches).toHaveLength(1);
+    expect(model.benches[0]).toMatchObject({ label: "Pots 1–4 (schematic)", rows: 1, columns: 4 });
+    expect(model.benches[0].pots.map((pot) => pot.potNumber)).toEqual([1, 2, 3, 4]);
+    expect(model.benches[0].pots.every((pot) => !pot.unavailableReason)).toBe(true);
+    expect(model.nodes.map((node) => node.zone)).toEqual([1]);
+  });
+
+  it("keeps Rhee's 100-pot overview unchanged", () => {
+    const model = buildAutocalibrationAerialModel(installation(), null, 100);
+    expect(model.benches[0]).toMatchObject({ label: "Pots 1–100 (schematic)", rows: 4, columns: 25 });
+    expect(model.benches[0].pots).toHaveLength(100);
+  });
+});

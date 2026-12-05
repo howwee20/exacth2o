@@ -204,7 +204,7 @@ export function buildAerialModel(
   };
 }
 
-/** Full 1–100 overview even when the live controller only configures part of it.
+/** Full overview of this machine's pots (1 to potTotal, at most 100) even when the live controller only configures part of it.
  * Missing numbers are display-only; duplicate numbered pairings remain individually
  * addressable in a second schematic bench, with their original hardware identities.
  * A partial/stale recorded layout must never turn the selector into a list.
@@ -212,15 +212,17 @@ export function buildAerialModel(
 export function buildAutocalibrationAerialModel(
   pairings: readonly PairingRow[],
   recorded: { layout: BenchLayoutDocument; version: number } | null,
+  potTotal = 100,
 ): AerialModel {
+  const total = Math.max(1, Math.min(100, Math.floor(potTotal)));
   const recordedModel = recorded ? buildAerialModel(pairings, recorded) : null;
   const numbers = new Set(pairings.map((pairing) => pairing.pot_number));
   if (recordedModel?.basis === "recorded" && recordedModel.unplaced.length === 0 &&
-      Array.from({ length: 100 }, (_, index) => index + 1).every((number) => numbers.has(number))) return recordedModel;
+      Array.from({ length: total }, (_, index) => index + 1).every((number) => numbers.has(number))) return recordedModel;
 
-  const zones = [1, 2, 3, 4];
+  const zones = Array.from({ length: Math.ceil(total / 25) }, (_, index) => index + 1);
   const used = new Set<string>();
-  const pots: AerialPot[] = Array.from({ length: 100 }, (_, index) => {
+  const pots: AerialPot[] = Array.from({ length: total }, (_, index) => {
     const number = index + 1;
     const block = Math.floor(index / 25);
     // Number determines only the schematic slot, never a sensor or valve address.
@@ -239,7 +241,8 @@ export function buildAutocalibrationAerialModel(
     };
   });
   const extra = pairings.filter((pairing) => !used.has(pairing.name));
-  const benches: AerialBench[] = [{ id: "installation", label: "Pots 1–100 (schematic)", rows: 4, columns: 25, pots }];
+  const benches: AerialBench[] = [{ id: "installation", label: `Pots 1–${total} (schematic)`,
+    rows: Math.max(...pots.map((pot) => pot.row)), columns: Math.max(...pots.map((pot) => pot.column)), pots }];
   if (extra.length) benches.push({
     id: "additional-pairings", label: "Additional controller pairings (repeated or other pot numbers)",
     rows: Math.ceil(extra.length / 5), columns: 5,

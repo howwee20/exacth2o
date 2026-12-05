@@ -37,6 +37,130 @@ class ReportingTests(unittest.TestCase):
         self.assertEqual((report["wrong"], report["missing"]), ([], []))
         self.assertNotIn("Zone2-Pot41", str(report))
 
+    def test_valve_lock_is_reported_from_cron_and_the_watchdog(self):
+        import tempfile
+        controller = load("health_controller")
+        clear = {"arbiter": {"fault": None}, "watchdogReconciled": False}
+        with tempfile.TemporaryDirectory() as folder:
+            missing = str(Path(folder) / "valve-watchdog.json")
+            self.assertEqual(controller.valve_lock_health(clear, missing), {"checked": True, "locked": False, "reason": None})
+            faulted = {"arbiter": {"fault": {"reason": "pulse not confirmed", "source": "pulse"}}}
+            self.assertEqual(controller.valve_lock_health(faulted, missing)["reason"], "pulse not confirmed")
+            # A cron restart forgets its fault; the watchdog still holds the boards off.
+            Path(missing).write_text(json.dumps({"tripped": True, "reason": "lease overrun", "acknowledged": True}))
+            lock = controller.valve_lock_health(clear, missing)
+            self.assertEqual((lock["locked"], lock["reason"]), (True, "valve watchdog: lease overrun"))
+            Path(missing).write_text(json.dumps({"tripped": False}))
+            self.assertFalse(controller.valve_lock_health(clear, missing)["locked"])
+            Path(missing).write_text("{not json")
+            self.assertFalse(controller.valve_lock_health(clear, missing)["checked"])
+        with patch.object(controller, "fetch_json", return_value={"ok": False, "error": "refused"}):
+            self.assertEqual(controller.valve_lock_health(None, ""),
+                             {"checked": False, "locked": False, "reason": "the valve scheduler did not answer"})
+
+    def test_gpio_relay_machine_reads_the_relay_agents_own_lock(self):
+        # The 4-pot testbed drives its valves through the GPIO relay agent, which locks itself
+        # apart from the watchdog. Health asks the running agent (real agent code, real socket).
+        import importlib.util
+        import socket
+        import tempfile
+        import threading
+        controller = load("health_controller")
+        spec = importlib.util.spec_from_file_location("gpio_relay_agent", Path(__file__).parents[1] / "testbed/gpio_relay_agent.py")
+        relay = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(relay)
+
+        class Outputs:
+            def write(self, channel, active): pass
+            def close_all(self): pass
+            def shutdown(self): pass
+
+        config = {"boardAddress": 32, "chip": 0, "chipLabel": "pinctrl-bcm2711", "lineOffsets": [5, 6, 13, 19], "activeLevel": 0}
+        agent = relay.RelayAgent(config, Outputs())
+        clear = {"arbiter": {"fault": None}}
+        with tempfile.TemporaryDirectory() as folder:
+            watchdog = str(Path(folder) / "valve-watchdog.json")  # never tripped
+            path = str(Path(folder) / "relay.sock")
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            server.listen(4)
+            # Short waits, so the server notices it was told to stop. On Linux, closing a socket
+            # from another thread does not wake a thread blocked in accept().
+            server.settimeout(0.05)
+            stop = threading.Event()
+
+            def serve():
+                while not stop.is_set():
+                    try:
+                        conn, _ = server.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        return
+                    conn.settimeout(2)
+                    with conn:
+                        data = b""
+                        while b"\n" not in data:
+                            part = conn.recv(4096)
+                            if not part:
+                                break
+                            data += part
+                        conn.sendall(json.dumps(agent.dispatch(json.loads(data.split(b"\n", 1)[0]))).encode() + b"\n")
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+            try:
+                with patch.object(controller, "GPIO_RELAY_SOCKET", path):
+                    lock = controller.valve_lock_health(clear, watchdog, "gpio_relay")
+                    self.assertEqual(lock, {"checked": True, "locked": False, "reason": None})
+                    # Tripped in memory only, as after a failed close: the watchdog stays clear.
+                    agent.tripped = True
+                    lock = controller.valve_lock_health(clear, watchdog, "gpio_relay")
+                    self.assertEqual(lock, {"checked": True, "locked": True, "reason": "GPIO relay lock: tripped"})
+                    agent.dispatch({"op": "reconcile"})
+                    self.assertFalse(controller.valve_lock_health(clear, watchdog, "gpio_relay")["locked"])
+            finally:
+                stop.set()
+                thread.join(5)
+                server.close()
+                Path(path).unlink(missing_ok=True)
+            # The agent is gone, and nothing is left listening on its socket.
+            self.assertFalse(thread.is_alive())
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                with self.assertRaises(OSError):
+                    probe.connect(path)
+            # Never reported as clear.
+            with patch.object(controller, "GPIO_RELAY_SOCKET", path):
+                lock = controller.valve_lock_health(clear, watchdog, "gpio_relay")
+            self.assertEqual(lock, {"checked": False, "locked": False, "reason": "the GPIO relay agent did not answer"})
+        # An answer that does not say whether it is locked counts as unread.
+        for reply in (None, {"ok": False, "error": "busy"}, {"ok": True}, {"ok": True, "tripped": "no"}):
+            self.assertFalse(controller.valve_lock_health(clear, "", "gpio_relay", reply)["checked"])
+        # Relay-board machines have no relay agent to ask.
+        self.assertEqual(controller.valve_lock_health(clear, "", "expand13", None), {"checked": True, "locked": False, "reason": None})
+
+    def test_valve_lock_reaches_the_uploaded_status(self):
+        health = {"api": {"healthcheck": {"ok": True}}, "valveLock": {"checked": True, "locked": True, "reason": "valve watchdog: lease overrun"}}
+        status = self.module.canonical_owner_status(health)
+        self.assertEqual(status["valve_lock"], {"checked": True, "locked": True, "reason": "valve watchdog: lease overrun"})
+        self.assertIn("Valves are locked: valve watchdog: lease overrun.", status["active_alerts"])
+        self.assertEqual(self.module.canonical_owner_status({})["valve_lock"], {"checked": False, "locked": False, "reason": None})
+
+    def test_dark_sensor_adapters_and_missing_relay_boards_are_named(self):
+        reading = {"createdAt": "2099-01-01T00:00:00Z"}
+        rows = [
+            {"ok": True, "actualSensor": "D30GQN2E:a", "latestReading": None},
+            {"ok": True, "actualSensor": "D30GQN2E:b", "latestReading": None},
+            {"ok": True, "actualSensor": "D30GQN2Q:a", "latestReading": None},
+            {"ok": True, "actualSensor": "D30GQN2Q:b", "latestReading": reading},
+        ]
+        health = {"api": {"healthcheck": {"ok": True}, "researcherMap": {"rows": rows}},
+                  "piLocal": {"i2c": {"available": True, "missing": ["0x24"]}}}
+        status = self.module.canonical_owner_status(health)
+        self.assertEqual(status["sensor_boards_dark"], ["D30GQN2E"])
+        self.assertEqual(status["relay_boards_missing"], ["0x24"])
+        self.assertIsNone(self.module.canonical_owner_status({})["relay_boards_missing"])
+
     def test_device_upload_uses_the_levels_the_server_accepts(self):
         for level, sent in [("OK", "ok"), ("WATCH", "warning"), ("DEGRADED", "warning"), ("DOWN", "critical")]:
             report = self.module.device_status({"generatedAt": "2026-12-03T00:00:00Z", "ownerStatus": {

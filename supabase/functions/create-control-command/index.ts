@@ -1,5 +1,6 @@
 import { isTestbed, validateTestbedWater, assertTestbedPairing } from '../_shared/testbed-policy.mjs';
 import { checkFieldCommands } from '../_shared/field-command-policy.mjs';
+import { WATERING_LIMITS } from '../_shared/watering-rule.mjs';
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import {
@@ -169,22 +170,40 @@ function pairingName(value: unknown) {
   return name;
 }
 
+// Target and interval limits come from the one watering rule (../_shared/watering-rule.mjs).
+// The cloud sends an opening of at least 1 s; switching a pot off is sent as disable_watering.
+const CLOUD_MIN_OPEN_SECONDS = 1;
+
+/**
+ * One check for every pairing command that sets watering: update_pairing, bulk_update_pairings
+ * and create_pairing. A field left out keeps the pot's current value.
+ */
 function validateTargetSettings(payload: Record<string, unknown>) {
   const validated: Record<string, unknown> = {};
   if ("target_vwc" in payload) {
-    validated.target_vwc = numberInRange(payload.target_vwc, 0, 80, "Target VWC");
+    validated.target_vwc = numberInRange(
+      payload.target_vwc,
+      WATERING_LIMITS.targetPercent.min,
+      WATERING_LIMITS.targetPercent.max,
+      "Target VWC",
+    );
   }
   if ("disable_watering" in payload) {
     validated.disable_watering = payload.disable_watering === true;
   }
   if ("open_time_seconds" in payload) {
-    validated.open_time_seconds = numberInRange(payload.open_time_seconds, 1, 120, "Open time");
+    validated.open_time_seconds = numberInRange(
+      payload.open_time_seconds,
+      CLOUD_MIN_OPEN_SECONDS,
+      WATERING_LIMITS.openSeconds.max,
+      "Open time",
+    );
   }
   if ("measurement_interval_seconds" in payload) {
     validated.measurement_interval_seconds = numberInRange(
       payload.measurement_interval_seconds,
-      30,
-      3600,
+      WATERING_LIMITS.intervalSeconds.min,
+      WATERING_LIMITS.intervalSeconds.max,
       "Measurement interval",
     );
   }
@@ -237,14 +256,15 @@ function validateCommand(commandType: CommandType, rawPayload: unknown): Validat
     payload.sensor_key = clean(rawPayload.sensor_key, 120);
     payload.valve_key = clean(rawPayload.valve_key, 120);
     payload.group_name = clean(rawPayload.group_name, 120);
-    payload.target_vwc = numberInRange(rawPayload.target_vwc, 0, 80, "Target VWC");
-    payload.open_time_seconds = numberInRange(rawPayload.open_time_seconds, 1, 120, "Open time");
-    payload.measurement_interval_seconds = numberInRange(
-      rawPayload.measurement_interval_seconds,
-      30,
-      3600,
-      "Measurement interval",
-    );
+    // A new pot needs all three; giving each key makes a missing one fail the same check.
+    const settings = validateTargetSettings({
+      target_vwc: rawPayload.target_vwc,
+      open_time_seconds: rawPayload.open_time_seconds,
+      measurement_interval_seconds: rawPayload.measurement_interval_seconds,
+    });
+    payload.target_vwc = settings.target_vwc;
+    payload.open_time_seconds = settings.open_time_seconds;
+    payload.measurement_interval_seconds = settings.measurement_interval_seconds;
     if (!payload.name || !payload.sensor_key || !payload.valve_key) {
       throw new Error("Pairing name, sensor, and valve are required");
     }

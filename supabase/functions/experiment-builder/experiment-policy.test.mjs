@@ -420,3 +420,35 @@ test("preserves the selected soil curve on calibration experiments only", () => 
   assert.equal(normalizeDraft(calibration).bench_calibration_name, "Peat mix");
   assert.equal(normalizeDraft({...calibration, mode: "controlled"}).bench_calibration_name, undefined);
 });
+
+test("an off pot (target 40, 0 s opening) is off everywhere and stays off when its plan is saved", () => {
+  const offConfig = { ...config, pairings: [{ ...config.pairings[0], WTCPercentLimit: 40, ValveOpenTime: 0 }] };
+  const inventory = inventoryFromDeviceConfig(offConfig);
+  assert.equal(safeInventoryForModel(inventory)[0].current_watering_enabled, false);
+  const draft = {
+    name: "Off pot",
+    mode: "controlled",
+    assignments: [{
+      pairing_name: "Zone1-Pot15",
+      watering_enabled: false,
+      target_vwc_percent: 40,
+      valve_open_seconds: null,
+      measurement_interval_minutes: 10,
+    }],
+  };
+  // Nothing changes, so the controller is asked for nothing; no 1 s opening appears.
+  const same = compileControlPlan(draft, inventory, () => "id");
+  assert.deepEqual(same.messages, []);
+  assert.deepEqual(same.plan.commands, []);
+  // A cadence change keeps it off: disable_watering, never an opening.
+  const faster = compileControlPlan({ ...draft, assignments: [{ ...draft.assignments[0], measurement_interval_minutes: 5 }] }, inventory, () => "id");
+  const update = faster.plan.commands.find((command) => command.command_type === "bulk_update_pairings");
+  assert.deepEqual(update.payload, { pairing_names: ["Zone1-Pot15"], measurement_interval_seconds: 300, disable_watering: true });
+  assert.equal(JSON.stringify(faster.plan).includes("open_time_seconds"), false);
+  assert.equal(faster.plan.changes[0].previous[0].watering_enabled, false);
+  // A practice run treats it as sensing only.
+  assert.deepEqual(validatePracticeDraft("practice run", draft, inventory), []);
+  // A 0 interval is off too.
+  const noInterval = inventoryFromDeviceConfig({ ...config, pairings: [{ ...config.pairings[0], MeasurementInterval: 0 }] });
+  assert.equal(safeInventoryForModel(noInterval)[0].current_watering_enabled, false);
+});

@@ -1,3 +1,4 @@
+import { wateringOn } from "../../../supabase/functions/_shared/watering-rule.mjs";
 import type { SettingsCommandDraft, SettingsPlan } from "../settingsSpec";
 import type { PairingRow } from "../types";
 import type { ProposedMapping, UnclaimedSensor, UnresolvedValve } from "./types";
@@ -28,7 +29,7 @@ export type PotSettingsSnapshot = {
   wtcPercentLimit: number;
   valveOpenTimeMs: number;
   measurementIntervalMs: number;
-  /** The controller's rule: a target outside 0-100 or no pulse time means watering is off. */
+  /** The one watering rule: a target outside 0-100, no pulse time or no interval means watering is off. */
   wateringDisabled: boolean;
   // Display conveniences.
   targetVwc: number | null;
@@ -44,8 +45,9 @@ function calibrationNameOf(pairing: PairingRow) {
   return (pairing.calibration_name ?? pairing.calibration ?? pairing.calibration_label ?? "")?.toString().trim() || null;
 }
 
-export function isWateringDisabled(pairing: Pick<PairingRow, "wtc_percent_limit" | "valve_open_time_ms">) {
-  return !(pairing.wtc_percent_limit >= 0 && pairing.wtc_percent_limit <= 100) || pairing.valve_open_time_ms <= 0;
+/** The one watering rule (supabase/functions/_shared/watering-rule.mjs): target, opening and interval. */
+export function isWateringDisabled(pairing: Pick<PairingRow, "wtc_percent_limit" | "valve_open_time_ms" | "measurement_interval_ms">) {
+  return !wateringOn(pairing);
 }
 
 // The previous topology and settings, kept (server-side, immutable) for provenance,
@@ -92,14 +94,20 @@ export function buildPreparePlan(snapshot: readonly PotSettingsSnapshot[]): Sett
 /** Exact payload entry restoring one pot to its recorded settings. */
 export function restoreEntry(pot: PotSettingsSnapshot) {
   const validTarget = pot.wtcPercentLimit >= 0 && pot.wtcPercentLimit <= 100;
+  const valveOpenTimeMs = Math.min(120_000, Math.max(0, Math.round(pot.valveOpenTimeMs)));
+  const measurementIntervalMs = Math.min(3_600_000, Math.max(30_000, Math.round(pot.measurementIntervalMs)));
+  // An off pot stays off: if raising a 0 interval to the 30 s floor would switch it on, restore
+  // its target as the controller's "watering off" value instead.
+  const turnsOn = !wateringOn({ wtc_percent_limit: pot.wtcPercentLimit, valve_open_time_ms: pot.valveOpenTimeMs, measurement_interval_ms: pot.measurementIntervalMs })
+    && wateringOn({ wtc_percent_limit: pot.wtcPercentLimit, valve_open_time_ms: valveOpenTimeMs, measurement_interval_ms: measurementIntervalMs });
   return {
     pairing_name: pot.pairingName,
     sensor_key: pot.sensorKey,
     valve_key: pot.valveKey,
     // A disabled target is restored as the controller's canonical "watering off" value.
-    target_vwc: validTarget ? pot.wtcPercentLimit : null,
-    valve_open_time_ms: Math.min(120_000, Math.max(0, Math.round(pot.valveOpenTimeMs))),
-    measurement_interval_ms: Math.min(3_600_000, Math.max(30_000, Math.round(pot.measurementIntervalMs))),
+    target_vwc: validTarget && !turnsOn ? pot.wtcPercentLimit : null,
+    valve_open_time_ms: valveOpenTimeMs,
+    measurement_interval_ms: measurementIntervalMs,
   };
 }
 
@@ -111,7 +119,7 @@ export function buildRestorePlan(snapshot: readonly PotSettingsSnapshot[], curre
     const valve = currentValveKeys.get(pot.pairingName);
     return valve ? { ...entry, valve_key: valve } : entry;
   });
-  const enabled = entries.filter((entry) => entry.target_vwc != null && entry.valve_open_time_ms > 0).length;
+  const enabled = entries.filter((entry) => wateringOn({ wtc_percent_limit: entry.target_vwc, valve_open_time_ms: entry.valve_open_time_ms, measurement_interval_ms: entry.measurement_interval_ms })).length;
   return {
     summary: `Autocalibrate: restore the recorded settings on ${snapshot.length} pots`,
     commands: [{

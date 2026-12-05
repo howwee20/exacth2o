@@ -25,20 +25,25 @@ export function experimentFieldPots(
   const occupancy = new Map<number, string>();
   const assignable = new Set<string>();
   const potNumbers = new Map<string, number>();
+  // Counted apart so a pot a live study holds, or a locked valve, is never shown as one waiting for AutoPair.
+  const unpaired = new Set<number>();
+  const locked = new Set<number>();
+  const unconfirmed = new Set<number>();
   for (const { pot, field, owners } of rows) {
     for (const owner of owners) potNumbers.set(owner.name, pot);
     const held = heldLabel(potHolders(pot, holds, physical, fieldMap));
     if (held) { occupancy.set(pot, held); continue; }
-    if (field?.status !== "verified") continue;
+    if (field?.status === "protected") { locked.add(pot); continue; }
+    if (field?.status !== "verified") { unconfirmed.add(pot); continue; }
     // A verified valve route can be selected even before it has a controller pairing.
-    if (!owners.length) { available.set(pot, null); continue; }
+    if (!owners.length) { available.set(pot, null); unpaired.add(pot); continue; }
     // Pairings on one valve are one pot, offered once under the name that identifies it.
     const [listed] = listedPots(owners, holds);
     if (!listed.free) { occupancy.set(pot, listed.reason ?? "Unavailable"); continue; }
     available.set(pot, listed.pairing);
     assignable.add(listed.pairing.name);
   }
-  return { fieldMap, available, occupancy, assignable, potNumbers };
+  return { fieldMap, available, occupancy, assignable, potNumbers, unpaired, locked, unconfirmed };
 }
 
 export function useExperimentFieldPots(
@@ -63,7 +68,7 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
   const selectedInOrder = [
     ...[...selected].map(name => ({ name, number: model.potNumbers.get(name) ?? null })),
     ...[...unpairedPots].map(number => ({ name: null, number })),
-  ].sort((left, right) => (left.number ?? 101) - (right.number ?? 101));
+  ].sort((left, right) => (left.number ?? Infinity) - (right.number ?? Infinity));
   const groupStyle = (name: string | null, number: number | null) => {
     const group = groupFor(name, number);
     return group && { name: group.name.trim() || "Unnamed group", color: groupTones[group.tone] };
@@ -74,11 +79,19 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
   }));
   const selectedNumbers = new Set(selectedInOrder.flatMap(pot => pot.number == null ? [] : [pot.number]));
   const available = [...model.available.keys()].filter(pot => !selectedNumbers.has(pot));
+  const unpairedLeft = available.filter(pot => model.unpaired.has(pot)).length;
+  const counts = [
+    `${selectedInOrder.length} selected`,
+    `${available.length} available${unpairedLeft ? ` (${unpairedLeft} need AutoPair)` : ""}`,
+    model.occupancy.size ? `${model.occupancy.size} in use` : "",
+    model.locked.size ? `${model.locked.size} locked` : "",
+    model.unconfirmed.size ? `${model.unconfirmed.size} valve not confirmed` : "",
+  ].filter(Boolean).join(" · ");
   return (
     <div className="experiment-builder-pot-section experiment-builder-field-picker">
       <div className="experiment-builder-section-heading">
         <h3>Pots</h3>
-        <span aria-live="polite">{selectedInOrder.length} selected · {available.length} available</span>
+        <span aria-live="polite">{counts}</span>
       </div>
       <PhysicalPotMap
         map={model.fieldMap}

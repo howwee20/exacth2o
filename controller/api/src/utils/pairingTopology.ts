@@ -119,6 +119,46 @@ export function planRemap(existing: readonly PairingRecord[], changes: readonly 
   return { ok: true, value: { deletes, creates } }
 }
 
+/** The controller's "watering off" target. */
+export const WATERING_OFF_TARGET = -999999
+
+/** Limits the controller accepts for one pot's watering settings, in its own units (percent, ms). */
+export const PAIRING_SETTING_LIMITS = Object.freeze({
+  targetPercent: { min: 0, max: 100 },
+  valveOpenTimeMs: { min: 0, max: 120_000 },
+  measurementIntervalMs: { min: 30_000, max: 3_600_000 },
+})
+
+export type PairingSettingsInput = {
+  WTCPercentLimit?: unknown
+  ValveOpenTime?: unknown
+  MeasurementInterval?: unknown
+}
+
+/**
+ * One check for a pot's watering settings, used by the single PUT and the bulk settings change.
+ * A field left undefined keeps its current value; anything given must be in range. The target is
+ * the controller's -999999 "off" value or 0-100 %, the pulse 0-120000 ms (0 is off) and the
+ * interval 30000-3600000 ms.
+ */
+export function pairingSettingsErrors(settings: PairingSettingsInput, label = 'Pairing'): string[] {
+  const errors: string[] = []
+  const { WTCPercentLimit: target, ValveOpenTime: openTime, MeasurementInterval: interval } = settings
+  const { targetPercent, valveOpenTimeMs, measurementIntervalMs } = PAIRING_SETTING_LIMITS
+  if (target !== undefined) {
+    const valid = typeof target === 'number' && Number.isFinite(target) &&
+      (target === WATERING_OFF_TARGET || (target >= targetPercent.min && target <= targetPercent.max))
+    if (!valid) errors.push(`${label}: target ${String(target)} is not a valid percent`)
+  }
+  if (openTime !== undefined && !(Number.isInteger(openTime) && (openTime as number) >= valveOpenTimeMs.min && (openTime as number) <= valveOpenTimeMs.max)) {
+    errors.push(`${label}: pulse length must be ${valveOpenTimeMs.min}-${valveOpenTimeMs.max} ms`)
+  }
+  if (interval !== undefined && !(Number.isInteger(interval) && (interval as number) >= measurementIntervalMs.min && (interval as number) <= measurementIntervalMs.max)) {
+    errors.push(`${label}: interval must be ${measurementIntervalMs.min}-${measurementIntervalMs.max} ms`)
+  }
+  return errors
+}
+
 export function parseSettingsChanges(raw: unknown): Plan<SettingsChange[]> {
   if (!Array.isArray(raw) || raw.length === 0) return { ok: false, errors: ['At least one pairing is required'] }
   if (raw.length > MAX_TOPOLOGY_CHANGES) return { ok: false, errors: [`At most ${MAX_TOPOLOGY_CHANGES} pairings are allowed in one settings change`] }
@@ -135,10 +175,7 @@ export function parseSettingsChanges(raw: unknown): Plan<SettingsChange[]> {
       errors.push(`Pairing ${index + 1} needs its name, ids, target, pulse length and interval`)
       return
     }
-    // -999999 is the controller's "watering disabled" target; otherwise 0-100.
-    if (!(target === -999999 || (target >= 0 && target <= 100))) errors.push(`${pairingName}: target ${target} is not a valid percent`)
-    if (openTime < 0 || openTime > 120_000) errors.push(`${pairingName}: pulse length must be 0-120000 ms`)
-    if (interval < 30_000 || interval > 3_600_000) errors.push(`${pairingName}: interval must be 30000-3600000 ms`)
+    errors.push(...pairingSettingsErrors({ WTCPercentLimit: target, ValveOpenTime: openTime, MeasurementInterval: interval }, pairingName))
     changes.push({ pairingName, sensorId, valveId, WTCPercentLimit: target, ValveOpenTime: openTime, MeasurementInterval: interval })
   })
   const names = changes.map((change) => change.pairingName.toLowerCase())

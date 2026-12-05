@@ -1,3 +1,4 @@
+import { rheeShownMachine } from './rhee-machine';
 import { expect, test } from '@playwright/test';
 
 // Exercise the production wrapper and normal phone entry points with an isolated project.
@@ -25,21 +26,25 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
         const body=req.postDataJSON();
         // Every request names Rhee's own project and controller.
         expect(body.projectId??project).toBe(project);
-        if(body.action==='machine'){data={machine:null};break;}
+        if(body.action==='machine'){data={machine:rheeShownMachine};break;}
+        if(body.action==='readiness'){data={readiness:{ready:true,reasons:[]}};break;}
         if(body.action==='start'){
           expect(body.projectId).toBe(project);expect(body.deviceId).toBe(device);
           writes.push(body.action);expect(body.version).toBe(2);expect(body.setup.curve).toBe(curve);
           expect(body.setup.pots.map((p:{pot:number})=>p.pot)).toEqual(Array.from({length:12},(_,i)=>i+1));
           expect(body.setup.pots.map((p:{group:string})=>p.group)).toEqual([...Array(6).fill('Control'),...Array(6).fill('Drought')]);
           saved={id:'saved-run',owner:true,status:'running',phase:'baseline',finished:0,matches:[],missing:[],updatedAt:now,workerVersion:2,setup:body.setup,message:'Reading unused probes before the first pulse.'};
-        } else if(body.action==='trace'){data={trace:null};break;} else if(body.action==='graph'){data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};break;} else expect(body.action).toBe('status');data={run:saved};break;}
+        } else if(body.action==='trace'){data={trace:null};break;} else if(body.action==='graph'){data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};break;} else expect(body.action).toMatch(/^(status|record)$/);data={run:saved};break;}
       case 'device_runtime_state':case 'latest_device_state':case 'commissioning_sessions':data=null;break;
       default:if(req.method()==='POST' && /control-command|manual-hold/.test(url.pathname))throw Error('Unexpected controller write');
     }
+    // A run always names its own machine; the portal shows no run from another one.
+    const shown=data as {run?:Record<string,unknown>|null};
+    if(shown&&typeof shown==='object'&&shown.run)data={...shown,run:{projectId:project,deviceId:device,...shown.run}};
     await route.fulfill({json:data,headers:{'content-range':'*/0'}});
   });
   await page.setViewportSize({width:390,height:844});await page.goto('/portal');
-  const machine=page.getByRole('group',{name:'Rhee Lab',exact:true});
+  const machine=page.getByRole('group',{name:'Matt Greenhouse',exact:true});
   await expect(machine.getByRole('link',{name:'Pan',exact:true})).toHaveAttribute('href',/experiment=study-0/);
   await expect(machine.getByRole('link',{name:'Greenhouse study'})).toHaveAttribute('href',/experiment=study-1/);
   const branch=machine.getByRole('link',{name:'Pan',exact:true});
@@ -51,7 +56,7 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:test.info().outputPath('rhee-branches-phone.png'),fullPage:true});
   await expect(machine.getByText('Sensor inventory')).toHaveCount(0);
-  await machine.getByRole('link',{name:'New experiment on Rhee Lab'}).click();
+  await machine.getByRole('link',{name:'New experiment on Matt Greenhouse'}).click();
   await page.getByLabel('Experiment name',{exact:true}).fill('Twelve pots');await page.getByRole('button',{name:'Calibration',exact:true}).click();
   for(let n=1;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await page.getByRole('radio',{name:'Drought',exact:true}).check();for(let n=7;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();

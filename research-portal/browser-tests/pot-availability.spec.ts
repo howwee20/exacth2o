@@ -1,3 +1,4 @@
+import { rheeShownMachine } from './rhee-machine';
 import { expect, test, type Page } from '@playwright/test';
 
 // One availability rule for study creation, study editing and both AutoPair screens.
@@ -58,7 +59,7 @@ async function open(page: Page, path: string) {
         if (keys && !url.searchParams.has('or')) data = keys.split(',').map((key, index) => ({ id: index + 1, sensor_key: key.replace(/^"|"$/g, ''), calibrated_value: 20, device_recorded_at: iso(-60_000), server_received_at: iso(-55_000) }));
         break;
       }
-      case 'rhee-discovery': data = req.postDataJSON().action === 'machine' ? { machine: null } : { run: null }; break;
+      case 'rhee-discovery': data = req.postDataJSON().action === 'machine' ? { machine: rheeShownMachine } : req.postDataJSON().action === 'readiness' ? { readiness: { ready: true, reasons: [] } } : { run: null }; break;
       case 'experiment-builder': {
         const body = req.postDataJSON();
         const names = (body.draft?.assignments ?? []).map((item: { pairing_name: string }) => item.pairing_name);
@@ -220,8 +221,8 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   let aside = false;
   await page.route('**/functions/v1/rhee-discovery', async route => {
     const {action} = route.request().postDataJSON();
-    expect(['machine','status']).toContain(action);
-    await route.fulfill({json:action==='machine'?{machine:null}:{run:aside?null:review}});
+    expect(['machine','readiness','status','record']).toContain(action);
+    await route.fulfill({json:action==='machine'?{machine:rheeShownMachine}:action==='readiness'?{readiness:{ready:true,reasons:[]}}:{run:aside?null:review}});
   });
   await page.route('**/rpc/parked_autopair_reviews',route=>route.fulfill({json:aside?[{id,name:'Earlier trial'}]:[]}));
   await page.route('**/rpc/set_autopair_review_aside',async route=>{

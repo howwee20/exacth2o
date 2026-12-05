@@ -35,6 +35,13 @@ HOST_SSH_PORT = os.environ.get("PI_HOST_SSH_PORT", "22222")
 DEVICE_API_BASE = os.environ.get("PI_DEVICE_API_BASE", "http://127.0.0.1:8888").rstrip("/")
 
 
+# The valve lock: cron's fault state, and the independent watchdog's saved trip (read-only mount).
+CRON_BASE = os.environ.get("PI_CRON_BASE", "http://cron_svc:3000/v1").rstrip("/")
+
+
+VALVE_WATCHDOG_STATE_FILE = os.environ.get("PI_VALVE_WATCHDOG_STATE_FILE", "")
+
+
 DEVICE_ID = os.environ.get("PI_BALENA_DEVICE_ID") or os.environ.get("EXACTH2O_DEVICE_ID", "")
 
 
@@ -108,6 +115,8 @@ PI_ETHERNET_STATUS_FILE = Path(
 
 
 VALVE_BACKEND = os.environ.get("PI_VALVE_BACKEND", "expand13")
+# On GPIO-relay machines the relay agent holds its own lock; health asks it over this socket.
+GPIO_RELAY_SOCKET = os.environ.get("PI_GPIO_RELAY_SOCKET", "/run/exacth2o-relay/relay.sock")
 
 
 RELEASE = os.environ.get("EXACTH2O_RELEASE", "")

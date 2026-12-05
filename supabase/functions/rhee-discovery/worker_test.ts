@@ -44,6 +44,9 @@ const BENCH = { project_id: "ef09cfa5-2efe-49bb-b628-3272300092f7", device_id: "
 const benchFour = ["Q1:1", "Q1:2", "Q1:3", "Q1:4"];
 let benchKeys = benchFour, benchOutlets = 4, benchPairings: any[] = [];
 let online = () => true;
+// What the Pi reports about its valve lock and boards (raw_status); a healthy machine by default.
+const healthyStatus = () => ({ valve_lock: { checked: true, locked: false, reason: null }, relay_boards_missing: [], sensor_boards_dark: [] });
+let piStatus: Record<string, unknown> = healthyStatus();
 let install: ((b: any) => void) | null = null;
 let others: any[] = [], machineRows: any[] = [], accessRows: any[] | null = null, second = false;
 const piCalls: { host: string; auth: string; key: string }[] = [], rpcBodies: any[] = [];
@@ -68,6 +71,7 @@ function reset(pots: number[], probes = keys) {
   benchOutlets = 4;
   benchPairings = [];
   online = () => true;
+  piStatus = healthyStatus();
   for (const k of benchKeys) asked[k] = 0;
   inventoryKeys = probes;
   graphHistoryKeys=[];
@@ -159,6 +163,7 @@ const tables: Record<string, () => unknown[]> = {
     const state = {
       controller_state: "running",
       state_fresh_until: new Date(Date.now() + (online() ? 60000 : -1000)).toISOString(),
+      raw_status: piStatus,
     };
     return scoped(state, state);
   },
@@ -980,6 +985,38 @@ Deno.test("switching calibration off stops that machine's run before the valve; 
   check(run.status === "running", "Rhee carried on to its own baseline");
 });
 
+Deno.test("AutoPair is ready only when the machine is unlocked and every board answers, on any machine", options, async () => {
+  twoMachines();
+  const ready = (await act({ action: "readiness", projectId: BENCH.project_id })).readiness;
+  check(ready.ready && ready.reasons.length === 0, "a healthy testbed is ready: " + JSON.stringify(ready));
+  piStatus = { ...healthyStatus(), valve_lock: { checked: true, locked: true, reason: "valve watchdog: lease overrun" } };
+  const locked = (await act({ action: "readiness", projectId: BENCH.project_id })).readiness;
+  check(!locked.ready && /Valves are locked on 4 Pot Testbed: valve watchdog: lease overrun/.test(locked.reasons[0]), "the lock and its reason are shown: " + JSON.stringify(locked));
+  const refused = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  check(refused.error && /Valves are locked/.test(refused.error) && !others.length && rpcBodies.length === 0, "and starting is refused before any pulse: " + JSON.stringify(refused));
+  piStatus = { ...healthyStatus(), sensor_boards_dark: ["D30GQN2Q"] };
+  const dark = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  check(/Sensor adapter D30GQN2Q is not answering/.test(dark.error ?? "") && !others.length, "a dark sensor adapter refuses too: " + JSON.stringify(dark));
+  piStatus = { valve_lock: undefined } as Record<string, unknown>;
+  const unknown = (await act({ action: "readiness" })).readiness;
+  check(!unknown.ready && /does not report its valve lock/.test(unknown.reasons[0]), "a controller that cannot say is never called ready");
+});
+
+Deno.test("on the GPIO-relay testbed a tripped or unread relay lock refuses Start even with the watchdog clear", options, async () => {
+  twoMachines();
+  const start = () => act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
+  // Health's report when the relay agent has locked itself but the main watchdog has not tripped.
+  piStatus = { ...healthyStatus(), valve_lock: { checked: true, locked: true, reason: "GPIO relay lock: tripped" } };
+  const tripped = await start();
+  check(/Valves are locked on 4 Pot Testbed: GPIO relay lock: tripped/.test(tripped.error ?? "") && !others.length && rpcBodies.length === 0, "a tripped relay refuses before any pulse: " + JSON.stringify(tripped));
+  piStatus = { ...healthyStatus(), valve_lock: { checked: false, locked: false, reason: "the GPIO relay agent did not answer" } };
+  const unread = await start();
+  check(/could not check its valve lock: the GPIO relay agent did not answer/.test(unread.error ?? "") && !others.length && rpcBodies.length === 0, "an unread relay refuses too: " + JSON.stringify(unread));
+  piStatus = { ...healthyStatus(), valve_lock: { checked: true, locked: false, reason: null } };
+  const clear = await start();
+  check(!clear.error && others.length === 1 && others[0].project_id === BENCH.project_id, "a relay checked clear may start: " + clear.error);
+});
+
 Deno.test("Rhee's saved record reproduces its map and protections", options, async () => {
   twoMachines();
   const shown = (await act({ action: "machine" })).machine;
@@ -1273,7 +1310,7 @@ Deno.test("slow soil, missed reads, a short controller outage and a worker gap d
 Deno.test("a long controller outage pauses the run without opening another valve", options, async () => {
   const w = await wholeRun({ pots: 4, sensors: 40, offline: (t) => t > 12 * 60000 }), out = await w.drive();
   const pulses = out.pulses;
-  check(out.status === "review" && /Waiting for a fresh/.test(out.message) && pulses <= 2 && !out.wrongMatches, JSON.stringify(out));
+  check(out.status === "review" && /has not reported recently/.test(out.message) && pulses <= 2 && !out.wrongMatches, JSON.stringify(out));
 });
 Deno.test("a pot whose water reaches no sensor, another pot's sensor, or two sensors pauses before the next valve", options, async () => {
   const none = await wholeRun({ pots: 4, sensors: 40, wrong: { 2: null } }), a = await none.drive();

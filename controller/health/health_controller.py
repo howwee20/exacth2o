@@ -1,6 +1,7 @@
 """Controller API collection and configuration snapshot caching."""
 import hashlib
 import json
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -8,10 +9,14 @@ from datetime import datetime, timezone
 from health_config import (
     API_BASE,
     API_HTTP_TIMEOUT,
+    CRON_BASE,
     DEVICE_API_BASE,
     DEVICE_API_SSH_RETRY_TIMEOUT,
     EXPECTED_BOARDS,
+    GPIO_RELAY_SOCKET,
     READINGS_PAGE_SIZE,
+    VALVE_BACKEND,
+    VALVE_WATCHDOG_STATE_FILE,
     WATERING_LOG_LIMIT,
     WATERING_LOOKBACK_DAYS,
 )
@@ -97,6 +102,90 @@ def collect_researcher_direct_reads():
         "source": source,
         "ok": all((row.get("directReading") or {}).get("ok") for row in rows if row.get("ok")),
         "rows": rows,
+    }
+
+
+def gpio_relay_status(path=None, timeout=1.0):
+    """The GPIO relay agent's live status, or None when it cannot be read.
+
+    Asks the running agent rather than its saved file: the agent locks itself in memory when a
+    valve fails to close, and that lock is not always written to disk.
+    """
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(timeout)
+            conn.connect(GPIO_RELAY_SOCKET if path is None else path)
+            conn.sendall(b'{"op":"status"}\n')
+            data = b""
+            while b"\n" not in data and len(data) <= 65536:
+                part = conn.recv(4096)
+                if not part:
+                    break
+                data += part
+        reply = json.loads(data.split(b"\n", 1)[0])
+    except (OSError, ValueError):
+        return None
+    return reply if isinstance(reply, dict) else None
+
+
+_ASK_RELAY = object()
+
+
+def valve_lock_health(arbiter=None, watchdog_file=None, backend=None, relay=_ASK_RELAY):
+    """Whether this controller refuses to open any valve, and why.
+
+    Locked when cron holds a valve fault, when the independent watchdog has tripped and is still
+    holding every relay board off, or, on a GPIO-relay machine, when the relay agent has locked
+    itself. A cron restart forgets its fault while the watchdog keeps the boards off, so the
+    watchdog's saved state counts on its own. The relay agent is asked live. "checked" is False
+    when any of them could not be read; that is never reported as unlocked.
+    """
+    path = VALVE_WATCHDOG_STATE_FILE if watchdog_file is None else watchdog_file
+    reasons = []
+    unread = []
+    checked = False
+    if arbiter is None:
+        response = fetch_json(f"{CRON_BASE}/valves/arbiter", timeout=3)
+        arbiter = response.get("data") if response.get("ok") else None
+    if isinstance(arbiter, dict):
+        checked = True
+        fault = (arbiter.get("arbiter") or {}).get("fault")
+        if isinstance(fault, dict):
+            reasons.append(str(fault.get("reason") or "valve fault"))
+    watchdog_checked = False
+    if path:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                saved = json.load(handle)
+            watchdog_checked = True
+            if isinstance(saved, dict) and saved.get("tripped"):
+                reason = f"valve watchdog: {saved.get('reason') or 'tripped'}"
+                if not any("valve watchdog" in item for item in reasons):
+                    reasons.append(reason)
+        except FileNotFoundError:
+            # The watchdog writes its file on its first trip; no file means it never tripped.
+            watchdog_checked = True
+        except (OSError, ValueError):
+            pass
+    relay_checked = True
+    if (VALVE_BACKEND if backend is None else backend) == "gpio_relay":
+        status = gpio_relay_status() if relay is _ASK_RELAY else relay
+        tripped = status.get("tripped") if isinstance(status, dict) and status.get("ok") is True else None
+        if isinstance(tripped, bool):
+            if tripped:
+                reasons.append("GPIO relay lock: tripped")
+        else:
+            # No answer, or an answer that does not say, is never taken as clear.
+            relay_checked = False
+            unread.append("the GPIO relay agent did not answer")
+    if not checked:
+        unread.insert(0, "the valve scheduler did not answer")
+    elif path and not watchdog_checked:
+        unread.insert(0, "the valve watchdog state could not be read")
+    return {
+        "checked": checked and (watchdog_checked or not path) and relay_checked,
+        "locked": bool(reasons),
+        "reason": "; ".join(reasons or unread) or None,
     }
 
 

@@ -19,8 +19,8 @@ import type { SettingsPlan } from "../settingsSpec";
 import type { PairingRow } from "../types";
 import { CheckStep, PrepareStep } from "./PrepareAndCheck";
 import { PhysicalPotMap } from "./PhysicalPotMap";
-import { fieldSelectionBlockReason, physicalPairings, type FieldMapRow } from "./fieldMap";
-import { useSystemMachineState } from "../RheeDiscovery";
+import { fieldSelectionBlockReason, physicalPairings, potCount, type FieldMapRow } from "./fieldMap";
+import { useAutopairReadiness, useSystemMachineState } from "../RheeDiscovery";
 import { formatWhen, potName } from "./present";
 import { RestoreStep } from "./RestorePots";
 import { downloadJson, ReviewStep } from "./ReviewResults";
@@ -107,6 +107,9 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   const system = useSystemMachineState(projectId, deviceId, !props.fieldMap);
   const fieldMap = props.fieldMap ?? (system.machine?.map ?? null);
   const mapPending = !props.fieldMap && !system.loaded;
+  // No valve opens while the machine is locked or a board is dark: the reasons the server refuses with.
+  const readiness = useAutopairReadiness(projectId, deviceId);
+  const readinessProblem = readiness == null ? "Checking the controller…" : readiness.ready ? null : readiness.reasons.join(" ");
   const pairings = useMemo(() => physicalPairings(controllerPairings, fieldMap), [controllerPairings, fieldMap]);
   const store = useMemo(() => createCommissioningStore({ projectId, deviceId }), [projectId, deviceId]);
   const readingsPorts = useMemo(() => createSupabasePorts({ projectId, deviceId }), [projectId, deviceId]);
@@ -251,7 +254,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
 
   const byName = useMemo(() => new Map(pairings.map((pairing) => [pairing.name, pairing])), [pairings]);
   const potForSensor = useMemo(() => new Map(pairings.map((pairing) => [pairing.sensor_key, Number.isFinite(pairing.pot_number) ? pairing.pot_number : null])), [pairings]);
-  const model = useMemo(() => buildAutocalibrationAerialModel(pairings, layout), [pairings, layout]);
+  const model = useMemo(() => buildAutocalibrationAerialModel(pairings, layout, potCount(fieldMap, pairings)), [pairings, layout, fieldMap]);
   const heldBack = useMemo(() => heldBackFromEarlier(recent, pairings), [recent, pairings]);
   // Readings checked more than ten minutes ago say nothing about the sensors now: a failed
   // or old check shows as "not checked", never as silent sensors.
@@ -386,7 +389,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   const selectedUnavailable = [...selected].filter((name) => availability.get(name)?.available === false);
   const blockedReason = selectedUnavailable.length
     ? `${selectedUnavailable.length} selected pot(s) cannot take part right now: ${selectedUnavailable.slice(0, 4).map((name) => potName(byName.get(name)?.pot_number, name)).join(", ")}${selectedUnavailable.length > 4 ? "…" : ""}. Deselect them or fix the reason shown on each.`
-    : !configHash ? "The controller configuration copy is unavailable, so the pots cannot be prepared right now." : null;
+    : !configHash ? "The controller configuration copy is unavailable, so the pots cannot be prepared right now." : readinessProblem;
 
   const snapshot = session ? parseSnapshot(session) : [];
   const record = session ? parseRecord(session) : null;
@@ -397,7 +400,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
   const directChecking = !loaded || !readingsCurrent;
   const directProblem = directChecking ? null
     : directReady.length < hardLimits.minPots ? `Needs at least ${hardLimits.minPots} ready pots. ${directReady.length} of ${wanted.length} are ready.`
-    : !configHash ? "The controller configuration copy is unavailable, so the pots cannot be prepared right now." : null;
+    : !configHash ? "The controller configuration copy is unavailable, so the pots cannot be prepared right now." : readinessProblem;
   const differentDirectSession = direct && record?.selection.some(pot => !wanted.includes(pot.pairingName));
   const ranAllSelectedPots = !direct || (record?.selection.length === wanted.length &&
     record.selection.every(pot => wanted.includes(pot.pairingName)));

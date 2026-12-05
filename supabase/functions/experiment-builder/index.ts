@@ -1,3 +1,4 @@
+import { wateringOn } from "../_shared/watering-rule.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   activeExperimentAssignmentConflicts,
@@ -310,7 +311,7 @@ Deno.serve(async (request) => {
       activeCommandCount: activeCommandCount ?? 0,
       // Watering as the controller has it for this experiment's own pots.
       controllerWatering: inventory.some((item: { name: string; wtc_percent_limit: number }) =>
-        archivePotNames.has(item.name) && item.wtc_percent_limit > -1_000),
+        archivePotNames.has(item.name) && wateringOn(item)),
     });
     const reviewedState = [
       experiment.id,
@@ -1528,16 +1529,8 @@ Deno.serve(async (request) => {
             },
             inventory: {
               configured_pairings: inventory.length,
-              watering_enabled_pairings: inventory.filter((item: {
-                wtc_percent_limit: number;
-              }) =>
-                item.wtc_percent_limit > -1_000
-              ).length,
-              sensing_only_pairings: inventory.filter((item: {
-                wtc_percent_limit: number;
-              }) =>
-                item.wtc_percent_limit <= -1_000
-              ).length,
+              watering_enabled_pairings: inventory.filter((item: Record<string, unknown>) => wateringOn(item)).length,
+              sensing_only_pairings: inventory.filter((item: Record<string, unknown>) => !wateringOn(item)).length,
               pots: inventory.map((item: {
                 name: string;
                 zone: number;
@@ -1553,10 +1546,8 @@ Deno.serve(async (request) => {
                 pot_number: item.pot_number,
                 group: item.group_name,
                 calibration: item.calibration_name,
-                watering_enabled: item.wtc_percent_limit > -1_000,
-                target_vwc_percent: item.wtc_percent_limit > -1_000
-                  ? item.wtc_percent_limit
-                  : null,
+                watering_enabled: wateringOn(item),
+                target_vwc_percent: wateringOn(item) ? item.wtc_percent_limit : null,
                 valve_open_seconds: item.valve_open_time_ms / 1_000,
                 measurement_interval_minutes: item.measurement_interval_ms / 60_000,
               })),

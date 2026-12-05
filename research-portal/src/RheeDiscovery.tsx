@@ -8,6 +8,7 @@ import { functionErrorMessage } from "./portalFormat";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { PortalLink } from "./product/PortalLink";
 import type { ShownMachine } from "../../supabase/functions/_shared/machines.d.mts";
+import type { Readiness } from "../../supabase/functions/_shared/autopair-readiness.d.mts";
 
 export type DiscoveryChoice = { pot: number; group: string; target: number | null };
 export type DiscoverySetup = {name: string; mode: "calibration" | "controlled"; curve: string; pots: DiscoveryChoice[]; existing?: DiscoveryChoice[]; observations?: Observation[]; retest?: boolean};
@@ -61,6 +62,28 @@ export function useSystemMachineState(projectId:string,deviceId:string|null|unde
   },[enabled,projectId,deviceId,key]);
   const loaded=enabled&&found?.key===key;
   return {loaded,machine:loaded?found!.machine:null};
+}
+export async function autopairReadiness(scope:DiscoveryScope):Promise<Readiness|null> {
+  const {data,error}=await supabase.functions.invoke<{readiness:Readiness|null}>("rhee-discovery",{body:{action:"readiness",...scoped(scope)}});
+  return error?null:data?.readiness??null;
+}
+/** Whether AutoPair may pulse on this machine now, re-read every 30 s. These are the reasons the
+ * server refuses with, so the portal never says ready while the server would refuse. */
+export function useAutopairReadiness(projectId:string,deviceId:string|null|undefined,enabled=true) {
+  const [found,setFound]=useState<{key:string;readiness:Readiness|null}|null>(null);
+  const key=projectId+":"+(deviceId??"");
+  useEffect(()=>{
+    if(!enabled||!projectId)return;
+    let active=true;
+    const read=async()=>{
+      const readiness=await autopairReadiness({projectId,deviceId});
+      if(active)setFound({key,readiness});
+    };
+    void read();
+    const stop=scheduleVisiblePolling(read,30_000);
+    return ()=>{active=false;stop();};
+  },[enabled,projectId,deviceId,key]);
+  return enabled&&found?.key===key?found.readiness:null;
 }
 const singleSeconds=(run:DiscoveryRun)=>run.pulse?.single??10;
 const pulseSeconds=(run:DiscoveryRun)=>run.pulse?.seconds??10;

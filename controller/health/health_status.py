@@ -128,6 +128,7 @@ def canonical_owner_status(health):
     public_url = health.get("publicUrl") or {}
     scheduler = health.get("scheduler") or {}
     watering = api.get("watering") or {}
+    valve_lock = health.get("valveLock") or {"checked": False, "locked": False, "reason": None}
 
     missing_rows = [row for row in rows if row.get("ok") and not row.get("latestReading")]
     stale_rows = []
@@ -142,6 +143,17 @@ def canonical_owner_status(health):
             stale_rows.append(row)
 
     missing_sensors = [sensor_label(row) for row in missing_rows]
+    # A sensor adapter is dark when every sensor on it has no reading or stopped updating.
+    quiet_ids = {id(row) for row in missing_rows + stale_rows}
+    by_board = {}
+    for row in rows:
+        sensor = row.get("actualSensor") or row.get("expectedSensor") or ""
+        board = sensor.split(":", 1)[0] if ":" in sensor else ""
+        if board:
+            by_board.setdefault(board, []).append(id(row) in quiet_ids)
+    sensor_boards_dark = sorted(board for board, quiet in by_board.items() if quiet and all(quiet))
+    i2c = pi_local.get("i2c") or {}
+    relay_boards_missing = list(i2c.get("missing") or []) if i2c.get("available") else None
     stale_sensors = [sensor_label(row) for row in stale_rows]
     sensors_expected = len(rows)
     sensors_missing = len(missing_sensors)
@@ -183,6 +195,12 @@ def canonical_owner_status(health):
 
     if not api_ok:
         active_alerts.append("Controller API is unreachable.")
+    if sensor_boards_dark:
+        active_alerts.append(f"Sensor adapter not answering: {', '.join(sensor_boards_dark)}.")
+    if relay_boards_missing:
+        active_alerts.append(f"Relay board not answering: {', '.join(relay_boards_missing)}.")
+    if valve_lock.get("locked"):
+        active_alerts.append(f"Valves are locked: {valve_lock.get('reason')}.")
     if sensors_missing:
         known_issues.extend(missing_sensors)
         active_alerts.append(f"{sensors_missing} mapped sensor has no stored reading: {', '.join(missing_sensors)}.")
@@ -267,6 +285,13 @@ def canonical_owner_status(health):
         "gateway_ping_ms": ethernet.get("gatewayPingMs"),
         "public_url_reachable": public_reachable,
         "relay_board_status": relay_status,
+        "sensor_boards_dark": sensor_boards_dark,
+        "relay_boards_missing": relay_boards_missing,
+        "valve_lock": {
+            "checked": bool(valve_lock.get("checked")),
+            "locked": bool(valve_lock.get("locked")),
+            "reason": valve_lock.get("reason"),
+        },
         "watering_last_event": last_watering.get("pairing") or last_watering.get("pairId"),
         "watering_last_event_at": last_watering.get("t"),
         "watering_events_last_24h": watering.get("last24h"),

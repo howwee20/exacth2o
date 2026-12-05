@@ -1,4 +1,5 @@
 import { selectionConflicts } from "../_shared/pot-availability.mjs";
+import { wateringOn } from "../_shared/watering-rule.mjs";
 export const experimentDraftSchema = {
   type: "object",
   additionalProperties: false,
@@ -243,7 +244,7 @@ export function safeInventoryForModel(inventory) {
     pot_number: item.pot_number,
     group: item.group_name,
     calibration: item.calibration_name,
-    current_watering_enabled: item.wtc_percent_limit > -1_000,
+    current_watering_enabled: wateringOn(item),
     current_target_vwc_percent: item.wtc_percent_limit,
     current_valve_open_seconds: item.valve_open_time_ms / 1_000,
     current_measurement_interval_minutes: item.measurement_interval_ms / 60_000,
@@ -384,7 +385,7 @@ export function validatePracticeDraft(context, value, inventory) {
   for (const assignment of draft.assignments) {
     const current = inventoryByName.get(assignment.pairing_name);
     if (!current) continue;
-    if (assignment.watering_enabled || current.wtc_percent_limit > -1_000) {
+    if (assignment.watering_enabled || wateringOn(current)) {
       messages.push(
         `Practice experiment ${assignment.pairing_name} must already be sensing only so no irrigation setting changes.`,
       );
@@ -417,7 +418,8 @@ export function compileControlPlan(value, inventory, idFactory = () => crypto.ra
     const wateringEnabled = draft.mode !== "observation" && assignment.watering_enabled;
     const target = wateringEnabled ? assignment.target_vwc_percent : null;
     const valveSeconds = wateringEnabled ? assignment.valve_open_seconds : null;
-    const currentWateringEnabled = current.wtc_percent_limit > -1_000;
+    // One rule (../_shared/watering-rule.mjs): an off pot that stays off is not a change.
+    const currentWateringEnabled = wateringOn(current);
     const changed = currentWateringEnabled !== wateringEnabled
       || (wateringEnabled && !sameNumber(current.wtc_percent_limit, target))
       || (wateringEnabled && !sameNumber(current.valve_open_time_ms / 1_000, valveSeconds))

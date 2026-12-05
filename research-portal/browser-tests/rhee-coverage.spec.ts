@@ -1,3 +1,4 @@
+import { rheeShownMachine } from './rhee-machine';
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 
@@ -32,16 +33,21 @@ async function setup(page: import('@playwright/test').Page, sequence=false) {
       case 'rhee-discovery':{
         const body=req.postDataJSON();
         // A worker that predates per-system records does not know this action. Rhee still works.
-        if(body.action==='machine'){data={machine:null};break;}
-        actions.push(body.action);
+        if(body.action==='machine'){data={machine:rheeShownMachine};break;}
+        if(body.action==='readiness'){data={readiness:{ready:true,reasons:[]}};break;}
+        // Reading one saved run ('record') is a read like 'status'.
+        actions.push(body.action==='record'?'status':body.action);
         if(body.action==='graph')data={asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]};
         else if(body.action==='trace')data=saved.traces[body.pot]??{trace:null,coverage:null};
-        else if(sequence){if(body.action==='series')started=true;else expect(body.action).toBe('status');data={run:seriesRun()};}
-        else{expect(body.action).toBe('status');data=saved.status;}
+        else if(sequence){if(body.action==='series')started=true;else expect(body.action).toMatch(/^(status|record)$/);data={run:seriesRun()};}
+        else{expect(body.action).toMatch(/^(status|record)$/);data=saved.status;}
         break;}
       case 'device_runtime_state':case 'latest_device_state':case 'commissioning_sessions':data=null;break;
       default:if(req.method()==='POST' && /control-command|manual-hold/.test(url.pathname))throw Error('Unexpected controller write');
     }
+    // A run always names its own machine; the portal shows no run from another one.
+    const shown=data as {run?:Record<string,unknown>|null};
+    if(shown&&typeof shown==='object'&&shown.run)data={...shown,run:{projectId:project,deviceId:device,...shown.run}};
     await route.fulfill({json:data,headers:{'content-range':'*/0'}});
   });
   await page.setViewportSize({width:390,height:844});

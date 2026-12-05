@@ -1,3 +1,4 @@
+import { wateringOn } from "../../../supabase/functions/_shared/watering-rule.mjs";
 import { vwcQuality } from "../readingQuality";
 import { describeVwcReading, formatVwcReading, latestPoint } from "../charts/chartSeries";
 import { experimentIsCompleted } from "../experimentMeasurement";
@@ -60,7 +61,7 @@ export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExper
                     const potSeries = seriesByName.get(pairing.name);
                     const latest = latestPoint(potSeries);
                     const latestValue = latest?.value ?? null;
-                    const flags = [vwcQuality(latestValue) ? "Review VWC" : "", wateringFlag && pairing.wtc_percent_limit <= -1000 ? "Watering off" : ""].filter(Boolean).join(" · ");
+                    const flags = [vwcQuality(latestValue) ? "Review VWC" : "", wateringFlag && !wateringOn(pairing) ? "Watering off" : ""].filter(Boolean).join(" · ");
                     const potFreshness = measurementFreshness({
                       measuredAt: latest?.timestampMs,
                       expectedIntervalMs: potSeries?.expectedIntervalMs,

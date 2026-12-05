@@ -2,6 +2,8 @@
 // Pause, Resume and Stop. Each one is the experiment's own plan with only its watering changed, compiled
 // into the same reviewed controller plan an experiment edit uses. Pure: nothing here reads or writes.
 
+import { wateringOn } from "../_shared/watering-rule.mjs";
+
 export const WATERING_ACTIONS = Object.freeze(["start_watering", "stop_watering", "pause", "resume", "stop"]);
 
 export function wateringAction(value) {
@@ -46,7 +48,7 @@ export function studyDraft(experiment, spec, assignments, inventory) {
       const name = String(row.pairing_name ?? "");
       const plan = savedByName.get(name);
       const current = inventoryByName.get(name);
-      const controllerOn = current ? current.wtc_percent_limit > -1_000 : false;
+      const controllerOn = wateringOn(current);
       const text = (key) => (typeof plan?.[key] === "string" ? plan[key] : typeof row[key] === "string" ? row[key] : null);
       return {
         pairing_name: name,
@@ -57,8 +59,9 @@ export function studyDraft(experiment, spec, assignments, inventory) {
         watering_enabled: plan ? plan.watering_enabled === true : controllerOn,
         target_vwc_percent: finite(plan?.target_vwc_percent) ?? finite(row.target_vwc_percent) ??
           (controllerOn ? current.wtc_percent_limit : null),
+        // The controller's opening only when it is longer than 0; a 0 s opening is never raised to 1 s.
         valve_open_seconds: finite(plan?.valve_open_seconds) ??
-          (current ? Math.min(120, Math.max(1, round(current.valve_open_time_ms / 1_000))) : null),
+          (finite(current?.valve_open_time_ms) > 0 ? Math.min(120, round(current.valve_open_time_ms / 1_000)) : null),
         measurement_interval_minutes: current
           ? round(current.measurement_interval_ms / 60_000)
           : finite(plan?.measurement_interval_minutes) ?? finite(row.measurement_interval_minutes),
@@ -188,7 +191,7 @@ export function wateringReview({ action, experiment, base, next, plan, inventory
   const after = wateringPolicy(next);
   const commandCount = plan?.commands?.length ?? 0;
   const controllerOn = [...inventoryByName.values()].some((item) =>
-    next.assignments.some((assignment) => assignment.pairing_name === item.name) && item.wtc_percent_limit > -1_000);
+    next.assignments.some((assignment) => assignment.pairing_name === item.name) && wateringOn(item));
   const wateringChanges = commandCount > 0 || !samePolicy(before, after);
   const recordingStops = action === "stop" && study.recording_state !== "stopped";
 
@@ -219,7 +222,7 @@ export function wateringReview({ action, experiment, base, next, plan, inventory
     watering_after: after.length ? "on" : "off",
     pots: next.assignments.map((assignment, index) => {
       const current = inventoryByName.get(assignment.pairing_name);
-      const on = current ? current.wtc_percent_limit > -1_000 : false;
+      const on = wateringOn(current);
       const label = /Pot(\d+)$/i.exec(assignment.pairing_name);
       return {
         pairing_name: assignment.pairing_name,

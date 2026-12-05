@@ -1,3 +1,4 @@
+import { wateringOn } from "../../supabase/functions/_shared/watering-rule.mjs";
 import { pairingsFromDeviceConfigState } from "./portalData";
 // Must stay "./supabase": the offline Applications demo swaps exactly that module.
 import { supabase } from "./supabase";
@@ -202,9 +203,9 @@ export function createSupabasePorts(input: { projectId: string; deviceId: string
       const wanted = new Set(pairingNames);
       const found = current.filter((pairing) => wanted.has(pairing.name));
       if (found.length !== wanted.size) throw new Error("Some selected pairings are missing from the controller configuration copy.");
-      // The controller treats a target outside 0–100 (or a non-positive pulse) as watering disabled.
+      // The one watering rule: a 0-100 % target, an opening above 0 and an interval above 0.
       return found
-        .filter((pairing) => pairing.wtc_percent_limit >= 0 && pairing.wtc_percent_limit <= 100 && pairing.valve_open_time_ms > 0)
+        .filter((pairing) => wateringOn(pairing))
         .map((pairing) => pairing.name);
     },
 

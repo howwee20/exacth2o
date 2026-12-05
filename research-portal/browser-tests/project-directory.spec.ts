@@ -1,3 +1,4 @@
+import { rheeShownMachine } from './rhee-machine';
 import { expect, test } from '@playwright/test';
 
 const mainProject = '22222222-2222-4222-8222-222222222222';
@@ -122,6 +123,11 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
       } else if (url.pathname === '/rest/v1/rpc/save_experiment_moisture_alerts') {
         savedAlerts = route.request().postDataJSON();
         data = {rule:{min:22,max:38,enabled:true,version:now},following:true};
+      } else if (url.pathname === '/functions/v1/rhee-discovery') {
+        const body = route.request().postDataJSON();
+        const rhee = body.projectId === mainProject;
+        data = body.action === 'machine' ? { machine: rhee ? rheeShownMachine : null }
+          : body.action === 'readiness' ? { readiness: { ready: true, reasons: [] } } : { run: null };
       } else if (url.pathname === '/functions/v1/experiment-builder') {
         const body = route.request().postDataJSON();
         builderRequests.push(body);
@@ -158,7 +164,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(testbed).toBeVisible();
     await expect(rhee).toBeVisible();
     const tileNames = page.locator('.px-system-tile-name');
-    const fixedOrder = ['Rhee Lab', 'Four-pot testbed', 'Walker Pi'];
+    const fixedOrder = ['Matt Greenhouse', 'Four-pot testbed', 'Walker Pi'];
     if (email === 'alamriek@msu.edu') fixedOrder.push('Chamber');
     await expect(tileNames).toHaveText(fixedOrder);
     await expect(page.getByRole('heading', { name: 'Systems', exact: true })).toHaveCount(0);
@@ -172,8 +178,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.locator('.px-system-tile-icon')).toHaveCount(0);
     await expect(page.getByText(/^(Open traces|Sensing and irrigation|Moisture sensing|Gas mixer and lighting)$/)).toHaveCount(0);
     await expect(page.getByText('Unrelated installation')).toHaveCount(0);
-    const health = page.getByRole('link', { name: /^Rhee Lab system health/ });
-    const card = page.getByRole('group', { name: 'Rhee Lab', exact: true });
+    const health = page.getByRole('link', { name: /^Matt Greenhouse system health/ });
+    const card = page.getByRole('group', { name: 'Matt Greenhouse', exact: true });
     const tileBox = await card.boundingBox();
     const healthBox = await health.boundingBox();
     expect(healthBox!.y + healthBox!.height).toBeLessThanOrEqual(tileBox!.y + tileBox!.height);
@@ -191,7 +197,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     // An administrator can swap the list for a graph of systems, people and experiments, and arrange it by hand.
     await page.getByRole('button', { name: 'Graph', exact: true }).click();
     const graph = page.getByRole('region', { name: 'Systems, people and experiments' });
-    await expect(graph.getByRole('button', { name: /^System Rhee Lab/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: /^System Matt Greenhouse/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
@@ -199,7 +205,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system · owns 1$/ })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
-    const dot = graph.getByRole('button', { name: /^System Rhee Lab/ });
+    const dot = graph.getByRole('button', { name: /^System Matt Greenhouse/ });
     const before = await dot.boundingBox();
     const grab = { x: before!.x + before!.width / 2, y: before!.y + before!.height / 2 };
     await page.mouse.move(grab.x, grab.y); await page.mouse.down(); await page.mouse.move(grab.x + 160, grab.y + 120, { steps: 6 }); await page.mouse.up();
@@ -207,12 +213,12 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     expect(Math.abs(after!.x - before!.x - 160)).toBeLessThan(6);
     expect(Math.abs(after!.y - before!.y - 120)).toBeLessThan(6);
     await page.reload();
-    await expect(graph.getByRole('button', { name: /^System Rhee Lab/ })).toBeVisible();
-    await expect.poll(async () => Math.abs((await graph.getByRole('button', { name: /^System Rhee Lab/ }).boundingBox())!.x - after!.x)).toBeLessThan(4);
+    await expect(graph.getByRole('button', { name: /^System Matt Greenhouse/ })).toBeVisible();
+    await expect.poll(async () => Math.abs((await graph.getByRole('button', { name: /^System Matt Greenhouse/ }).boundingBox())!.x - after!.x)).toBeLessThan(4);
     await graph.getByRole('button', { name: 'Reset layout' }).click();
-    await graph.getByRole('button', { name: /^System Rhee Lab/ }).click();
+    await graph.getByRole('button', { name: /^System Matt Greenhouse/ }).click();
     // The selected dot opens its file: what it is and everything it is linked to.
-    const file = graph.getByRole('complementary', { name: 'System Rhee Lab' });
+    const file = graph.getByRole('complementary', { name: 'System Matt Greenhouse' });
     await expect(file.getByRole('button', { name: 'pan@example.invalid', exact: true })).toBeVisible();
     await expect(file.getByText('Researcher', { exact: true })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('home-graph-selected-desktop.png') });
@@ -238,8 +244,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(owner.locator('li').filter({ hasText: 'Owns' }).getByRole('button', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
     await expect(graph.locator('path.ag-link.is-owner')).toHaveCount(3);
     await page.getByRole('button', { name: 'List', exact: true }).click();
-    await expect(page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true })).toBeVisible();
-    const rheeCreation = page.getByRole('link', { name: 'New experiment on Rhee Lab', exact: true });
+    await expect(page.getByRole('link', { name: 'New experiment on Matt Greenhouse', exact: true })).toBeVisible();
+    const rheeCreation = page.getByRole('link', { name: 'New experiment on Matt Greenhouse', exact: true });
     const testbedCreation = page.getByRole('link', { name: 'New experiment on Four-pot testbed', exact: true });
     await expect(rheeCreation).toHaveAttribute('href', /view=new-experiment/);
     await expect(testbedCreation).toHaveAttribute('href', new RegExp(`view=new-experiment&project=${testbedProject}`));
@@ -247,7 +253,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await rheeCreation.click();
     await expect(page).toHaveURL(/view=new-experiment/);
     await expect(page.getByRole('heading', { name: 'New experiment', exact: true })).toBeVisible();
-    await expect(page.getByText('Rhee Lab', { exact: true })).toBeVisible();
+    await expect(page.getByText('Matt Greenhouse', { exact: true })).toBeVisible();
     await page.getByLabel('Experiment name', { exact: true }).fill('Draft with optional calibration');
     const physicalMap = page.getByRole('region', { name: 'Physical pot map' });
     await expect(physicalMap.getByRole('button')).toHaveCount(100);
@@ -344,7 +350,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page).toHaveURL(/experiment=completed/);
     await page.getByRole('link', { name: /Home/ }).click();
     await health.click();
-    await expect(page.getByRole('heading', { name: 'Rhee Lab system health', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Matt Greenhouse system health', exact: true })).toBeVisible();
     await expect.poll(() => page.locator('.sh-chart > svg:visible').first().evaluate(node => Math.abs(node.clientWidth - (node as SVGSVGElement).viewBox.baseVal.width))).toBeLessThan(2);
     await page.screenshot({ path: test.info().outputPath('system-health-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'Home', exact: true }).click();

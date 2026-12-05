@@ -1,0 +1,13 @@
+[
+  { "name": "normal pot", "target": 40, "openMs": 10000, "intervalMs": 600000, "on": true },
+  { "name": "target 0 still waters", "target": 0, "openMs": 10000, "intervalMs": 600000, "on": true },
+  { "name": "target 100 still waters", "target": 100, "openMs": 10000, "intervalMs": 600000, "on": true },
+  { "name": "off target", "target": -999999, "openMs": 10000, "intervalMs": 600000, "on": false },
+  { "name": "target above 100", "target": 101, "openMs": 10000, "intervalMs": 600000, "on": false },
+  { "name": "0 s opening", "target": 40, "openMs": 0, "intervalMs": 600000, "on": false },
+  { "name": "0 interval", "target": 40, "openMs": 10000, "intervalMs": 0, "on": false },
+  { "name": "no target", "target": null, "openMs": 10000, "intervalMs": 600000, "on": false },
+  { "name": "no opening", "target": 40, "openMs": null, "intervalMs": 600000, "on": false },
+  { "name": "no interval", "target": 40, "openMs": 10000, "intervalMs": null, "on": false },
+  { "name": "negative opening", "target": 40, "openMs": -1, "intervalMs": 600000, "on": false }
+]

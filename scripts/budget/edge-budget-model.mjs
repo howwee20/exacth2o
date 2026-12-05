@@ -140,10 +140,11 @@ export function project(profileName = "normal", server = "held", days = 31) {
     ...assumptions.others,
     // Estimate one visible home for 1/4 hours per day (normal/busy), with one or
     // two system tiles. The operator and one observer each view the graph every
-    // 15 s during the modeled run, in addition to status and worker requests.
+    // 15 s during the modeled run, in addition to status and worker requests,
+    // and the open setup checks AutoPair readiness every 30 s.
     "rhee-discovery": server === "deployed-2026-10-20" ? 0 :
       (profileName === "busy" ? 4 * 2 : 1) * 3600 / 10 +
-      (profileName === "busy" ? 2 : 0.5) * 3600 * (1 / 4 + 1 / 5 + 1 / 5 + 2 / 15),
+      (profileName === "busy" ? 2 : 0.5) * 3600 * (1 / 4 + 1 / 5 + 1 / 5 + 2 / 15 + 1 / 30),
     // The 5-minute Cron jobs: gated (only when there is work) vs. unconditional before.
     "sync-owner-health (Supabase Cron)": server === "deployed-2026-10-20" ? 288 : 10,
     "assistant-automation-runner (Supabase Cron)": server === "deployed-2026-10-20" ? 288 : 0,

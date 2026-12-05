@@ -583,6 +583,9 @@ export class FakeBackend {
 
   // ------------------------------------------------------------------ wiring
 
+  /** What the simulated controller reports to AutoPair: ready unless a test locks its valves. */
+  readiness: { ready: boolean; reasons: string[] } = { ready: true, reasons: [] };
+
   /** Replaces the Supabase client's methods and the page's fetch; nothing reaches a network. */
   install(supabase: object) {
     const client = supabase as Record<string, unknown> & { auth: Record<string, unknown> };
@@ -590,7 +593,9 @@ export class FakeBackend {
     client.rpc = (name: string, args: Row) => Promise.resolve(this.rpc(name, args));
     Object.defineProperty(client, "functions", {
       configurable: true,
-      value: { invoke: async (name: string, options: { body: Row }) => name === "create-control-command" ? this.invokeCommand(options.body) : { data: null, error: new Error(`The preview does not serve ${name}`) } },
+      value: { invoke: async (name: string, options: { body: Row }) => name === "create-control-command" ? this.invokeCommand(options.body)
+        : name === "rhee-discovery" && options.body?.action === "readiness" ? { data: { readiness: this.readiness }, error: null }
+        : { data: null, error: new Error(`The preview does not serve ${name}`) } },
     });
     client.auth.getSession = async () => ({ data: { session: { access_token: "preview-token", user: { id: "harness-user" } } }, error: null });
     const realFetch = window.fetch.bind(window);

@@ -1,5 +1,17 @@
 import {loadMachine, machinePotForValve} from './machines.mjs';
 import {normalizedValveKey} from './installation-field-map.mjs';
+import {wateringOn} from './watering-rule.mjs';
+
+const numberOrNull = v => (typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : null);
+
+/** The one watering rule (./watering-rule.mjs) for a controller pairing row as the Pi reports it. */
+function controllerPairingWaters(p) {
+  return wateringOn({
+    wtc_percent_limit: numberOrNull(p.WTCPercentLimit ?? p.wtc_percent_limit),
+    valve_open_time_ms: numberOrNull(p.ValveOpenTime ?? p.valve_open_time_ms),
+    measurement_interval_ms: numberOrNull(p.MeasurementInterval ?? p.measurement_interval_ms),
+  });
+}
 
 function valveOf(p) {
   const keys = [p.valve_key, p.Valve && `${p.Valve.relayAddress}:${p.Valve.address}`, p.valve && `${p.valve.relayAddress}:${p.valve.address}`].filter(Boolean).map(normalizedValveKey);
@@ -47,14 +59,14 @@ export function assertMachineRoutes({map, commands, pairings, bindings = []}) {
       for (const name of p.pairing_names ?? [p.pairing_name]) check(valveOf(pairing(name)), pairing(name), true);
     } else if (type === 'restore_pairing_settings') {
       for (const row of p.pairings ?? []) {
-        if (row.target_vwc === null || row.valve_open_time_ms === 0) continue;
+        if (!wateringOn({wtc_percent_limit: row.target_vwc, valve_open_time_ms: row.valve_open_time_ms, measurement_interval_ms: row.measurement_interval_ms})) continue;
         const existing = pairing(row.pairing_name);
         check(row.valve_key ?? valveOf(existing), {...existing, ...row}, true);
       }
     } else if (type === 'remap_pairing_valves') {
       for (const row of p.changes ?? []) {
         const existing = pairing(row.pairing_name);
-        const active = Number(existing.WTCPercentLimit) >= 0 && Number(existing.WTCPercentLimit) <= 100 && Number(existing.ValveOpenTime) > 0;
+        const active = controllerPairingWaters(existing);
         check(row.to_valve_key, {...existing, ...row}, active);
       }
     }

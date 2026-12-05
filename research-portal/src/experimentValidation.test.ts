@@ -86,6 +86,7 @@ describe("experiment validation", () => {
   it("requires complete bounded watering settings", () => {
     const draft = manualExperimentDraft(inventory, ["Zone1-Pot16"]);
     draft.name = "Controlled trial";
+    draft.assignments[0].watering_enabled = true;
     draft.assignments[0].target_vwc_percent = 90;
     draft.assignments[0].valve_open_seconds = null;
 
@@ -108,7 +109,7 @@ describe("experiment validation", () => {
 
 describe("experiment setup", () => {
   it("keeps newly selected and duplicated observation pots off", () => {
-    const enabled = assignmentForMode(inventory[0], "controlled");
+    const enabled = assignmentForMode({ ...inventory[0], valve_open_time_ms: 5_000 }, "controlled");
     expect(enabled.watering_enabled).toBe(true);
     const observation = assignmentForMode(inventory[1], "observation", enabled);
     expect(observation.pairing_name).toBe(inventory[1].name);

@@ -146,9 +146,9 @@
       "edge": false
     },
     "research-portal/src/RheeDiscovery.tsx": {
-      "scheduleVisiblePolling": 2,
+      "scheduleVisiblePolling": 3,
       "setInterval": 0,
-      "cadence": "AutoPair status every 10 s per system tile on visible Home or every 5 s in the read-only setup.",
+      "cadence": "AutoPair status every 10 s per system tile on visible Home or every 5 s in the read-only setup. AutoPair readiness every 30 s while a visible setup has unpaired pots.",
       "edge": true
     },
     "research-portal/src/ExperimentBuilder.tsx": {

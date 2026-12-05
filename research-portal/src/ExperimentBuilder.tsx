@@ -1,5 +1,5 @@
 import { navigatePortal, usePortalQueryValue } from "./portalRoute";
-import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
+import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useAutopairReadiness, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
 import { RecordedPairings } from "./autocalibrate/RecordedPairings";
 import { SavedPairingReviews } from "./autocalibrate/SavedPairingReviews";
 import { controllerLibrary } from "./benchCalibration/model";
@@ -221,6 +221,9 @@ function ExperimentBuilderContent({
   const installedCurves=useMemo(()=>[...controllerLibrary(config?.calibrations??[]).keys()],[config?.calibrations]);
   // Each system has its own record: whether calibration is on, its valve map and its usual curve.
   const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId) && !recordingOnly);
+  // Read while AutoPair is offered: Start waits until the server would accept it.
+  const autopairReadiness = useAutopairReadiness(projectId, deviceId, Boolean(deviceId) && !recordingOnly && unpairedPots.size > 0);
+  const autopairReady = autopairReadiness?.ready === true;
   const scope = useMemo<DiscoveryScope>(()=>({projectId,deviceId}),[projectId,deviceId]);
   const usualCurve=(machine?.defaultCurve??"").toLowerCase();
   const selectedCurve = draft.bench_calibration_name
@@ -818,7 +821,8 @@ function ExperimentBuilderContent({
                 {benchOpened && renderBenchCalibration && <div hidden={draft.mode !== "calibration"}>{renderBenchCalibration(draft, name => {setDiscoveryChoice(""); updateDraft("bench_calibration_name", name);})}</div>}
 
                 {unpairedPots.size>0 && <section className="xb-section"><label>Installed soil curve for AutoPair <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}><option value="">Choose an installed curve</option>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Finds each pot's sensor by its moisture rise</p>
-                  {draft.assignments.length>0 && <label className="xb-check"><input type="checkbox" checked={retest} onChange={event=>setRetest(event.target.checked)} />Test paired pots too ({draft.assignments.length})</label>}</section>}
+                  {draft.assignments.length>0 && <label className="xb-check"><input type="checkbox" checked={retest} onChange={event=>setRetest(event.target.checked)} />Test paired pots too ({draft.assignments.length})</label>}
+                  {retest && draft.assignments.length>0 && <p className="settings-muted">Paired pots keep their saved sensor. A different answer is shown for review, never saved on its own.</p>}</section>}
                 <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Groups</h3>
@@ -1027,10 +1031,11 @@ function ExperimentBuilderContent({
 
             {unpairedPots.size>0 ? <footer className="experiment-builder-actions">
               {machine && !machine.singleProbe && <p role="status">{machine.label} needs a probe reader before AutoPair can start.</p>}
+              {!discovery && <p role="status" className={autopairReady ? "xb-ready" : undefined}>{autopairReadiness == null ? "Checking the controller…" : autopairReady ? "Controller ready" : autopairReadiness.reasons.join(" ")}</p>}
               {discoveryReview && <p>{testCount} {testCount===1?"outlet":"outlets"} · {machine?.pulseSeconds??10} s each, one at a time · baseline first</p>}
               {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Name and soil curve needed</p>}
               {discovery && <p>Autopair setup open on {discovery.system??machine?.label??"this system"} · <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
-              <button type="button" className="is-primary" disabled={discoveryBusy || !draft.name.trim() || !selectedCurve || (discoveryReview && (!!discovery || calibrationRunning || machine?.singleProbe === false))} onClick={()=>discoveryReview?void discoveryAction("start"):setReviewedSetup(setupSignature)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
+              <button type="button" className="is-primary" disabled={discoveryBusy || !draft.name.trim() || !selectedCurve || (discoveryReview && (!!discovery || calibrationRunning || machine?.singleProbe === false || !autopairReady))} onClick={()=>discoveryReview?void discoveryAction("start"):setReviewedSetup(setupSignature)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
             </footer> : controlPlan ? (
               <footer className="experiment-builder-actions is-confirming">
                 <div className="xb-confirm" ref={confirmRef} tabIndex={-1} role="group" aria-label={editing ? "Ready to save" : "Ready to start"}>

@@ -32,10 +32,10 @@ test('the saved field map has 100 pots and excludes unresolved and protected rou
     await expect(page.locator(`.ac-map-pot[data-pot="${pot}"]`)).toHaveAttribute('aria-disabled', 'true');
   }
   for (let pot = 65; pot <= 76; pot++) await expect(page.locator(`.ac-map-pot[data-pot="${pot}"]`)).toHaveAttribute('aria-disabled', 'true');
-  await expect(page.locator('.ac-map-pot[data-pot="83"]')).toHaveAttribute('aria-label', /output 84, 0x20:36/);
-  await expect(page.locator('.ac-map-pot[data-pot="84"]')).toHaveAttribute('aria-label', /output 83, 0x20:35/);
-  await expect(page.locator('.ac-map-pot[data-pot="86"]')).toHaveAttribute('aria-label', /output 96, 0x20:48/);
-  await expect(page.locator('.ac-map-pot[data-pot="100"]')).toHaveAttribute('aria-label', /output 90, 0x20:42/);
+  await expect(page.locator('.ac-map-pot[data-pot="83"]')).toHaveAttribute('aria-label', /output 83, 0x20:36/);
+  await expect(page.locator('.ac-map-pot[data-pot="84"]')).toHaveAttribute('aria-label', /output 84, 0x20:35/);
+  await expect(page.locator('.ac-map-pot[data-pot="86"]')).toHaveAttribute('aria-label', /output 86, 0x20:48/);
+  await expect(page.locator('.ac-map-pot[data-pot="100"]')).toHaveAttribute('aria-label', /output 100, 0x20:42/);
   await page.getByRole('button', { name: 'Select all ready (83)' }).click();
   await expect(page.getByText('83 selected', { exact: true })).toBeVisible();
   await expect(page.locator('.ac-map-pot.is-selected')).toHaveCount(83);

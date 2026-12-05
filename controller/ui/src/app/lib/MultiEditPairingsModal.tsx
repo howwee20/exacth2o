@@ -12,6 +12,7 @@ import { operateValve } from "../server-actions/valveOperations"
 import { useConnectedDevices } from "../swr/useConnectedDevices"
 import { Valve, ValveAction } from "./types"
 import { useCalibrations, formatPolynomialFunction } from "../swr/useCalibrations"
+import { PAIRING_LIMITS, pairingSettingsErrors, pairingSettingsUpdate, type PairingSettingsErrors, type PairingSettingsForm } from "./pairingChecks"
 
 export interface MultiEditPairingsModalArgs {
   onSave?: (updatedCount: number) => void
@@ -38,12 +39,8 @@ const CustomizedModal = () => {
   const { connectedDevices } = useConnectedDevices()
   const { calibrations, isLoading: isCalibrationLoading } = useCalibrations()
 
-  // Validation error states
-  const [validationErrors, setValidationErrors] = useState<{
-    wtcPercentLimit?: string;
-    valveOpenTime?: string;
-    measurementInterval?: string;
-  }>({})
+  // Validation errors, from the one check shared with the single editor (./pairingChecks)
+  const [validationErrors, setValidationErrors] = useState<PairingSettingsErrors>({})
 
   const { mutate: mutatePairings } = usePairings()
   const { groups } = useGroups()
@@ -102,12 +99,10 @@ const CustomizedModal = () => {
     // Prepare the update data (only include fields that have values)
     const updateData: Partial<Pairing> = {}
 
-  if (groupId) updateData.groupId = parseInt(groupId)
-  if (wtcPercentLimit) updateData.WTCPercentLimit = parseInt(wtcPercentLimit)
-  // Convert seconds to milliseconds before sending to API
-  if (valveOpenTime) updateData.ValveOpenTime = parseFloat(valveOpenTime) * 1000
-  if (measurementInterval) updateData.MeasurementInterval = parseInt(measurementInterval) * 1000
-  if (selectedCalibrationId !== undefined) updateData.calibrationId = selectedCalibrationId
+    if (groupId) updateData.groupId = parseInt(groupId)
+    // Blank watering fields keep each pot's current value (seconds are sent as ms)
+    Object.assign(updateData, pairingSettingsUpdate({ wtcPercentLimit, valveOpenTime, measurementInterval }))
+    if (selectedCalibrationId !== undefined) updateData.calibrationId = selectedCalibrationId
 
     // Apply updates to all selected pairings
     const updatePromises = multiEditPairingsModalArgs?.pairingKeys.map(key => {
@@ -134,89 +129,14 @@ const CustomizedModal = () => {
     }
   }
 
-  // Enhanced onChange handlers with validation
-  const handleWtcPercentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  // One onChange for the three watering fields, checked together by ./pairingChecks
+  const handleSettingChange = (field: keyof PairingSettingsForm) => (e: React.ChangeEvent<HTMLInputElement>) => {
     const value = e.target.value;
-    setWtcPercentLimit(value);
-
-    if (value) {
-      const numValue = parseInt(value);
-      if (numValue < 1 || numValue > 99) {
-        setValidationErrors(prev => ({
-          ...prev,
-          wtcPercentLimit: 'VWC Percent must be between 1 and 99'
-        }));
-      } else {
-        setValidationErrors(prev => {
-          const newErrors = { ...prev };
-          delete newErrors.wtcPercentLimit;
-          return newErrors;
-        });
-      }
-    } else {
-      // If field is empty, remove error (as it's optional)
-      setValidationErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors.wtcPercentLimit;
-        return newErrors;
-      });
-    }
-  };
-
-  const handleValveOpenTimeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setValveOpenTime(value);
-
-    if (value) {
-      const numValue = parseFloat(value);
-      if (numValue < 0 || numValue > 15) {
-        setValidationErrors(prev => ({
-          ...prev,
-          valveOpenTime: 'Valve Open Time must be between 0 and 15 seconds'
-        }));
-      } else {
-        setValidationErrors(prev => {
-          const newErrors = { ...prev };
-          delete newErrors.valveOpenTime;
-          return newErrors;
-        });
-      }
-    } else {
-      // If field is empty, remove error (as it's optional)
-      setValidationErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors.valveOpenTime;
-        return newErrors;
-      });
-    }
-  };
-
-  const handleMeasurementIntervalChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const value = e.target.value;
-    setMeasurementInterval(value);
-
-    if (value) {
-      const numValue = parseInt(value);
-      if (numValue < 1) {
-        setValidationErrors(prev => ({
-          ...prev,
-          measurementInterval: 'Measurement Interval must be 1 or greater'
-        }));
-      } else {
-        setValidationErrors(prev => {
-          const newErrors = { ...prev };
-          delete newErrors.measurementInterval;
-          return newErrors;
-        });
-      }
-    } else {
-      // If field is empty, remove error (as it's optional)
-      setValidationErrors(prev => {
-        const newErrors = { ...prev };
-        delete newErrors.measurementInterval;
-        return newErrors;
-      });
-    }
+    const form = { wtcPercentLimit, valveOpenTime, measurementInterval, [field]: value };
+    if (field === 'wtcPercentLimit') setWtcPercentLimit(value);
+    if (field === 'valveOpenTime') setValveOpenTime(value);
+    if (field === 'measurementInterval') setMeasurementInterval(value);
+    setValidationErrors(pairingSettingsErrors(form));
   };
 
   const handleMultiOperateValves = async (operation: ValveAction ) => {
@@ -341,13 +261,13 @@ const CustomizedModal = () => {
               <label className="block text-sm font-medium text-gray-700">VWC Percent Limit</label>
               <input
                 type="number"
-                min="1"
-                max="99"
+                min={PAIRING_LIMITS.targetPercent.min}
+                max={PAIRING_LIMITS.targetPercent.max}
                 step="1"
                 value={wtcPercentLimit}
-                onChange={handleWtcPercentChange}
+                onChange={handleSettingChange('wtcPercentLimit')}
                 className={`mt-1 block w-full rounded-md ${validationErrors.wtcPercentLimit ? 'border-red-500' : 'border-gray-300'} shadow-sm focus:border-blue-500 focus:ring-blue-500`}
-                placeholder="1-99% (leave blank to keep current)"
+                placeholder={`${PAIRING_LIMITS.targetPercent.min}-${PAIRING_LIMITS.targetPercent.max}% (leave blank to keep current)`}
               />
             </div>
           </div>
@@ -357,13 +277,13 @@ const CustomizedModal = () => {
               <label className="block text-sm font-medium text-gray-700">Valve Open Time (seconds)</label>
               <input
                 type="number"
-                min="0"
-                max="3600"
+                min={PAIRING_LIMITS.openSeconds.min}
+                max={PAIRING_LIMITS.openSeconds.max}
                 step="1"
-                value={valveOpenTime ? parseFloat(valveOpenTime) : ''}
-                onChange={handleValveOpenTimeChange}
+                value={valveOpenTime}
+                onChange={handleSettingChange('valveOpenTime')}
                 className={`mt-1 block w-full rounded-md ${validationErrors.valveOpenTime ? 'border-red-500' : 'border-gray-300'} shadow-sm focus:border-blue-500 focus:ring-blue-500`}
-                placeholder="In seconds (leave blank to keep current)"
+                placeholder={`${PAIRING_LIMITS.openSeconds.min}-${PAIRING_LIMITS.openSeconds.max} seconds, 0 is off (leave blank to keep current)`}
               />
             </div>
 
@@ -371,12 +291,13 @@ const CustomizedModal = () => {
               <label className="block text-sm font-medium text-gray-700">Measurement Interval (seconds)</label>
               <input
                 type="number"
-                min="1"
+                min={PAIRING_LIMITS.intervalSeconds.min}
+                max={PAIRING_LIMITS.intervalSeconds.max}
                 step="1"
-                value={measurementInterval ? parseInt(measurementInterval) : ''}
-                onChange={handleMeasurementIntervalChange}
+                value={measurementInterval}
+                onChange={handleSettingChange('measurementInterval')}
                 className={`mt-1 block w-full rounded-md ${validationErrors.measurementInterval ? 'border-red-500' : 'border-gray-300'} shadow-sm focus:border-blue-500 focus:ring-blue-500`}
-                placeholder="In seconds (leave blank to keep current)"
+                placeholder={`${PAIRING_LIMITS.intervalSeconds.min}-${PAIRING_LIMITS.intervalSeconds.max} seconds (leave blank to keep current)`}
               />
             </div>
           </div>

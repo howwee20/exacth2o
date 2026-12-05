@@ -168,3 +168,23 @@ test("a name with Test in it is not a practice run", () => {
   assert.match(validatePracticeDraft(practiceContext("make a practice experiment on pot 1", ["Calibration Test"]), draft, inventory).join(" "), /sensing only/);
   assert.match(validatePracticeDraft(practiceContext("this is just a test of Calibration Test", ["Calibration Test"]), draft, inventory).join(" "), /sensing only/);
 });
+
+test("a pot the controller has off with a 0 s opening is described as off, with no 1 s opening invented", () => {
+  const inventory = inventoryFor([{ ...pairing(1, 40), ValveOpenTime: 0 }]);
+  const draft = studyDraft(calibrationTest, {}, rows(1), inventory);
+  assert.equal(draft.assignments[0].watering_enabled, false);
+  assert.equal(draft.assignments[0].valve_open_seconds, null);
+  // Left alone it asks the controller for nothing.
+  assert.equal(compileControlPlan(draft, inventory).plan.commands.length, 0);
+  // Starting it needs a real valve time; it is never raised to 1 s.
+  const started = compileControlPlan(wateringDraft(draft, "start_watering", { targets: { "Zone1-Pot1": 40 } }), inventory);
+  assert.equal(started.plan, null);
+  assert.match(started.messages.join(" "), /needs a valve time/);
+  // Review screens call it off too.
+  const paused = wateringDraft(draft, "pause");
+  const review = wateringReview({ action: "pause", experiment: calibrationTest, base: draft, next: paused,
+    plan: compileControlPlan(paused, inventory).plan, inventory });
+  assert.equal(review.pots[0].watering_before, false);
+  assert.equal(review.pots[0].target_before, null);
+  assert.equal(review.reason, "Watering off");
+});

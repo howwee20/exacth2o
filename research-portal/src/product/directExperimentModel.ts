@@ -1,3 +1,4 @@
+import { wateringOn } from '../../../supabase/functions/_shared/watering-rule.mjs';
 import { calibrationReference, usesCalibrationReferences } from '../calibrationReference';
 import { experimentDraftFromPortalExperiment, type ExperimentDraft } from '../experimentSpec';
 import type { PortalExperiment } from '../experimentRegistry';
@@ -23,7 +24,7 @@ export function targetDraft(experiment: PortalExperiment, pairings: PairingRow[]
   draft.assignments = draft.assignments.map(a => {
     const p = pairings.find(p => p.name === a.pairing_name);
     if (!p) throw new Error('Refresh the pot inventory before changing a target.');
-    const enabled = p.wtc_percent_limit >= 0 && p.valve_open_time_ms > 0;
+    const enabled = wateringOn(p);
     if (selected.has(a.pairing_name) && !enabled) throw new Error('This pot has watering disabled. Enable watering in the experiment editor first.');
     return {...a, watering_enabled: enabled, target_vwc_percent: selected.has(a.pairing_name) ? target : enabled ? p.wtc_percent_limit : null,
       valve_open_seconds: enabled ? p.valve_open_time_ms / 1000 : null, measurement_interval_minutes: p.measurement_interval_ms / 60000};
@@ -47,7 +48,7 @@ export function targetGroups(experiment: PortalExperiment, pairings: readonly Pa
     const pairing = pairings.find(p => p.name === name);
     if (!pairing) continue;
     const value = reference ? calibrationReference(experiment, pairing) : pairing.wtc_percent_limit;
-    if (value == null || value < 0 || (!reference && pairing.valve_open_time_ms <= 0)) continue;
+    if (value == null || value < 0 || (!reference && !wateringOn(pairing))) continue;
     const assignment = experiment.assignments?.find(a => a.pairing_name === name);
     const crop = assignment?.crop;
     const treatment = assignment?.treatment?.trim() ?? '';

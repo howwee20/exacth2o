@@ -159,7 +159,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
   const coverage=current?run.coverage??null:saved?.pot===pot?saved.coverage??null:null;
   const blind=(coverage?.boards??[]).filter(b=>coverage!.blind.includes(b.board));
   return <div className="dt-workspace">
-    {run.matches.length>0&&<div className="dt-matches"><strong>Matched probes</strong>{run.matches.map(m=><button type="button" key={m.pot} onClick={()=>setPicked(m.pot)}>Pot {m.pot} · {m.sensorKey} · {signed(m.delta,"v")} VWC points{run.continuation?.field.some(f=>f.pot===m.pot)?" · field confirmed":""}</button>)}</div>}
+    {run.matches.length>0&&<div className="dt-matches"><strong>Matched probes</strong>{run.matches.map(m=><button type="button" key={m.pot} onClick={()=>setPicked(m.pot)}>Pot {m.pot} · {m.sensorKey} · {signed(m.delta,"v")} VWC points{run.continuation?.field.some(f=>f.pot===m.pot)?" · field confirmed":""}{m.installed?" · already paired, same sensor":""}</button>)}</div>}
     <nav className="dt-pots" aria-label="Calibration pots">{run.setup.pots.map(p=>{
       const matched=run.matches.some(m=>m.pot===p.pot);
       const running=run.status==="running"&&run.pot===p.pot;

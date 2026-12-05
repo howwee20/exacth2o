@@ -2,6 +2,7 @@ import {useEffect, useMemo, useState, type CSSProperties} from 'react';
 import type {PairingRow} from '../types';
 import type {PotAvailability} from './selection';
 import {physicalPotRows, type FieldMapRow} from './fieldMap';
+import {potRangeSummary} from '../aerialLayout';
 import './physicalPotMap.css';
 
 type ExperimentMapSelection = {
@@ -36,8 +37,11 @@ export type PhysicalPotMapProps = {
 });
 
 export function PhysicalPotMap({map, pairings = noPairings, availability = noAvailability, selected, onToggle, focusName, states, experimentPicker}: PhysicalPotMapProps) {
-  const [active, setActive] = useState<number | null>(experimentPicker ? null : 83);
+  // Nothing is inspected until a pot is chosen; no machine's pot number is assumed.
+  const [active, setActive] = useState<number | null>(null);
   const rows = useMemo(() => physicalPotRows(map, pairings, availability), [map, pairings, availability]);
+  // This machine's own unconfirmed valves, e.g. "63, 87–90" on Rhee.
+  const excluded = potRangeSummary((map ?? []).filter(row => row.status === 'unresolved').map(row => row.pot));
   useEffect(() => {
     if (!focusName) return;
     const row = rows.find(item => item.pairing?.name === focusName);
@@ -99,7 +103,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
       <div className="ac-map-legend" aria-label="Map legend">
         <span><i className="is-mapped" />{experimentPicker ? 'Available' : 'Mapped'}</span>
         {map ? <span><i className="is-protected" />Locked</span> : null}
-        {map ? <span><i className="is-excluded" />{experimentPicker ? 'Unavailable' : '63, 87–90 excluded'}</span> : null}
+        {map && (experimentPicker || excluded) ? <span><i className="is-excluded" />{experimentPicker ? 'Unavailable' : `${excluded} excluded`}</span> : null}
         {experimentPicker?.groups?.size ? [...new Map([...experimentPicker.groups.values()].map(g => [g.color,g])).values()].map(g =>
           <span key={g.color}><i style={{background:g.color}} />{g.name}</span>) : <span><i className="is-selected" />Selected</span>}
       </div>

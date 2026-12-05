@@ -140,3 +140,35 @@ test("assistant prompt keeps manual watering and sensor initialization locked", 
   assert.match(instructions, /time-of-day command scheduling are not available/);
   assert.doesNotMatch(instructions, /manual_water:/);
 });
+
+test("update, bulk and create use one check with the shared watering limits", async () => {
+  const { WATERING_LIMITS } = await import("../_shared/watering-rule.mjs");
+  const plan = (command_type, payload) => normalizeSettingsPlan({
+    summary: "Limits",
+    commands: [{ command_type, payload_json: JSON.stringify(payload), effect: "Limits" }],
+    questions: [],
+  }, config, "researcher");
+  const create = (extra) => plan("create_pairing", {
+    name: "Zone1-Pot16", sensor_key: "sensor-board:0x10", valve_key: "relay-board:2", group_name: "Trial pots",
+    target_vwc: 30, open_time_seconds: 5, measurement_interval_seconds: 600, ...extra,
+  });
+  assert.deepEqual(create({}).errors, []);
+  const { targetPercent, openSeconds, intervalSeconds } = WATERING_LIMITS;
+  const outOfRange = [
+    { target_vwc: targetPercent.max + 1 },
+    { open_time_seconds: openSeconds.max + 1 },
+    { open_time_seconds: 0 },
+    { measurement_interval_seconds: intervalSeconds.min - 1 },
+  ];
+  for (const bad of outOfRange) {
+    assert.equal(create(bad).errors.length, 1, JSON.stringify(bad));
+    assert.equal(plan("update_pairing", { pairing_name: "Zone1-Pot15", ...bad }).errors.length, 1, JSON.stringify(bad));
+    assert.equal(plan("bulk_update_pairings", { pairing_names: ["Zone1-Pot15"], ...bad }).errors.length, 1, JSON.stringify(bad));
+  }
+  // A new pot needs an interval; an update left without one keeps the current interval.
+  assert.equal(create({ measurement_interval_seconds: undefined }).errors.length, 1);
+  assert.deepEqual(plan("update_pairing", { pairing_name: "Zone1-Pot15", target_vwc: 30 }).errors, []);
+  // Off is sent as disable_watering, with no opening.
+  assert.deepEqual(plan("update_pairing", { pairing_name: "Zone1-Pot15", disable_watering: true }).plan.commands[0].payload,
+    { pairing_name: "Zone1-Pot15", disable_watering: true });
+});

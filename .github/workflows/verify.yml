@@ -24,6 +24,12 @@ jobs:
       group: validate-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-latest
+    # A disposable Redis so the valve queue's Redis tests run instead of being skipped.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 56379:6379
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -99,6 +105,9 @@ jobs:
           node --test supabase/functions/experiment-builder/automation-policy.test.mjs
           node --test supabase/functions/experiment-builder/experiment-policy.test.mjs
           node --test supabase/functions/experiment-builder/request-utils.test.mjs
+          node --test supabase/functions/experiment-builder/settings-policy.test.mjs
+          node --test supabase/functions/experiment-builder/watering-policy.test.mjs
+          node --test supabase/functions/experiment-builder/assistant-policy.test.mjs
           node --test supabase/functions/sync-owner-health/config-refresh-policy.test.mjs
           node --test supabase/functions/sync-owner-health/rd-evidence-policy.test.mjs
           node --test supabase/functions/sync-owner-health/uptime-policy.test.mjs
@@ -113,6 +122,8 @@ jobs:
           node --test supabase/functions/_shared/field-command-policy.test.mjs
           node --test supabase/functions/_shared/pot-availability.test.mjs
           node --test supabase/functions/_shared/machine-scope.test.mjs
+          node --test supabase/functions/_shared/watering-rule.test.mjs
+          node --test supabase/functions/_shared/autopair-readiness.test.mjs
           npm test --prefix controller/control-executor
           npm test --prefix controller-release/walker-telemetry-publisher
           npm test --prefix platform/controller-simulator
@@ -121,7 +132,7 @@ jobs:
           npm test --prefix controller/api
           npm run build --prefix controller/api
           npm audit --omit=dev --prefix controller/api
-          npm test --prefix controller/cron -- --runInBand
+          VALVE_QUEUE_TEST_REDIS_PORT=56379 npm test --prefix controller/cron -- --runInBand
           npm run build --prefix controller/cron
           npm audit --omit=dev --prefix controller/cron
           npm run build --prefix controller/ui

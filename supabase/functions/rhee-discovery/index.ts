@@ -1,5 +1,6 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { normalizedValveKey } from "../_shared/installation-field-map.mjs";
+import { autopairReadiness } from "../_shared/autopair-readiness.mjs";
 import {
   isProjectId,
   loadMachine,
@@ -425,15 +426,27 @@ async function sensorInventory(machine: Machine) {
     holds,
   };
 }
+const RUNTIME_COLUMNS = "controller_state,state_fresh_until,raw_status";
+const EXECUTOR_COLUMNS = "manual_water_enabled,dry_run,local_api_reachable,observed_at";
+/** What the portal shows before a run: the same checks the server refuses with. */
+async function readinessFor(machine: Machine) {
+  const project = machine.projectId, device = machine.deviceId;
+  const [rt, ex] = await Promise.all([
+    db.from("device_runtime_state").select(RUNTIME_COLUMNS)
+      .eq("project_id", project).eq("device_id", device).maybeSingle(),
+    db.from("device_control_executor_status").select(EXECUTOR_COLUMNS)
+      .eq("project_id", project).eq("device_id", device).maybeSingle(),
+  ]);
+  return autopairReadiness({ label: machine.label, runtime: requireData(rt), executor: requireData(ex) });
+}
 async function inventory(machine: Machine) {
   const project = machine.projectId, device = machine.deviceId;
   const [sensors, rt, ex, cs] = await Promise.all([
     sensorInventory(machine),
-    db.from("device_runtime_state").select("controller_state,state_fresh_until")
+    db.from("device_runtime_state").select(RUNTIME_COLUMNS)
       .eq("project_id", project).eq("device_id", device).single(),
-    db.from("device_control_executor_status").select(
-      "manual_water_enabled,dry_run,local_api_reachable,observed_at",
-    ).eq("project_id", project).eq("device_id", device).single(),
+    db.from("device_control_executor_status").select(EXECUTOR_COLUMNS)
+      .eq("project_id", project).eq("device_id", device).single(),
     db.from("commissioning_sessions").select("run_id").eq("project_id", project)
       .eq("device_id", device).eq("active", true).limit(1),
   ]);
@@ -551,17 +564,10 @@ function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
   }
   return coefficients;
 }
+// No pulse while the machine is locked, stale or has a dark board: the same reasons the portal shows.
 function checkController(i: Inventory) {
-  if (
-    i.runtime.controller_state?.toLowerCase() !== "running" ||
-    Date.parse(i.runtime.state_fresh_until) <= Date.now() ||
-    Date.now() - Date.parse(i.executor.observed_at) > 180000 ||
-    !i.executor.local_api_reachable || i.executor.dry_run
-  ) {
-    throw new Outage(
-      "Waiting for a fresh, running " + i.machine.label + " controller.",
-    );
-  }
+  const readiness = autopairReadiness({ label: i.machine.label, runtime: i.runtime, executor: i.executor });
+  if (!readiness.ready) throw new Outage(readiness.reasons.join(" "));
 }
 function probes(i: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
   const used = new Set(
@@ -1782,6 +1788,7 @@ Deno.serve(async (req) => {
     if (!device) {
       // Nothing is registered for this project: calibration is simply not available here.
       if (action === "machine") return reply({ machine: null });
+      if (action === "readiness") return reply({ readiness: { ready: false, reasons: ["Calibration is not set up on this system yet."] } });
       if (action === "status" || action === "tick" || action === "record") return reply({ run: null });
       return reply({
         error: "Calibration is not set up on this system yet.",
@@ -1789,6 +1796,7 @@ Deno.serve(async (req) => {
     }
     const m = await machineFor(project, device);
     if (action === "machine") return reply({ machine: shownMachine(m) });
+    if (action === "readiness") return reply({ readiness: await readinessFor(m) });
     let r = await current(m);
     if (action === "graph") {
       if (!r || r.id !== body.id) return reply({error:"Calibration setup unavailable."},404);

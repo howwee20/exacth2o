@@ -1,4 +1,4 @@
-import { PairingRecord, parseRemapChanges, parseSettingsChanges, planRemap, planSettings } from './pairingTopology'
+import { PairingRecord, pairingSettingsErrors, parseRemapChanges, parseSettingsChanges, planRemap, planSettings } from './pairingTopology'
 
 // 100 pots: sensor i on valve 1000 + i, named Zone<z>-Pot<i>.
 const installation = (count = 100): PairingRecord[] => Array.from({ length: count }, (_, index) => ({
@@ -98,5 +98,26 @@ describe('atomic topology planning', () => {
     expect(stale.ok).toBe(false)
     expect(parseSettingsChanges([{ ...raw[1], WTCPercentLimit: 140 }]).ok).toBe(false)
     expect(parseSettingsChanges([{ ...raw[1], MeasurementInterval: 10 }]).ok).toBe(false)
+  })
+})
+
+describe('one pairing settings check for single and bulk changes', () => {
+  it('accepts the off target, 0-100 %, a 0 ms pulse (off) and leaves undefined fields alone', () => {
+    expect(pairingSettingsErrors({})).toEqual([])
+    expect(pairingSettingsErrors({ WTCPercentLimit: -999999, ValveOpenTime: 0, MeasurementInterval: 30_000 })).toEqual([])
+    expect(pairingSettingsErrors({ WTCPercentLimit: 0, ValveOpenTime: 120_000, MeasurementInterval: 3_600_000 })).toEqual([])
+    expect(pairingSettingsErrors({ WTCPercentLimit: 100 })).toEqual([])
+  })
+
+  it('refuses values the bulk change refuses', () => {
+    for (const bad of [
+      { WTCPercentLimit: 101 }, { WTCPercentLimit: -1 }, { WTCPercentLimit: null }, { WTCPercentLimit: '40' },
+      { ValveOpenTime: -1 }, { ValveOpenTime: 120_001 }, { ValveOpenTime: 1500.5 },
+      { MeasurementInterval: 0 }, { MeasurementInterval: 29_999 }, { MeasurementInterval: 3_600_001 },
+    ]) {
+      expect(pairingSettingsErrors(bad, 'Zone1-Pot1')).toHaveLength(1)
+      const full = { pairingName: 'Zone1-Pot1', sensorId: 1, valveId: 2, WTCPercentLimit: 40, ValveOpenTime: 1000, MeasurementInterval: 60_000, ...bad }
+      expect(parseSettingsChanges([full]).ok).toBe(false)
+    }
   })
 })

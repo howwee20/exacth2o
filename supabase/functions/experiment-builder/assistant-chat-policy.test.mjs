@@ -182,12 +182,23 @@ test("experiment readings preserve per-pot targets and trends", () => {
       { pairing_name: "Zone1-Pot16", calibrated_value: 28, device_recorded_at: "2026-07-24T13:00:00Z" },
     ],
     [{ pairing_name: "Zone1-Pot16", crop: "Maize", treatment: "Drought" }],
-    [{ name: "Zone1-Pot16", pot_number: 16, wtc_percent_limit: 10 }],
+    [{ name: "Zone1-Pot16", pot_number: 16, wtc_percent_limit: 10, valve_open_time_ms: 5_000, measurement_interval_ms: 600_000 }],
   );
   assert.equal(summary.pots_reporting, 1);
+  assert.equal(summary.pots[0].watering_enabled, true);
   assert.equal(summary.pots[0].target_vwc_percent, 10);
   assert.equal(summary.pots[0].change_vwc_percent, -3);
   assert.equal(summary.latest_observed_at, "2026-07-24T13:00:00Z");
+});
+
+test("experiment readings use the one watering rule: a 0 s opening is off whatever the target", () => {
+  const summary = aggregateExperimentReadings(
+    [{ pairing_name: "Zone1-Pot16", calibrated_value: 31, device_recorded_at: "2026-07-24T12:00:00Z" }],
+    [{ pairing_name: "Zone1-Pot16", watering_enabled: true }],
+    [{ name: "Zone1-Pot16", pot_number: 16, wtc_percent_limit: 40, valve_open_time_ms: 0, measurement_interval_ms: 600_000 }],
+  );
+  assert.equal(summary.pots[0].watering_enabled, false);
+  assert.equal(summary.pots[0].target_vwc_percent, null);
 });
 
 test("water-event evidence is explicitly bounded", () => {

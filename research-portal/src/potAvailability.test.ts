@@ -45,6 +45,18 @@ const autopair = (pot: number, experiments: readonly PortalExperiment[]) => {
 };
 
 describe("one availability rule for study setup and both AutoPair screens", () => {
+  it("counts pots a study holds, locked valves and unconfirmed valves apart from pots waiting for AutoPair", () => {
+    const pots = builderPots(catalog);
+    const inUse = [...pots.occupancy.keys()];
+    for (const pot of [...inUse, ...pots.locked, ...pots.unconfirmed]) expect(pots.unpaired.has(pot)).toBe(false);
+    for (const pot of pots.unpaired) expect(pots.available.get(pot)).toBeNull();
+    expect(pots.unpaired.has(13)).toBe(false);
+    expect(pots.unpaired.has(14)).toBe(true);
+    expect([...pots.unconfirmed].sort((a, b) => a - b)).toEqual([63, 87, 88, 89, 90]);
+    // Pan's pots are in use by a running study; they are never also "locked" or "unpaired".
+    for (const pot of panPots) expect(pots.locked.has(pot) || pots.unpaired.has(pot)).toBe(false);
+  });
+
   it("blocks Calibration Test pots 1-12 and Pan pots 65-76 in the New experiment picker, naming the study", () => {
     const pots = builderPots(catalog);
     for (const pot of calPots) {

@@ -11,7 +11,7 @@ import { ManualWaterPanel } from "../src/product/ManualWaterPanel";
 import { supabase } from "../src/supabase";
 import { FakeBackend, harnessIds } from "./fake-backend";
 import { clockSpeed } from "./virtual-clock";
-import {FIELD_MAP} from '../src/autocalibrate/fieldMap';
+import {RHEE_MAP as FIELD_MAP} from '../../supabase/functions/_shared/fixtures/rhee-routes.mjs';
 import "../src/styles.css";
 import "../src/product/product.css";
 
