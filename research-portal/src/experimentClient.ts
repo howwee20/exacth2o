@@ -1,10 +1,8 @@
 import { supabase } from "./supabase";
 import type {
-  ExperimentDraft,
-  ExperimentDraftResponse,
-  ExperimentDraftSource,
+  ExperimentDraft, ExperimentDraftSource,
   ExperimentLaunchResponse,
-  ExperimentPreflightResponse,
+  ExperimentPreflightResponse
 } from "./experimentSpec";
 import type {
   PortalExperiment,
@@ -177,19 +175,6 @@ export async function setExperimentRecording(projectId: string, experimentId: st
     requested_project_id: projectId, requested_experiment_id: experimentId, requested_action: action,
   });
   if (error) throw new Error(error.message);
-}
-
-export function draftExperiment(
-  projectId: string,
-  prompt: string,
-  currentDraft?: ExperimentDraft,
-) {
-  return invokeExperimentBuilder<ExperimentDraftResponse>({
-    action: currentDraft ? "revise" : "draft",
-    project_id: projectId,
-    prompt,
-    current_draft: currentDraft,
-  });
 }
 
 export type ExperimentLifecyclePreflight = {

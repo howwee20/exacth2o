@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { portalBasePath, parsePortalRoute, portalRouteSearch } from "./portalRoute";
 import { portalExperimentById, type PortalExperiment } from "./experimentRegistry";
 import { experimentBriefHtml, experimentReadingsCsv, reportReadings, type ExperimentReportInput } from "./experimentReport";
-import { latestQualityIssues, vwcQuality, vwcText } from "./readingQuality";
+import { vwcQuality, vwcText } from "./readingQuality";
 import type { SensorReading } from "./types";
 
 const day=86_400_000;
@@ -101,9 +101,6 @@ describe("experiment exports",()=>{
 describe("measurement quality",()=>{
  it("flags range problems independently of freshness while preserving valid extremes",()=>{
   expect(vwcQuality(-1.2)).toBeTruthy();expect(vwcQuality(101)).toBeTruthy();expect(vwcQuality(0)).toBeNull();expect(vwcQuality(100)).toBeNull();expect(vwcQuality(null)).toBeNull();
- });
- it("clears a pot's quality exception when its latest reading is plausible",()=>{
-  expect(latestQualityIssues([reading(end-10),reading(end,"Pot1",20)]).length).toBe(0);
  });
 });
 

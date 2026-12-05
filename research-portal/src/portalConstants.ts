@@ -13,7 +13,6 @@ export const supportPollMs = 2 * 60_000;
 export const incrementalCursorOverlapMs = 2 * 60_000;
 export const fullReconciliationEveryPolls = 72;
 export const healthChartWindowHours = 8;
-export const staleAfterMs = 15 * 60 * 1000;
 export const dayMs = 24 * 60 * 60 * 1000;
 export const wateringEventDedupeBucketMs = 60 * 1000;
 export const wateringHistoryMs = 7 * dayMs;

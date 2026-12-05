@@ -176,13 +176,3 @@ export function validateExperimentDraft(
 
   return issues;
 }
-
-export function experimentSlug(name: string) {
-  const base = name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 72);
-  return base || "experiment";
-}

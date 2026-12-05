@@ -46,12 +46,6 @@ export function healthAgeText(value: string | null | undefined) {
   return `${Math.floor(ageMinutesValue / 60)}h ${ageMinutesValue % 60}m ago`;
 }
 
-export function formatHealthDetailValue(value: number | null | undefined, unit = "") {
-  if (value == null || !Number.isFinite(value)) return "No value";
-  const rounded = Math.abs(value - Math.round(value)) < 0.001 ? String(Math.round(value)) : String(Number(value.toFixed(2)));
-  return unit ? `${rounded}${unit}` : rounded;
-}
-
 export function healthEventText(value: unknown) {
   if (typeof value === "string" && value.trim()) return value.trim();
   if (typeof value === "number" && Number.isFinite(value)) return String(value);

@@ -1,4 +1,4 @@
-import type { PairingRow, SensorReading, ValveEvent } from "./types";
+import type { PairingRow, SensorReading } from "./types";
 
 type Identity = { name: string; sensor_key?: string | null; valve_key?: string | null };
 
@@ -33,8 +33,4 @@ export function alignPairingHistory<T extends { pairing_name: string }>(
 
 export function readingsForPairings(readings: readonly SensorReading[], pairings: readonly PairingRow[]) {
   return alignPairingHistory(readings, pairings, "sensor_key");
-}
-
-export function valveEventsForPairings(events: readonly ValveEvent[], pairings: readonly PairingRow[]) {
-  return alignPairingHistory(events, pairings, "valve_key");
 }

@@ -47,10 +47,3 @@ export function pairingReport(rawHealth: unknown, atMs: number) {
   return { total: readings.rows.length, current: readings.rows.length - review.length, groups, groupMembers, nodes, review,
     latest: Number.isFinite(latest) ? new Date(latest).toISOString() : null };
 }
-
-export function throttleText(value: unknown) {
-  const report = healthRecord(value);
-  if (report.available === false) return "Unavailable on controller";
-  const flags = Array.isArray(report.flags) ? report.flags.filter(flag => typeof flag === "string") : [];
-  return flags.join(", ") || healthString(report.raw) || healthString(value) || "Not reported";
-}

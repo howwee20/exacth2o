@@ -100,66 +100,6 @@ export function middleEllipsis(value: string, maxLength = 22) {
   return `${value.slice(0, head)}…${value.slice(value.length - tail)}`;
 }
 
-export type HardwareSensor = {
-  identity: string;
-  sourceId: number | null;
-  label: string | null;
-  potNumber: number | null;
-  lastReadingAt: string | null;
-};
-
-export type HardwareValve = {
-  identity: string;
-  board: string | null;
-  channel: string | null;
-  sourceId: number | null;
-  label: string | null;
-  potNumber: number | null;
-};
-
-// Valve outputs are addressed as "<board address>:<channel>", e.g. "0x20:49".
-export function parseValveIdentity(valveKey: string) {
-  const match = valveKey.trim().match(/^(0x[0-9a-f]+)\s*:\s*(\S+)$/i);
-  return match ? { board: match[1].toLowerCase(), channel: match[2] } : { board: null, channel: null };
-}
-
-// Identity (what the hardware reports) is kept apart from the label a person typed.
-export function hardwareInventory(pairings: PairingRow[], readings: SensorReading[]) {
-  const lastReadingBySensor = new Map<string, string>();
-  for (const reading of readings) {
-    if (!reading.sensor_key) continue;
-    const previous = lastReadingBySensor.get(reading.sensor_key);
-    if (!previous || reading.device_recorded_at > previous) {
-      lastReadingBySensor.set(reading.sensor_key, reading.device_recorded_at);
-    }
-  }
-
-  const sensors = new Map<string, HardwareSensor>();
-  const valves = new Map<string, HardwareValve>();
-  for (const pairing of pairings) {
-    if (pairing.sensor_key && !sensors.has(pairing.sensor_key)) {
-      sensors.set(pairing.sensor_key, {
-        identity: pairing.sensor_key,
-        sourceId: Number.isFinite(pairing.source_sensor_id) ? pairing.source_sensor_id : null,
-        label: pairing.name || null,
-        potNumber: Number.isFinite(pairing.pot_number) ? pairing.pot_number : null,
-        lastReadingAt: lastReadingBySensor.get(pairing.sensor_key) ?? null,
-      });
-    }
-    if (pairing.valve_key && !valves.has(pairing.valve_key)) {
-      valves.set(pairing.valve_key, {
-        identity: pairing.valve_key,
-        ...parseValveIdentity(pairing.valve_key),
-        sourceId: Number.isFinite(pairing.source_valve_id) ? pairing.source_valve_id : null,
-        label: pairing.name || null,
-        potNumber: Number.isFinite(pairing.pot_number) ? pairing.pot_number : null,
-      });
-    }
-  }
-
-  return { sensors: Array.from(sensors.values()), valves: Array.from(valves.values()) };
-}
-
 export type HardwarePot = {
   name: string;
   potNumber: number | null;

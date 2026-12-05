@@ -92,15 +92,6 @@ export function defaultGrouping(factors: readonly ExperimentFactor[]): FactorKey
   return factors.length ? [factors[0].key] : [];
 }
 
-/** Parse a grouping from the URL (`group=treatment,crop` or `group=none`), keeping only real factors. */
-export function parseGrouping(value: string | null, factors: readonly ExperimentFactor[]): FactorKey[] {
-  if (value == null) return defaultGrouping(factors);
-  if (value === "none") return [];
-  const available = new Set(factors.map((factor) => factor.key));
-  const keys = value.split(",").map((part) => part.trim()).filter((part): part is FactorKey => available.has(part as FactorKey));
-  return keys.length ? Array.from(new Set(keys)) : defaultGrouping(factors);
-}
-
 export function groupingLabel(grouping: readonly FactorKey[]) {
   return grouping.length ? grouping.map((key) => factorLabels[key]).join(" × ") : "All pots";
 }
@@ -175,11 +166,6 @@ export function potGroups(
 export function potNumberFromPairingName(name: string) {
   const match = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i.exec(name.trim());
   return match ? Number(match[2]) : null;
-}
-
-export function zoneFromPairingName(name: string) {
-  const match = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i.exec(name.trim());
-  return match ? Number(match[1]) : null;
 }
 
 /** "Pot 17", "Pots 17–24", "Pots 3, 11 and 20", "Pots 1–4, 9 and 12". */

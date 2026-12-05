@@ -1,4 +1,3 @@
-import { type ReactNode } from "react";
 import { type HealthSelectedDetail } from "../portalTypes";
 
 export function HealthSelectedDetailDrawer({
@@ -45,32 +44,5 @@ export function HealthMiniFact({ label, value }: { label: string; value: string 
       <span>{label}</span>
       <strong>{value}</strong>
     </div>
-  );
-}
-
-export function HealthPanel({
-  title,
-  detail,
-  badge,
-  badgeTone = "ok",
-  children,
-}: {
-  title: string;
-  detail: string;
-  badge?: string;
-  badgeTone?: "ok" | "warning" | "bad" | "unknown";
-  children: ReactNode;
-}) {
-  return (
-    <section className="health-evidence-panel">
-      <div className="health-evidence-head">
-        <div>
-          <h2>{title}</h2>
-          <p>{detail}</p>
-        </div>
-        {badge ? <span className={`portal-status-pill is-${badgeTone}`}>{badge}</span> : null}
-      </div>
-      {children}
-    </section>
   );
 }

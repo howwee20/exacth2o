@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  booleanMarker,
   healthEvidenceValue,
   mergeReadings,
   mergeRollingExperimentReadings,
@@ -9,7 +8,7 @@ import {
   resolveEffectiveMode,
   rollingExperimentHistoryStart,
   sumKnownCounts,
-  visibleExperimentPairings,
+  visibleExperimentPairings
 } from "./portalData";
 import { withSupabaseTimeout } from "./supabaseTimeout";
 import {
@@ -176,13 +175,6 @@ describe("Supabase timeout", () => {
 });
 
 describe("compact health evidence", () => {
-  it("keeps missing boolean evidence out of healthy chart markers", () => {
-    expect(booleanMarker(null, 85, 0)).toBeNull();
-    expect(booleanMarker(undefined, 85, 0)).toBeNull();
-    expect(booleanMarker(false, 85, 0)).toBe(0);
-    expect(booleanMarker(true, 85, 0)).toBe(85);
-  });
-
   it("does not turn unknown stale or missing counts into zero", () => {
     expect(sumKnownCounts(0, 0)).toBe(0);
     expect(sumKnownCounts(2, 1)).toBe(3);

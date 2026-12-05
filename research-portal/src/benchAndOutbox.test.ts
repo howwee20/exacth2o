@@ -2,9 +2,7 @@ import { describe, expect, it } from "vitest";
 import { boardGroups, draftFromSchematic, layoutProblems, parseBenchLayout, recordedLayout, schematicLayout } from "./benchLayout";
 import {
   afterAttempt,
-  dueEntries,
-  draftKey,
-  inScope,
+  dueEntries, inScope,
   memoryStore,
   newNoteId,
   newOutboxEntry,
@@ -12,7 +10,7 @@ import {
   retryDelayMs,
   syncOutbox,
   type OutboxEntry,
-  type SendOutcome,
+  type SendOutcome
 } from "./noteOutbox";
 import type { PairingRow } from "./types";
 
@@ -143,18 +141,6 @@ describe("note outbox", () => {
     expect(retained.body).toBe(note.body);
     expect(retained.state).not.toBe("sent");
     expect(dueEntries([retained], Date.now() + 31_000)).toHaveLength(1);
-  });
-
-  it("keeps drafts distinct across accounts, projects, controllers, pots and corrections", () => {
-    const keys = [
-      draftKey("a", "p", "device1", "Zone1-Pot1"),
-      draftKey("b", "p", "device1", "Zone1-Pot1"),
-      draftKey("a", "other", "device1", "Zone1-Pot1"),
-      draftKey("a", "p", "device2", "Zone1-Pot1"),
-      draftKey("a", "p", "device1", "Zone1-Pot2"),
-      draftKey("a", "p", "device1", "Zone1-Pot1", "correction-id"),
-    ];
-    expect(new Set(keys).size).toBe(keys.length);
   });
 });
 

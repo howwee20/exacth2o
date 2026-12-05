@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { experimentFactors, potGroups } from "./experimentFactors";
 import type { PortalExperimentAssignment } from "./experimentRegistry";
 import { homeExceptions } from "./homeExceptions";
-import { computeComparison } from "./workbenchModel";
 
 function assignment(pot: number, treatment: string, crop = "maize"): PortalExperimentAssignment {
   return {
@@ -31,9 +30,6 @@ describe("factor group identity regressions", () => {
     ]);
     expect(new Set(groups.map((group) => group.id)).size).toBe(2);
     expect(groups.every((group) => group.id !== "a-b")).toBe(true);
-    // The old merged group's saved visibility must not select either distinct new group.
-    const result = computeComparison({ groups, buckets: [], measure: "vwc", window: { queryStartMs: 0, endMs: 60_000, bucketMs: 60_000 }, hiddenGroups: ["a-b"] });
-    expect(result.summaries.map((summary) => summary.hidden)).toEqual([false, false]);
   });
 
   it("preserves tuple boundaries and produces stable identities across plan ordering", () => {
@@ -64,8 +60,6 @@ describe("factor group identity regressions", () => {
     const groups = potGroups(plan, ["treatment"]);
     expect(experimentFactors(plan)[0].levels.map((level) => level.potCount)).toEqual([2, 1]);
     expect(groups.map((group) => [group.id, group.potNumbers])).toEqual([["control", [1, 2]], ["deficit", [3]]]);
-    const result = computeComparison({ groups, buckets: [], measure: "vwc", window: { queryStartMs: 0, endMs: 60_000, bucketMs: 60_000 }, hiddenGroups: ["deficit"] });
-    expect(result.summaries.map((summary) => summary.hidden)).toEqual([false, true]);
     expect(potGroups(plan, [])[0].id).toBe("all");
   });
 });

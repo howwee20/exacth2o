@@ -178,42 +178,10 @@ export function valveEventsForExperiment(events: ValveEvent[], experiment: Porta
   );
 }
 
-export function latestExperimentReading(readings: SensorReading[], experiment: PortalExperiment) {
-  return readingsForExperiment(readings, experiment).reduce<SensorReading | null>((latest, reading) => {
-    if (!latest) return reading;
-    return new Date(reading.device_recorded_at).getTime() > new Date(latest.device_recorded_at).getTime()
-      ? reading
-      : latest;
-  }, null);
-}
-
 export function isObservationOnlyExperiment(experiment: PortalExperiment) {
   return experiment.wateringState === "off" || experiment.mode === "observation";
 }
 
 export function isCalibrationExperiment(experiment: PortalExperiment) {
   return experiment.mode === "calibration";
-}
-
-export function experimentCardDescription(experiment: PortalExperiment, pairings: PairingRow[]) {
-  if (!isCalibrationExperiment(experiment) || pairings.length === 0) return experiment.shortDescription;
-
-  const wateringEnabled = pairings.filter((pairing) =>
-    pairing.valve_open_time_ms > 0 && pairing.wtc_percent_limit > -999_000
-  );
-  if (wateringEnabled.length === 0) return "Sensing only";
-
-  const first = wateringEnabled[0];
-  const sameConfiguration = wateringEnabled.length === pairings.length &&
-    wateringEnabled.every((pairing) =>
-      pairing.wtc_percent_limit === first.wtc_percent_limit &&
-      pairing.valve_open_time_ms === first.valve_open_time_ms &&
-      pairing.measurement_interval_ms === first.measurement_interval_ms
-    );
-
-  if (!sameConfiguration) return "Calibration active";
-
-  const seconds = first.valve_open_time_ms / 1000;
-  const minutes = first.measurement_interval_ms / 60_000;
-  return `${first.wtc_percent_limit}% target · ${seconds} s / ${minutes} min`;
 }

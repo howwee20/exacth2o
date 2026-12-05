@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   walkerFreshness,
   isWalkerAccessDenied,
-  toggleWalkerSensorSelection,
   walkerSensorsByBoard,
   type WalkerLiveSensor,
 } from "./walkerObservation";
@@ -38,15 +37,6 @@ describe("Walker live observation helpers", () => {
       ["D30GQN2F", 1],
       ["D30GQN2S", 2],
     ]);
-  });
-
-  it("isolates a sensor from All and then builds a subset", () => {
-    const allIds = [746, 747, 748];
-    const isolated = toggleWalkerSensorSelection(new Set(allIds), 747, allIds);
-    expect([...isolated]).toEqual([747]);
-    const subset = toggleWalkerSensorSelection(isolated, 748, allIds);
-    expect([...subset]).toEqual([747, 748]);
-    expect(toggleWalkerSensorSelection(subset, 747, allIds).has(747)).toBe(false);
   });
 });
 

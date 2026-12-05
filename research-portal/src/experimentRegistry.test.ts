@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  activeExperimentPotOccupancy,
-  experimentCardDescription,
-  isCalibrationExperiment,
+  activeExperimentPotOccupancy, isCalibrationExperiment,
   deduplicateExperimentCatalog,
   portalExperimentById,
   readingsForExperiment,
   pairingsForExperiment,
-  type PortalExperiment,
+  type PortalExperiment
 } from "./experimentRegistry";
 import { experimentDraftFromPortalExperiment } from "./experimentSpec";
 import { resolvePot } from "./potIdentity";
@@ -117,14 +115,6 @@ describe("experiment registry", () => {
     expect(pairingsForExperiment([renamedPairing], oldExperiment)[0]).toMatchObject({ name: "Zone2-Pot41", zone: 2 });
     expect(resolvePot("Zone2-Pot41", [renamedPairing], [oldExperiment, renamed], { preferExperimentId: "calibration" })?.pairing.name).toBe("Zone3-Pot41");
     expect(readingsForExperiment([before, atStart], history)).toEqual([before]);
-  });
-
-  it("reports the live SWC settings and changes automatically to sensing-only", () => {
-    const activeCalibration = { ...calibration, wateringState: "controller_managed" as const };
-    expect(experimentCardDescription(activeCalibration, [pairing()])).toBe("100% target · 10 s / 10 min");
-    expect(experimentCardDescription(activeCalibration, [
-      pairing({ wtc_percent_limit: -999_999, valve_open_time_ms: 0 }),
-    ])).toBe("Sensing only");
   });
 
   it("hydrates edit drafts from the immutable current revision", () => {

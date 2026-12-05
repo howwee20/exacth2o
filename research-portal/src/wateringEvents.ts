@@ -1,5 +1,5 @@
 import { healthEventText, healthFirstEventText, healthNumber, healthString, healthTimestampMs } from "./healthValues";
-import { dayMs, maxValveEventRows, wateringEventDedupeBucketMs, wateringHistoryMs } from "./portalConstants";
+import { maxValveEventRows, wateringEventDedupeBucketMs, wateringHistoryMs } from "./portalConstants";
 import { isIgnoredDiagnosticValveEvent } from "./portalData";
 import { treatmentForPairing } from "./portalPresentation";
 import type { PortalExperiment } from "./experimentRegistry";
@@ -309,25 +309,6 @@ export function mergeValveEventRows(current: ValveEvent[], incoming: ValveEvent[
   return Array.from(byEvent.values())
     .sort((left, right) => valveEventTimestampMs(right) - valveEventTimestampMs(left))
     .slice(0, maxValveEventRows);
-}
-
-export function wateringEventsLastDay(events: HealthWateringEvent[]) {
-  const since = Date.now() - dayMs;
-  return events.filter((event) => {
-    const time = healthTimestampMs(event.t);
-    return time != null && time >= since;
-  });
-}
-
-export function recentWateringEvents(events: HealthWateringEvent[], hours: number, maxFallback = 40) {
-  if (!events.length) return [];
-  const last = healthTimestampMs(events[events.length - 1]?.t);
-  if (last == null) return events.slice(-maxFallback);
-  const recent = events.filter((event) => {
-    const time = healthTimestampMs(event.t);
-    return time != null && time >= last - hours * 60 * 60 * 1000;
-  });
-  return recent.length ? recent : events.slice(-maxFallback);
 }
 
 export function wateringEventLabel(event: HealthWateringEvent) {

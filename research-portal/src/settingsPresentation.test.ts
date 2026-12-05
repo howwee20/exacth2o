@@ -4,14 +4,10 @@ import {
   controllerPillText,
   controllerPresence,
   overviewNextAction,
-  sinceText,
-  hardwareInventory,
-  hardwarePots,
-  middleEllipsis,
-  parseValveIdentity,
-  relativeAgeText,
+  sinceText, hardwarePots,
+  middleEllipsis, relativeAgeText,
   sensorsReportingText,
-  settingsNavItemsFor,
+  settingsNavItemsFor
 } from "./settingsPresentation";
 import type { PairingRow, SensorReading } from "./types";
 
@@ -98,30 +94,6 @@ describe("researcher-facing formatting", () => {
 });
 
 describe("hardware inventory", () => {
-  it("parses board address and channel from a valve identity", () => {
-    expect(parseValveIdentity("0x20:49")).toEqual({ board: "0x20", channel: "49" });
-    expect(parseValveIdentity("valve-41")).toEqual({ board: null, channel: null });
-  });
-
-  it("keeps discovered identity separate from the typed label", () => {
-    const readings = [
-      { sensor_key: "D30GQN2E:y", device_recorded_at: "2026-09-19T15:00:00.000Z" },
-      { sensor_key: "D30GQN2E:y", device_recorded_at: "2026-09-19T16:00:00.000Z" },
-    ] as SensorReading[];
-    const inventory = hardwareInventory(
-      [pairing({}), pairing({ id: 2, name: "Zone2-Pot42", pot_number: 42, sensor_key: "D30GQN2E:z", valve_key: "0x20:50" })],
-      readings,
-    );
-    expect(inventory.sensors).toHaveLength(2);
-    expect(inventory.sensors[0]).toMatchObject({
-      identity: "D30GQN2E:y",
-      label: "Zone2-Pot41",
-      lastReadingAt: "2026-09-19T16:00:00.000Z",
-    });
-    expect(inventory.sensors[1].lastReadingAt).toBeNull();
-    expect(inventory.valves[1]).toMatchObject({ identity: "0x20:50", board: "0x20", channel: "50" });
-  });
-
   it("lists each pot once with its sensor, valve and newest reading, in pot order", () => {
     const readings = [
       { sensor_key: "D30GQN2E:y", device_recorded_at: "2026-09-19T15:00:00.000Z" },

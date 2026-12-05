@@ -26,17 +26,3 @@ export function recordedOnly<T extends { device_recorded_at: string }>(readings:
   if (!recording.recordingStoppedAt && !recording.recordingPauses?.length) return readings as T[];
   return readings.filter(reading => { const ms = Date.parse(reading.device_recorded_at); return !Number.isFinite(ms) || isRecordedAt(ms, recording); });
 }
-
-const stamp = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-/** One short line for the page while recording is paused or stopped, or nothing while it is recording. */
-export function recordingLine(recording: Recording) {
-  if (recording.recordingState === "paused") {
-    const since = time((recording.recordingPauses ?? []).filter(pause => !pause.to).at(-1)?.from);
-    return `Recording paused${since != null ? ` since ${stamp.format(since)}` : ""} · watering unchanged`;
-  }
-  if (recording.recordingState === "stopped") {
-    const at = time(recording.recordingStoppedAt);
-    return `Recording stopped${at != null ? ` ${stamp.format(at)}` : ""} · watering unchanged`;
-  }
-  return null;
-}

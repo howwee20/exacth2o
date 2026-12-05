@@ -42,15 +42,6 @@ export function subscribeNoteSession(onChange: (userId: string | null) => void) 
   return () => data.subscription.unsubscribe();
 }
 
-export function subscribePotNotes(scope: { userId: string; projectId: string; deviceId: string; pairingName: string }, onChange: () => void) {
-  const channel = supabase.channel(`pot-notes:${JSON.stringify(scope)}`)
-    .on("postgres_changes", { event: "INSERT", schema: "public", table: "portal_pot_notes", filter: `project_id=eq.${scope.projectId}` }, (event) => {
-      if (event.new.device_id === scope.deviceId && event.new.pairing_name === scope.pairingName) onChange();
-    })
-    .subscribe((status) => { if (status === "SUBSCRIBED") onChange(); });
-  return () => { void supabase.removeChannel(channel); };
-}
-
 /** Notes for the project's controller, newest first; optionally for one pot or a time range. */
 export async function loadPotNotes(
   projectId: string,

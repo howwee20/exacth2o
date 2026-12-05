@@ -406,12 +406,6 @@ export type HealthChartWindow = {
   maxOffset: number;
 };
 
-export type HealthChartSeries = {
-  label: string;
-  tone: "primary" | "secondary" | "warning" | "danger";
-  points: HealthChartPoint[];
-};
-
 export type HealthSelectedDetail = {
   title: string;
   rows: Array<{ label: string; value: string }>;

@@ -71,11 +71,6 @@ export function formatHealthInteger(value?: number | null) {
   return Math.trunc(value).toLocaleString();
 }
 
-export function formatHealthBoolean(value?: boolean | null, trueLabel = "Yes", falseLabel = "No") {
-  if (value == null) return "Not synced";
-  return value ? trueLabel : falseLabel;
-}
-
 export function healthSnapshotTimestamp(snapshot: DeviceHealthSnapshot) {
   const timestamp = snapshot.captured_at ?? snapshot.created_at;
   const value = new Date(timestamp).getTime();

@@ -246,10 +246,3 @@ export function formatMeasurementTime(
     timeZone: options.timeZone,
   }).format(ms);
 }
-
-/** "Checked 3:24 PM" — when the portal last asked for data, distinct from measurement time. */
-export function formatCheckedAt(value: string | number | null | undefined, timeZone?: string) {
-  const ms = parseTimestampMs(value);
-  if (ms == null) return null;
-  return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit", timeZone }).format(ms);
-}

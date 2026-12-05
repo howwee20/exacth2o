@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRecordedAt, recordedOnly, recordingLine } from "./recording";
+import { isRecordedAt, recordedOnly } from "./recording";
 
 const at = (clock: string) => ({ device_recorded_at: `2026-12-02T${clock}:00Z` });
 describe("an experiment's record", () => {
@@ -17,10 +17,5 @@ describe("an experiment's record", () => {
     expect(isRecordedAt(Date.parse("2026-12-02T03:00:00Z"), { recordingState: "paused", recordingPauses: [{ from: "2026-12-02T02:00:00Z" }] })).toBe(false);
     expect(isRecordedAt(Date.parse("2026-12-02T03:00:00Z"), { recordingState: "stopped", recordingStoppedAt: "2026-12-02T02:00:00Z" })).toBe(false);
     expect(isRecordedAt(Date.parse("2026-12-02T01:00:00Z"), { recordingState: "stopped", recordingStoppedAt: "2026-12-02T02:00:00Z" })).toBe(true);
-  });
-  it("says so in one line and never mentions a change to watering", () => {
-    expect(recordingLine({ recordingState: "recording" })).toBeNull();
-    expect(recordingLine({ recordingState: "paused", recordingPauses: [{ from: "2026-12-02T02:00:00Z" }] })).toMatch(/^Recording paused since .* · watering unchanged$/);
-    expect(recordingLine({ recordingState: "stopped", recordingStoppedAt: "2026-12-02T02:00:00Z" })).toMatch(/^Recording stopped .* · watering unchanged$/);
   });
 });

@@ -254,29 +254,3 @@ export function newNoteId() {
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-
-// ---------------------------------------------------------------- drafts
-
-const draftPrefix = "exacth2o.portal.noteDraft.v2";
-
-export function draftKey(userId: string, projectId: string, deviceId: string, pairingName: string, supersedesId: string | null = null) {
-  return `${draftPrefix}:${JSON.stringify([userId, projectId, deviceId, pairingName, supersedesId])}`;
-}
-
-export function loadDraft(key: string): { body: string; tags: string[] } | null {
-  try {
-    const parsed = JSON.parse(window.localStorage.getItem(key) ?? "null");
-    return parsed && typeof parsed.body === "string" ? { body: parsed.body, tags: Array.isArray(parsed.tags) ? parsed.tags : [] } : null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveDraft(key: string, draft: { body: string; tags: string[] }) {
-  try {
-    if (!draft.body.trim() && !draft.tags.length) window.localStorage.removeItem(key);
-    else window.localStorage.setItem(key, JSON.stringify(draft));
-  } catch {
-    // Storage full or blocked: the text stays in the form.
-  }
-}

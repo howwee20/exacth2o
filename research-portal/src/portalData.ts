@@ -239,15 +239,6 @@ export function mergeRollingExperimentReadings(
   return end === merged.length ? merged : merged.slice(0, end);
 }
 
-export function booleanMarker(
-  value: unknown,
-  trueValue = 1,
-  falseValue = 0,
-): number | null {
-  if (typeof value !== "boolean") return null;
-  return value ? trueValue : falseValue;
-}
-
 export function sumKnownCounts(
   ...values: Array<number | null | undefined>
 ): number | null {

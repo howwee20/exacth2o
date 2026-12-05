@@ -105,18 +105,6 @@ export function walkerSensorsByBoard(sensors: WalkerLiveSensor[]) {
   );
 }
 
-export function toggleWalkerSensorSelection(
-  selectedIds: ReadonlySet<number>,
-  sensorId: number,
-  allSensorIds: readonly number[],
-) {
-  if (selectedIds.size === allSensorIds.length) return new Set([sensorId]);
-  const next = new Set(selectedIds);
-  if (next.has(sensorId)) next.delete(sensorId);
-  else next.add(sensorId);
-  return next;
-}
-
 const serverFreshnessState: Record<WalkerLiveFreshness, FreshnessState> = {
   live: "current",
   delayed: "delayed",

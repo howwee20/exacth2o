@@ -5,27 +5,6 @@ import { healthEvidenceValue, sumKnownCounts } from "../portalData";
 import { runtimeStateIsFresh } from "../portalFormat";
 import { type DeviceHealthSnapshot, type DeviceRuntimeState, type HealthChartPoint, type HealthChartWindow, type HealthHistoryRecord } from "../portalTypes";
 
-export function healthDurationText(secondsValue: unknown) {
-  const seconds = healthNumber(secondsValue);
-  if (seconds == null) return "--";
-  const rounded = Math.max(0, Math.round(seconds));
-  const hours = Math.floor(rounded / 3600);
-  const minutes = Math.floor((rounded % 3600) / 60);
-  if (hours) return `uptime ${hours}h ${minutes}m`;
-  if (minutes) return `uptime ${minutes}m`;
-  return `uptime ${rounded}s`;
-}
-
-export function healthCompactDuration(msValue: number | null) {
-  if (msValue == null || !Number.isFinite(msValue)) return "--";
-  const seconds = Math.max(0, Math.round(msValue / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours) return `${hours}h ${minutes}m`;
-  if (minutes) return `${minutes}m`;
-  return `${seconds}s`;
-}
-
 export function healthHistoryRecords(
   snapshot: DeviceHealthSnapshot | null,
   snapshots: DeviceHealthSnapshot[] = [],

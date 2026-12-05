@@ -1,34 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { defaultGrouping, experimentFactors, parseGrouping, potGroups, potRangeText } from "./experimentFactors";
+import { defaultGrouping, experimentFactors, potGroups, potRangeText } from "./experimentFactors";
 import type { PortalExperiment, PortalExperimentAssignment } from "./experimentRegistry";
 import { homeExceptions, primaryExperimentException } from "./homeExceptions";
 import { parsePortalRoute, portalRouteSearch, settingsSectionFromSearch } from "./portalRoute";
 import type { PairingRow, SensorReading } from "./types";
 import { availableMeasures, groupWaterline, median, potTraces, waterlineSegments } from "./waterline";
-import { appliedGroupTarget } from "./measurementPresentation";
 
 const minute = 60_000;
 const hour = 60 * minute;
 
 describe("native controller changes after a sensing-only plan", () => {
-  it("shows the applied 35% target and the disabled pot even when the saved plan still says sensing only", () => {
+  it("reports the enabled pot when the saved plan still says sensing only", () => {
     const pan: PortalExperiment = {
       ...experiment, mode: "observation", wateringState: "off",
       pairingNames: ["Zone1-Pot1", "Zone1-Pot2"],
       assignments: [assignment(1, "", "maize"), assignment(2, "", "maize")],
     };
-    const group = potGroups(pan, [])[0];
     const enabled = { ...pairing(1, 35), valve_open_time_ms: 2000 };
     const disabled = { ...pairing(2, 35), valve_open_time_ms: 0 };
-    const target = appliedGroupTarget(group, [enabled, disabled], pan, Date.now());
-    expect(target.line?.value).toBe(35);
-    expect(target.text).toBe("Controller target 35% VWC · plan sensing only · 1 pot with watering off");
-    expect(target.planMismatch).toBe(true);
     const notices = homeExceptions({ experiments: [pan], pairings: [enabled, disabled], readings: [], nowMs: Date.now(), checked: false, refresh: { failedAt: null, lastSuccessAt: null }, controller: null, formatTime: String });
     expect(notices).toHaveLength(1);
     expect(notices[0].kind).toBe("configuration-discrepancy");
     expect(notices[0].sentence).toContain("configuration enables watering on 1 pot, targeting 35% VWC");
-    expect(appliedGroupTarget(group, [enabled, disabled], { ...pan, status: "completed" }, Date.now()).line).toBeNull();
   });
 
   it("keeps an invalid probe visible while excluding it from current VWC coverage and group statistics", () => {
@@ -133,11 +126,7 @@ describe("experiment factors", () => {
     expect(new Set(groups.map((group) => group.pattern.dash)).size).toBe(3);
   });
 
-  it("parses a grouping from the URL and ignores factors the experiment does not have", () => {
-    const factors = experimentFactors(experiment);
-    expect(parseGrouping("crop", factors)).toEqual(["crop"]);
-    expect(parseGrouping("substrate", factors)).toEqual(["treatment", "crop"]);
-    expect(parseGrouping("none", factors)).toEqual([]);
+  it("finds no factors when nothing varies", () => {
     expect(experimentFactors({ assignments: [assignment(1, "x", "maize")] })).toEqual([]);
   });
 

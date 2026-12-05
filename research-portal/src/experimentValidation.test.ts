@@ -2,9 +2,8 @@ import { describe, expect, it } from "vitest";
 import { assignmentForMode, commonAssignmentValue } from "./experimentSetup";
 import { manualExperimentDraft } from "./experimentSpec";
 import {
-  experimentSlug,
   normalizeExperimentDraft,
-  validateExperimentDraft,
+  validateExperimentDraft
 } from "./experimentValidation";
 import type { PairingRow } from "./types";
 
@@ -96,10 +95,6 @@ describe("experiment validation", () => {
     ]);
   });
 
-  it("creates stable slugs", () => {
-    expect(experimentSlug(" Matt's Calibration #3 ")).toBe("matt-s-calibration-3");
-  });
-
   it("does not treat a future date as scheduled execution", () => {
     const draft = manualExperimentDraft(inventory, ["Zone1-Pot15"]);
     draft.name = "Future trial";
@@ -110,7 +105,6 @@ describe("experiment validation", () => {
     );
   });
 });
-
 
 describe("experiment setup", () => {
   it("keeps newly selected and duplicated observation pots off", () => {
