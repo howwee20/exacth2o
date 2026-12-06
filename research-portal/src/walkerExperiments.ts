@@ -1,6 +1,6 @@
 import type { PortalExperiment } from "./experimentRegistry";
 import { emptyExperimentDraft, type ExperimentDraft, type ExperimentDraftAssignment } from "./experimentSpec";
-import type { PairingRow } from "./types";
+import type { PairingRow, SensorReading } from "./types";
 import type { WalkerLiveSensor } from "./walkerObservation";
 import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
 import { isRecordedAt, type Recording } from "./recording";
@@ -9,11 +9,12 @@ export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "se
 type StudyAssignment = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent"> & { sensor_id: number };
 export type WalkerPlan = {mode: "observation" | "calibration"; description: string; bench_calibration_name?: string; assignments: StudyAssignment[]};
 
+export type WalkerFieldSample = {at:string; raw:number; vwc:number; temperature:number|null; ec:number|null};
 export type WalkerPortalExperiment = {
   created_by?: string;
   plan?: WalkerPlan | null;
   plan_version?: number;
-  walker_study_probe_matches?: { source_sensor_id: number; pot_number: number; opened_at: string; closed_at: string; first_observed_at: string }[];
+  walker_study_probe_matches?: { source_sensor_id: number; pot_number: number; opened_at: string; closed_at: string; first_observed_at: string; field_samples?: WalkerFieldSample[] }[];
   pending_pot_numbers?: number[];
   continues_study_id?: string | null;
   id: string;
@@ -31,6 +32,18 @@ export type WalkerPortalExperiment = {
   recording_stopped_at?: string | null;
 };
 
+/** Independent measurements returned by the controller during an accepted physical test. */
+export function walkerFieldReadings(study:WalkerPortalExperiment, pairings:readonly PairingRow[]): SensorReading[] {
+  const byId=new Map(pairings.map(p=>[p.source_sensor_id,p]));
+  return (study.walker_study_probe_matches??[]).flatMap(m=>{
+    const p=byId.get(m.source_sensor_id); if(!p) return [];
+    return (m.field_samples??[]).filter(s=>Number.isFinite(s.raw)&&Number.isFinite(s.vwc)&&Date.parse(s.at)>=Date.parse(m.opened_at)).map(s=>({
+      id:-(Date.parse(s.at)*1024 + (m.source_sensor_id%1024)),event_id:"walker-field:"+p.sensor_key+":"+s.at,pairing_name:p.name,
+      sensor_key:p.sensor_key, raw_value:s.raw,calibrated_value:s.vwc,temperature:s.temperature,electrical_conductivity:s.ec,
+      device_recorded_at:s.at,server_received_at:s.at
+    }));
+  });
+}
 /** A Walker study's record-keeping in the shape the shared recording rules read. */
 export function walkerRecording(study: WalkerPortalExperiment): Recording {
   return { recordingState: study.recording_state ?? "recording", recordingPauses: study.recording_pauses ?? [], recordingStoppedAt: study.recording_stopped_at ?? null };
@@ -59,6 +72,15 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
     points: item.points.filter(point => kept(point.at) && afterMatch(item.source_sensor_id, point.at)),
   }));
   const recorded = new Map(series.map(item => [item.source_sensor_id, item.points]));
+  for(const item of series){
+    const samples=matched.get(item.source_sensor_id)?.field_samples??[];
+    const points=new Map(item.points.map(p=>[Date.parse(p.at),p]));
+    for(const s of samples) if(kept(s.at)&&afterMatch(item.source_sensor_id,s.at)&&Date.parse(s.at)<=Date.parse(snapshot.range_end)&&Number.isFinite(s.vwc)&&Number.isFinite(s.raw)) {
+      points.set(Date.parse(s.at),{at:s.at,minimum:s.vwc,maximum:s.vwc,average:s.vwc,raw:s.raw,sample_count:1});
+    }
+    item.points=[...points.values()].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+    recorded.set(item.source_sensor_id,item.points);
+  }
   const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(source => {
     const m = matched.get(source.source_sensor_id);
     const sensor = m ? {...source, position_number: m.pot_number, display_label: "Pot " + m.pot_number} : source;
@@ -71,11 +93,14 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
           points.push({at:sensor.latest_reading_at, minimum:v, maximum:v, average:v, sample_count:1});
         }
       }
-      return sensor;
+      const points = recorded.get(sensor.source_sensor_id);
+      points?.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));
+      const newest = points?.at(-1);
+      return m && newest && Date.parse(newest.at)>Date.parse(sensor.latest_reading_at) ? {...sensor,latest_reading_at:newest.at,latest_calibrated_value:newest.average} : sensor;
     }
     // The sensor's newest reading is outside the study's record (paused, stopped or completed):
     // the study's own newest reading stands, so a paused study never shows a live time as its own.
-    const last = sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start ? recorded.get(sensor.source_sensor_id)?.at(-1) : undefined;
+    const last = m || (sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start) ? recorded.get(sensor.source_sensor_id)?.at(-1) : undefined;
     return last ? { ...sensor, latest_reading_at: last.at, latest_calibrated_value: last.average }
       : { ...sensor, latest_reading_at: null, latest_calibrated_value: null, live_point_count: 0 };
   });

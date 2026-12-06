@@ -8,7 +8,7 @@ import type { PotMatch } from "../potIdentity";
 import { recordedOnly } from "../recording";
 import type { PairingRow, SensorReading } from "../types";
 import { scheduleVisiblePolling } from "../visiblePolling";
-import { walkerRecording, type WalkerPortalExperiment } from "../walkerExperiments";
+import { walkerFieldReadings, walkerRecording, type WalkerPortalExperiment } from "../walkerExperiments";
 import { walkerDeviceId, walkerProjectId } from "../walkerObservation";
 import { walkerSystemName } from "./walkerStudyData";
 
@@ -34,13 +34,13 @@ export function WalkerPotInspector({ study, experiment, pairing, nowMs, onClose 
       const to = completed && Number.isFinite(endMs) ? endMs : now;
       try {
         const { readings } = await loadExportReadings({ walkerArchive: true, projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: [pairing.name], startMs: from, endMs: to, signal: controller.signal });
-        if (active) { setLoaded({ name: pairing.name, readings: study ? recordedOnly(readings, walkerRecording(study)) : readings }); setError(false); }
+        if (active) { setLoaded({ name: pairing.name, readings: study ? recordedOnly([...readings,...walkerFieldReadings(study,[pairing]).filter(r=>Date.parse(r.device_recorded_at)>=from && Date.parse(r.device_recorded_at)<=to)], walkerRecording(study)).sort((a,b)=>Date.parse(a.device_recorded_at)-Date.parse(b.device_recorded_at)) : readings }); setError(false); }
       } catch { if (active) setError(true); }
     };
     void load();
     const stop = completed ? () => {} : scheduleVisiblePolling(load, 60_000);
     return () => { active = false; controller.abort(); stop(); };
-  }, [pairing.name, study, completed, startMs, endMs]);
+  }, [pairing, study, completed, startMs, endMs]);
   const assignment = experiment?.assignments?.find(item => item.pairing_name === pairing.name) ?? null;
   const match = useMemo<PotMatch>(() => ({ pairing, experiments: experiment ? [experiment] : [], current: experiment, assignment }), [pairing, experiment, assignment]);
   const reference = assignment?.target_vwc_percent != null ? ` · reference ${assignment.target_vwc_percent}% VWC` : "";

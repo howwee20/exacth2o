@@ -301,3 +301,13 @@ test('study lists a physical pot without claiming an unidentified reading',async
  await expect(section.getByText('Awaiting probe ID · no moisture reading')).toBeVisible();
  await expect(section.getByText('Pot 52',{exact:true})).toBeVisible();
 });
+test('physical match feeds its new study pot and leaves the old slot pending',async({page})=>{
+ const opened=new Date(Date.now()-180_000).toISOString(),closed=new Date(Date.parse(opened)+7000).toISOString(),seen=new Date(Date.parse(opened)+42_000).toISOString();
+ await open(page,{study:{sensor_ids:[2,3,4],pending_pot_numbers:[52],walker_study_probe_matches:[{pot_number:51,source_sensor_id:2,opened_at:opened,closed_at:closed,first_observed_at:seen}]}});
+ await page.goto(`/portal?view=walker&study=${studyId}`);
+ const panel=page.getByRole('region',{name:'Study pot roster'});
+ await expect(panel.getByText(/First rise observed 42 s/)).toBeVisible();
+ await expect(panel.getByRole('listitem').filter({hasText:'Pot 51'})).toContainText('D30GQN2S:2 · 20.00% VWC');
+ await expect(panel.getByRole('listitem').filter({hasText:'Pot 52'})).toContainText('Awaiting probe ID');
+ await expect(page.getByRole('link',{name:'Inspect Pot 51'})).toBeVisible();
+});

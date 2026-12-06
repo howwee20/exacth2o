@@ -10,11 +10,12 @@ import { recordedOnly } from "../recording";
 import { countText } from "../countText";
 export { minuteInputEnd } from "./exportWindow";
 
-export function ExperimentExport({walkerArchive, readingFloors, experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, controllerUnavailable, onClose}: {
+export function ExperimentExport({walkerArchive, readingFloors, supplementalReadings, experiment, pairings, readings, projectId, deviceId, nowMs, loadedWindowMs, initialNames, initialWindow, loadPlanRecord, controllerUnavailable, onClose}: {
   experiment: PortalExperiment; pairings: readonly PairingRow[]; readings: readonly SensorReading[]; projectId: string; deviceId: string;
   /** Walker's old recording pages only; see loadExportReadings. */
   walkerArchive?: boolean;
   readingFloors?: ReadonlyMap<string, number>;
+  supplementalReadings?: readonly SensorReading[];
   loadPlanRecord?: () => Promise<RecordItem[]>;
   /** Set for a system that reports no controller watering state: the export says unavailable instead of "Off". */
   controllerUnavailable?: boolean;
@@ -80,7 +81,8 @@ export function ExperimentExport({walkerArchive, readingFloors, experiment, pair
         const measurements = await loadExportReadings({walkerArchive,projectId,deviceId,pairingNames:scope.pairingNames,startMs:queryStartMs,endMs,signal:cancel.signal,onProgress:(count)=>{if(active)setProgress(count);}});
         if (!active) return;
         // The export is the experiment's record: nothing from while its recording was paused or after it stopped.
-        setExportReadings(recordedOnly(measurements.readings, experiment).filter(r=>Date.parse(r.device_recorded_at)>=(readingFloors?.get(r.pairing_name) ?? -Infinity)));
+        const extra=supplementalReadings?.filter(r=>scope.pairingNames.includes(r.pairing_name)&&Date.parse(r.device_recorded_at)>=(queryStartMs??-Infinity)&&Date.parse(r.device_recorded_at)<=endMs)??[];
+        setExportReadings(recordedOnly([...measurements.readings,...extra], experiment).filter(r=>Date.parse(r.device_recorded_at)>=(readingFloors?.get(r.pairing_name) ?? -Infinity)));
         if (queryStartMs === null && measurements.readings.length) {
           recordStart = measurements.readings.reduce((at,row)=>Math.min(at,Date.parse(row.device_recorded_at)),endMs);
           setFirstReadingAt(recordStart);
@@ -106,7 +108,7 @@ export function ExperimentExport({walkerArchive, readingFloors, experiment, pair
       if (active) {setProblems(warnings);setLoading(false);}
     })();
     return () => { active = false; cancel.abort(); };
-  }, [walkerArchive, readingFloors, loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
+  }, [walkerArchive, supplementalReadings, readingFloors, loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
   const input: ExperimentReportInput = useMemo(() => ({experiment:exportExperiment,currentExperiment:selectedExperiment,pairings,readings:exportReadings,events,problems,startMs,endMs,generatedAt:anchor,preserveRecordedLabels:true,controllerUnavailable,source:document.documentElement.dataset.portalMode === "demo" ? "demo data" : ""}),[anchor,endMs,events,selectedExperiment,exportExperiment,pairings,problems,exportReadings,startMs,controllerUnavailable]);
   const prepared = useMemo(() => reportReadings(input), [input]);
   const html = useMemo(() => experimentBriefHtml(input, prepared), [input, prepared]);

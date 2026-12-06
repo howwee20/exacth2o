@@ -54,7 +54,7 @@ export function walkerChartSeries(snapshot: WalkerLiveSnapshot): ChartSeries[] {
         event_id: `walker-live-chart:${sensor.source_sensor_id}:${point.at}`,
         pairing_name: sensor.source_pairing_name,
         sensor_key: sensor.sensor_key,
-        raw_value: point.average,
+        raw_value: point.raw ?? point.average,
         calibrated_value: point.average,
         temperature: null,
         electrical_conductivity: null,

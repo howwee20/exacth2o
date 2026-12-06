@@ -4,7 +4,7 @@ import { ExperimentExport } from "../product/ExperimentExport";
 import type { RecordItem } from "../recordModel";
 import type { PairingRow, SensorReading } from "../types";
 import { loadWalkerHistory } from "../walkerExperimentClient";
-import type { WalkerPortalExperiment } from "../walkerExperiments";
+import { walkerFieldReadings, type WalkerPortalExperiment } from "../walkerExperiments";
 import { walkerDeviceId, walkerProjectId } from "../walkerObservation";
 import { walkerRecordItems } from "./walkerStudyData";
 
@@ -21,8 +21,9 @@ export function WalkerExport({ study, report, inventory, nowMs, initialNames, in
     const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
     return p?[[p.name,Date.parse(m.opened_at)] as const]:[];
   })),[study,inventory]);
+  const fieldReadings=useMemo(()=>walkerFieldReadings(study,inventory),[study,inventory]);
   // Walker reports no controller watering state, so the export says unavailable rather than "Off".
   return <ExperimentExport experiment={report} pairings={inventory} loadPlanRecord={loadPlanRecord} readings={noReadings} controllerUnavailable
-    walkerArchive readingFloors={readingFloors} projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
+    walkerArchive supplementalReadings={fieldReadings} readingFloors={readingFloors} projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
     initialNames={initialNames} initialWindow={initialWindow} onClose={onClose} />;
 }

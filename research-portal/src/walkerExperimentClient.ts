@@ -18,7 +18,7 @@ async function readStudies(id?: string) {
     return (id ? query.eq("id", id) : query).order("created_at", { ascending: true });
   };
   const roster = columns + lifecycleColumns + ",pending_pot_numbers,continues_study_id";
-  let result = await read(roster + ",walker_study_probe_matches(source_sensor_id,pot_number,opened_at,closed_at,first_observed_at)");
+  let result = await read(roster + ",walker_study_probe_matches(source_sensor_id,pot_number,opened_at,closed_at,first_observed_at,field_samples)");
   if(result.error && /walker_study_probe_matches/.test(result.error.message ?? "")) result = await read(roster);
   if(result.error && /pending_pot_numbers|continues_study_id/.test(result.error.message ?? "")) result = await read(columns + lifecycleColumns);
   // Until the lifecycle columns exist in the database the studies still load, as active and recording.

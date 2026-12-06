@@ -67,6 +67,7 @@ export type WalkerLiveTracePoint = {
   minimum: number;
   maximum: number;
   average: number;
+  raw?: number;
   sample_count: number;
 };
 

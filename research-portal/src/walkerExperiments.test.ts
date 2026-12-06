@@ -52,3 +52,12 @@ it("uses the physical pot after the accepted pulse and keeps the native source i
   const later = {...match,opened_at:"2026-11-04T04:07:00Z"};
   expect(scopeWalkerSnapshot(native,{...experiment,walker_study_probe_matches:[later]}).sensors[0].latest_reading_at).toBeNull();
 });
+
+it("shows a fresh field measurement immediately while a native scan is between passes",()=>{
+ const at="2026-11-04T04:07:00Z", m={source_sensor_id:65,pot_number:51,opened_at:"2026-11-04T04:06:10Z",closed_at:"2026-11-04T04:06:17Z",first_observed_at:at,
+ field_samples:[{at,raw:2163.09,vwc:9.016,temperature:22.1,ec:90},{at:"2026-11-04T04:03:00Z",raw:1200,vwc:50,temperature:null,ec:null}]};
+ const s=scopeWalkerSnapshot(source,{...experiment,walker_study_probe_matches:[m]});
+ expect(s.sensors[0]).toMatchObject({position_number:51,latest_reading_at:at,latest_calibrated_value:9.016});
+ expect(s.series[0].points).toEqual([{at,raw:2163.09,minimum:9.016,maximum:9.016,average:9.016,sample_count:1}]);
+ expect(source.series[0].points).toHaveLength(2);
+});
