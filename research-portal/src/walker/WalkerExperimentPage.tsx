@@ -88,6 +88,8 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
     <ExperimentPage experiment={id && record ? record : all} experiments={[all, ...choices.map(choice => choice.id === record?.id ? record : choice)]} tab={history && id ? "record" : "pots"}
       tabRoute={tab => ({ to: { view: "walker" }, extra: { study: id, tab: tab === "record" ? "record" : null } })}
       notice={record && id ? <>
+        {experiments.filter(x=>x.continues_study_id===record.id&&x.status!=="archived").map(x=><p className="px-notice" key={x.id}>Recording continues in <PortalLink to={{view:"walker"}} extra={{study:x.id}}>{x.name}</PortalLink>.</p>)}
+        {record.continues_study_id && <p className="px-notice"><PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Open the original study and its earlier readings</PortalLink></p>}
         {stateLine(state) ? <p className="px-notice" role="status"><span>{stateLine(state)}</span></p> : null}
         {saving ? <p className="px-notice" role="status"><span>Saving…</span></p> : null}
         {problem ? <p className="px-notice is-bad" role="alert"><span>{problem}</span></p> : null}

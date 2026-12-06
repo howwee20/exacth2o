@@ -13,6 +13,8 @@ export type WalkerPortalExperiment = {
   created_by?: string;
   plan?: WalkerPlan | null;
   plan_version?: number;
+  pending_pot_numbers?: number[];
+  continues_study_id?: string | null;
   id: string;
   project_id: string;
   device_id: string;

@@ -67,5 +67,5 @@ export function ProjectMachineTile({ projectId, name }: { projectId: string; nam
     status={!statusLoaded ? "Checking controller…" : presence.status === "never" ? "Status unavailable" : presence.label}
     statusTone={presence.status === "online" ? "online" : presence.status === "offline" ? "offline" : "unknown"}
     extra={{ project: projectId }} archive={<ProjectArchive projectId={projectId} name={name} otherProject />}
-    to={{view:"controller"}} healthTo={{ view: "health" }} creation={{ to: { view: "new-experiment" } }} />;
+    tracesTo={{view:"machine-traces"}} to={{view:"controller"}} healthTo={{ view: "health" }} creation={{ to: { view: "new-experiment" } }} />;
 }

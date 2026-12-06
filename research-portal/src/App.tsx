@@ -119,6 +119,8 @@ const returnReconcileSpacingMs = 30_000;
 /** After this long hidden, the return reconciliation reloads everything instead of the newest rows. */
 const longAbsenceFullReloadMs = 6 * 60 * 60_000;
 
+const WalkerProbeView = lazyFeature(() => import("./product/MachineProbes").then(m => ({default:m.WalkerProbeView})));
+const StandardProbeView = lazyFeature(() => import("./product/MachineProbes").then(m => ({default:m.StandardProbeView})));
 const initialLoadState: LoadState = {
   pairings: [],
   latestState: null,
@@ -975,7 +977,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   }
 
   const walkerAllowed = isAdmin || portalAccess.walkerResearcher;
-  const walkerPage = walkerAllowed && route.view === "walker-health"
+  const walkerPage = walkerAllowed && route.view === "walker-traces"
+    ? <FeatureBoundary name="Walker probe traces"><WalkerProbeView key={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
+    : walkerAllowed && route.view === "walker-health"
     ? <WalkerHealthView onBack={() => setPortalView("home")} />
     : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment")
       ? <FeatureBoundary name="Walker observation"><WalkerExperimentView userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
@@ -1319,6 +1323,11 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   }
 
   if (walkerPage) return productShell(walkerPage);
+  if (route.view === "machine-traces" && projectAccess) return productShell(<FeatureBoundary name="Machine probe traces">
+    <StandardProbeView key={activeProjectId+":"+activeDeviceId} name={portalSystemName(activeProjectId, portalAccess.projectName)}
+      data={data} loading={loading} error={error} studies={availableExperiments}
+      config={configState?.project_id===activeProjectId && configState.device_id===activeDeviceId ? configState : null}
+      onBack={() => setPortalView("home")} /></FeatureBoundary>);
   if ((isAdmin || portalAccess.gasMixerAllowed) && route.view === "chamber-health") {
     return productShell(<ChamberHealthView onBack={() => setPortalView("home")} />);
   }
@@ -1538,7 +1547,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
           detail={experimentCatalogError ? "Experiment unavailable" : catalogReady ? "No active experiment" : "Loading experiments…"}
           status={systemStatus} statusTone={installationState.status === "online" ? "online" : installationState.status === "offline" ? "offline" : "unknown"}
-          to={{view:"controller"}} healthTo={{view:"health"}} archive={<ProjectArchive projectId={project.id} name={project.name} />}
+          tracesTo={{view:"machine-traces"}} to={{view:"controller"}} healthTo={{view:"health"}} archive={<ProjectArchive projectId={project.id} name={project.name} />}
           creation={canCreateExperiment ? {to:{view:"new-experiment"}} : undefined} />
       ) : (
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />

@@ -19,7 +19,7 @@ export type MachineExperiment = {
   pairingNames?: readonly string[];
 };
 
-export function MachineTile({ name, detail, status, statusTone = "unknown", to, extra, traceExtra, healthTo, creation, onPrepare, experiments, setup, archive }: {
+export function MachineTile({ name, detail, status, statusTone = "unknown", to, extra, traceExtra, tracesTo, healthTo, creation, onPrepare, experiments, setup, archive }: {
   name: string;
   /** What the card says when nothing is running on the machine. */
   detail?: string;
@@ -35,6 +35,7 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
   traceExtra?: Record<string, string | null>;
   /** Left out where there is no health screen to open, as in the demo. */
   healthTo?: PortalRoute;
+  tracesTo?: PortalRoute;
   /** Left out where an experiment cannot be started from here. */
   creation?: { to: PortalRoute };
   onPrepare?: () => void;
@@ -55,6 +56,9 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
         </PortalLink> : null}
       </div>
       <div className="px-study-list">
+        {tracesTo && <PortalLink className="px-study-row" to={tracesTo} extra={extra} reloadDocument={reload}
+          aria-label={`All probe traces on ${name}`}><span className="px-study-text"><strong>All probe traces</strong></span>
+          <span className="px-study-meta">Whole machine</span><ArrowRight size={15} aria-hidden="true"/></PortalLink>}
         {experiments?.map(study => {
           const meta = study.meta ?? (study.pairingNames?.length ? `${study.pairingNames.length} ${study.pairingNames.length === 1 ? "pot" : "pots"}` : null);
           return <PortalLink key={study.id} className="px-study-row"

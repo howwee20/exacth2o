@@ -274,3 +274,30 @@ test('Create experiment from More opens the editor over the study, as on Rhee', 
   await page.getByRole('dialog', { name: 'New experiment' }).getByRole('button', { name: 'Close' }).click();
   await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
 });
+
+test('whole machine stays visible with an active study and shows silent probes', async ({page}) => {
+  await open(page, {study:{sensor_ids:[1,2]}});
+  await page.goto('/portal');
+  const link=page.getByRole('link',{name:'All probe traces on Walker Pi'});
+  await expect(link).toBeVisible();await link.click();
+  await expect(page).toHaveURL(/view=walker-traces/);
+  const inventory=page.getByRole('table',{name:'Probe status and latest measurements'});
+  await expect(inventory.getByRole('row')).toHaveCount(5);
+  await expect(inventory.getByRole('row',{name:/Pot 53/})).toContainText('No recent reading');
+  await expect(inventory.getByRole('row',{name:/Pot 54/})).toContainText('Reporting');
+  await expect(inventory.getByRole('row',{name:/Pot 51/})).toContainText('Test');
+  await page.getByLabel('Probe status filter',{exact:true}).selectOption('quiet');
+  await expect(inventory.getByRole('row')).toHaveCount(2);
+  await page.reload();await expect(inventory.getByRole('row')).toHaveCount(5);
+  await page.setViewportSize({width:390,height:844});
+  await expect(page.getByRole('heading',{name:'All probe traces'})).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(2);
+});
+test('study lists a physical pot without claiming an unidentified reading',async({page})=>{
+ await open(page,{study:{sensor_ids:[2,3,4],pending_pot_numbers:[51]}});
+ await page.goto(`/portal?view=walker&study=${studyId}`);
+ const section=page.getByRole('region',{name:'Study pot roster'});
+ await expect(section.getByRole('listitem')).toHaveCount(4);
+ await expect(section.getByText('Awaiting probe ID · no moisture reading')).toBeVisible();
+ await expect(section.getByText('Pot 52',{exact:true})).toBeVisible();
+});

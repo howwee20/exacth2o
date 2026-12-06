@@ -17,7 +17,8 @@ async function readStudies(id?: string) {
     const query = supabase.from("walker_portal_experiments").select(selected).eq("project_id", walkerProjectId).eq("device_id", walkerDeviceId);
     return (id ? query.eq("id", id) : query).order("created_at", { ascending: true });
   };
-  let result = await read(columns + lifecycleColumns);
+  let result = await read(columns + lifecycleColumns + ",pending_pot_numbers,continues_study_id");
+  if(result.error && /pending_pot_numbers|continues_study_id/.test(result.error.message ?? "")) result = await read(columns + lifecycleColumns);
   // Until the lifecycle columns exist in the database the studies still load, as active and recording.
   if (result.error && /status|ended_at|recording_/.test(result.error.message ?? "")) result = await read(columns);
   if (result.error) throw result.error;

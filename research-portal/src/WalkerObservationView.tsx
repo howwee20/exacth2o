@@ -63,12 +63,12 @@ export function WalkerMachineTile({ userId }: { userId?: string }) {
   return <MachineTile
     name={machineName}
     experiments={experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker"},
-      extra: {study: study.id}, meta: `${study.sensor_ids.length} ${study.sensor_ids.length === 1 ? "pot" : "pots"}` }))}
+      extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` }))}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
     status={failed ? "Status unavailable" : !status ? "Checking connection…" : connection.label}
     statusTone={failed || !status ? "unknown" : connection.tone}
     to={{ view: "walker" }}
-    traceExtra={{ study: null }}
+    tracesTo={{view:"walker-traces"}} traceExtra={{ study: null }}
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
     creation={{ to: { view: "walker-new-experiment" } }}

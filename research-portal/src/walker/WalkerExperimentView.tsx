@@ -337,6 +337,13 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
           </button>
         </div>
       ) : null}
+      {experiment && !!experiment.pending_pot_numbers?.length && <section className="study-physical-pots" aria-label="Study pot roster">
+        <h2>Study pots</h2><p>{experiment.sensor_ids.length + experiment.pending_pot_numbers.length} positions · {experiment.sensor_ids.length} assigned probes</p>
+        <ul>{[
+          ...experiment.pending_pot_numbers.map(pot=>({pot,key:"pending-"+pot,body:"Awaiting probe ID · no moisture reading"})),
+          ...(snapshot?.sensors??[]).map(sensor=>({pot:sensor.position_number,key:sensor.sensor_key,body:sensor.sensor_key+" · "+(sensor.latest_reading_at&&sensor.latest_calibrated_value!=null?`${sensor.latest_calibrated_value.toFixed(2)}% VWC · ${formatMeasurementTime(Date.parse(sensor.latest_reading_at))}`:"Waiting for a study reading")}))
+        ].sort((a,b)=>(a.pot??Infinity)-(b.pot??Infinity)).map(row=><li key={row.key}><strong>{row.pot!=null?"Pot "+row.pot:row.key}</strong><span>{row.body}</span></li>)}</ul>
+      </section>}
       {notices.map((item, index) => (
         <p key={`${item.kind}-${index}`} className={`px-notice ${item.kind === "controller-offline" ? "is-bad" : ""}`} role="status">
           <span className="px-notice-mark" aria-hidden="true">!</span>
