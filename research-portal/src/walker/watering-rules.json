@@ -287,7 +287,7 @@
       },
       {
         "id": "press-and-hold.5",
-        "text": "By default, the valve arbiter settles for 60 seconds after manual control and reserves 120 seconds of quiet after timed pulses where the controller’s manual-control rules apply. Walker reports no separate continuous-hold duration override."
+        "text": "After a press-and-hold session ends, the shared controller waits 60 seconds before automatic watering and 120 seconds before a timed pulse. Walker reports no separate continuous-hold duration override."
       }
     ]
   },
