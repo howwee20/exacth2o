@@ -334,7 +334,7 @@ const visible = (
           r.progress.baseline,
           r.progress.after,
           r.progress.candidates,
-        ).slice(0, 5)
+        ).filter((rise) => !r.progress.matches.some((match) => match.sensorKey === rise.key)).slice(0, 5)
         : [],
       status: r.status,
       setup: r.setup,
@@ -997,10 +997,19 @@ async function scan(r: Run, i: Inventory) {
     ? g.matches.find((m) => m.sensorKey === best.key)
     : undefined;
   if (prior) {
-    if (!g.series) g.matches = g.matches.filter((m) => m !== prior);
-    g.missing.push(prior.pot, pot);
-    evidence.reason = "More than one outlet produced this response";
-    if (!g.series && g.evidence?.[prior.pot]) g.evidence[prior.pot].reason = evidence.reason;
+    if (g.sequence || g.series) {
+      // A reserved probe can expose a plumbing conflict. Keep its first assignment and
+      // evidence intact; the current outlet remains unresolved and the sequence pauses.
+      g.missing.push(pot);
+      evidence.reason = best!.key + " is already matched to pot " + prior.pot +
+        " and rose again. Review both outlets.";
+    } else {
+      // Historical batch runs had provisional results until the whole batch was scored.
+      g.matches = g.matches.filter((m) => m !== prior);
+      g.missing.push(prior.pot, pot);
+      evidence.reason = "More than one outlet produced this response";
+      if (g.evidence?.[prior.pot]) g.evidence[prior.pot].reason = evidence.reason;
+    }
   } else if (best) {
     const v = route(i.machine.map, pot);
     const saved = i.pairs.find((p) => valveId(p) === normalizedValveKey(v.key));

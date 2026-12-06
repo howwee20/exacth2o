@@ -823,6 +823,12 @@ Deno.test("a tied or previously matched response holds the next outlet and prese
     confirmSeries();
     if (tied) { level[probes[3]]+=60; level[probes[4]]+=60; }
     else level[probes[0]]+=60;
+    if (!tied) {
+      await tick();
+      await tick();
+      const live = (await act({action:"status",detail:true})).run;
+      check(live.trace.after[probes[0]]?.length && !live.preview.some((row:any) => row.key === probes[0]), "reserved probe is observed for conflicts but cannot be suggested");
+    }
     await until(()=>run.status==="review");
     check(run.progress.matches.length===3 && commands.length===1 && run.progress.missing[0]===4,"stop on disputed pot");
     check((await act({action:"series"})).error && (await act({action:"single",pot:5})).error,"a new action cannot silently advance or repeat the pulse");
@@ -1130,6 +1136,21 @@ Deno.test("a sequence opens the next valve only after a match, and a pause keeps
   await trial(3, "B1:C");
   check(run.status === "review" && run.progress.missing.join() === "2", "pot 2 is still unresolved, never matched by elimination");
   check(commands.length === 3, "one pulse per tested pot");
+});
+
+Deno.test("a second rise on a reserved probe keeps its first match and pauses the new pot", options, async () => {
+  reset([1, 2, 3]);
+  run.progress.sequence = true;
+  await trial(1, "B1:A");
+  const saved = JSON.stringify(run.progress.matches[0]);
+  const evidence = JSON.stringify(run.progress.evidence[1]);
+  await trial(2, "B1:A");
+  check(run.progress.matches.length === 1 && JSON.stringify(run.progress.matches[0]) === saved, "pot 1 keeps its original match");
+  check(JSON.stringify(run.progress.evidence[1]) === evidence, "the earlier trial record is unchanged");
+  check(run.status === "review" && run.progress.missing.join() === "2,3", "hold the new pot for review");
+  check(run.progress.evidence[2].reason.includes("pot 1") && run.progress.evidence[2].rises[0].key === "B1:A", "record which reserved probe responded");
+  await tick();
+  check(commands.length === 2, "no automatic retry or third pulse after a conflict");
 });
 
 Deno.test("the rest time between waterings is waited out with a fresh baseline", options, async () => {
