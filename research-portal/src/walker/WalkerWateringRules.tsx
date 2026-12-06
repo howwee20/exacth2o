@@ -14,6 +14,10 @@ export function WalkerWateringRules(){
     if(r.error)throw r.error;setSaved(last=>{const next={...last};if(value)next[id]={rule_id:id,revision,decision:value};else delete next[id];return next})}
     catch{error("Could not save your decision.")}finally{setBusy(null)}
   }
+  if(!ready)return <section className="px-page px-new-experiment-page">
+    <PortalLink className="px-home-button" to={{view:"walker-new-experiment"}}>← Experiment setup</PortalLink>
+    {problem?<p role="alert">{problem}</p>:<p role="status">Checking access…</p>}
+  </section>;
   return <section className="px-page px-new-experiment-page wr-review" aria-label="Watering rules">
     <PortalLink className="px-home-button" to={{view:"walker-new-experiment"}}>← Experiment setup</PortalLink>
     <h1 className="px-title">Watering rules</h1>{ready&&<p className="px-subtitle">Your review is saved. Marking a rule for deletion leaves it in effect until the software or controller is updated.</p>}
