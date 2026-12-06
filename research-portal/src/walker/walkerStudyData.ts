@@ -48,13 +48,16 @@ export function walkerArchivePoints(
   study: WalkerPortalExperiment,
   window: TimeBounds,
   bucketMs: number,
+  idByName?: ReadonlyMap<string,number>,
 ): Map<string, ChartPoint[]> {
   const recording = walkerRecording(study);
+  const floor = new Map(study.walker_study_probe_matches?.map(m=>[m.source_sensor_id, Date.parse(m.opened_at)]));
   const seen = new Set<number>();
   const buckets = new Map<string, Map<number, { sum: number; count: number; reading: SensorReading }>>();
   for (const reading of readings) {
     const at = Date.parse(reading.device_recorded_at), value = reading.calibrated_value;
     if (!Number.isFinite(at) || typeof value !== "number" || !Number.isFinite(value) || seen.has(reading.id)) continue;
+    if (at < (floor.get(idByName?.get(reading.pairing_name) ?? -1) ?? -Infinity)) continue;
     if (at < window.startMs || at >= window.endMs || !isRecordedAt(at, recording)) continue;
     seen.add(reading.id);
     const pot = buckets.get(reading.pairing_name) ?? new Map();

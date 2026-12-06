@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import type { PortalExperiment } from "../experimentRegistry";
 import { ExperimentExport } from "../product/ExperimentExport";
 import type { RecordItem } from "../recordModel";
@@ -17,8 +17,12 @@ export function WalkerExport({ study, report, inventory, nowMs, initialNames, in
 }) {
   // The brief lists the same plan versions and recording changes as the history page.
   const loadPlanRecord = useCallback(async (): Promise<RecordItem[]> => walkerRecordItems(study, await loadWalkerHistory(study.id)), [study]);
+  const readingFloors = useMemo(()=>new Map((study.walker_study_probe_matches??[]).flatMap(m=>{
+    const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
+    return p?[[p.name,Date.parse(m.opened_at)] as const]:[];
+  })),[study,inventory]);
   // Walker reports no controller watering state, so the export says unavailable rather than "Off".
   return <ExperimentExport experiment={report} pairings={inventory} loadPlanRecord={loadPlanRecord} readings={noReadings} controllerUnavailable
-    walkerArchive projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
+    walkerArchive readingFloors={readingFloors} projectId={walkerProjectId} deviceId={walkerDeviceId} nowMs={nowMs} loadedWindowMs={72 * 3_600_000}
     initialNames={initialNames} initialWindow={initialWindow} onClose={onClose} />;
 }

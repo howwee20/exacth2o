@@ -1,0 +1,1 @@
+import{_ as s,a as o}from"./portal-Cpp8l5ah.js";import{m as n}from"./waterline-DTh_d3Tc.js";function m(i,r){if(i==null||!Number.isFinite(i))return"—";const t=n[r];return`${r==="vwc"?s(i,t.digits):o(i,t.digits)}${t.shortUnit}`}export{m as f};

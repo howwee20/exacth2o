@@ -40,3 +40,15 @@ it("shows the Pi online from a recent heartbeat across a partial or empty sensor
   expect(walkerConnection(status, now + 180000).label).toBe("Offline");
   expect(walkerConnection(null, now).tone).toBe("unknown");
 });
+
+it("uses the physical pot after the accepted pulse and keeps the native source intact", () => {
+  const match = {source_sensor_id:65,pot_number:51,opened_at:"2026-11-04T04:04:00Z",closed_at:"2026-11-04T04:04:07Z",first_observed_at:"2026-11-04T04:04:42Z"};
+  const native = {...source,sensors:[{...source.sensors[0],position_number:52,source_pairing_name:"52-X",latest_reading_at:"2026-11-04T04:06:00Z",latest_calibrated_value:9}]};
+  const scoped = scopeWalkerSnapshot(native,{...experiment,walker_study_probe_matches:[match]});
+  expect(scoped.sensors[0]).toMatchObject({position_number:51,source_pairing_name:"52-X",latest_calibrated_value:9});
+  expect(scoped.series[0].points.map(p=>p.at)).toEqual(["2026-11-04T04:05:00Z","2026-11-04T04:06:00Z"]);
+  expect(native.sensors[0].position_number).toBe(52);
+  expect(native.series[0].points).toHaveLength(2);
+  const later = {...match,opened_at:"2026-11-04T04:07:00Z"};
+  expect(scopeWalkerSnapshot(native,{...experiment,walker_study_probe_matches:[later]}).sensors[0].latest_reading_at).toBeNull();
+});

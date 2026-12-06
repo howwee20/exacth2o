@@ -196,7 +196,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   const stored = useMemo(() => {
     if (!experiment || !archiveWindow || !archive.readings.length) return new Map<string, ChartPoint[]>();
     const sensorOf = new Map(inventory.map(pairing => [pairing.name, pairing.source_sensor_id]));
-    const byName = walkerArchivePoints(archive.readings, experiment, archiveWindow, walkerArchiveBucketMs(archiveWindow, bucketMs));
+    const byName = walkerArchivePoints(archive.readings, experiment, archiveWindow, walkerArchiveBucketMs(archiveWindow, bucketMs), sensorOf);
     return new Map([...byName].flatMap(([name, points]) => sensorOf.has(name) ? [[walkerTraceName(sensorOf.get(name)!), points] as const] : []));
   }, [archive.readings, archiveWindow, bucketMs, experiment, inventory]);
   const [held, setHeld] = useState<Map<string, ChartPoint[]>>(() => new Map());
@@ -337,10 +337,10 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
           </button>
         </div>
       ) : null}
-      {experiment && !!experiment.pending_pot_numbers?.length && <section className="study-physical-pots" aria-label="Study pot roster">
-        <h2>Study pots</h2><p>{experiment.sensor_ids.length + experiment.pending_pot_numbers.length} positions · {experiment.sensor_ids.length} assigned probes</p>
+      {experiment && (!!experiment.pending_pot_numbers?.length || !!experiment.walker_study_probe_matches?.length) && <section className="study-physical-pots" aria-label="Study pot roster">
+        <h2>Study pots</h2>{experiment.walker_study_probe_matches?.map(m=><p key={m.pot_number}>Pot {m.pot_number} matched to {snapshot?.sensors.find(s=>s.source_sensor_id===m.source_sensor_id)?.sensor_key ?? "probe "+m.source_sensor_id}. Live trace from {formatMeasurementTime(Date.parse(m.opened_at))}. First rise observed {Math.round((Date.parse(m.first_observed_at)-Date.parse(m.opened_at))/1000)} s after opening.</p>)}<p>{experiment.sensor_ids.length + (experiment.pending_pot_numbers?.length ?? 0)} positions · {experiment.sensor_ids.length} assigned probes</p>
         <ul>{[
-          ...experiment.pending_pot_numbers.map(pot=>({pot,key:"pending-"+pot,body:"Awaiting probe ID · no moisture reading"})),
+          ...(experiment.pending_pot_numbers ?? []).map(pot=>({pot,key:"pending-"+pot,body:"Awaiting probe ID · no moisture reading"})),
           ...(snapshot?.sensors??[]).map(sensor=>({pot:sensor.position_number,key:sensor.sensor_key,body:sensor.sensor_key+" · "+(sensor.latest_reading_at&&sensor.latest_calibrated_value!=null?`${sensor.latest_calibrated_value.toFixed(2)}% VWC · ${formatMeasurementTime(Date.parse(sensor.latest_reading_at))}`:"Waiting for a study reading")}))
         ].sort((a,b)=>(a.pot??Infinity)-(b.pot??Infinity)).map(row=><li key={row.key}><strong>{row.pot!=null?"Pot "+row.pot:row.key}</strong><span>{row.body}</span></li>)}</ul>
       </section>}

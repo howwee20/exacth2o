@@ -13,6 +13,7 @@ export type WalkerPortalExperiment = {
   created_by?: string;
   plan?: WalkerPlan | null;
   plan_version?: number;
+  walker_study_probe_matches?: { source_sensor_id: number; pot_number: number; opened_at: string; closed_at: string; first_observed_at: string }[];
   pending_pot_numbers?: number[];
   continues_study_id?: string | null;
   id: string;
@@ -44,16 +45,34 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   const start = Date.parse(experiment.started_at);
   if (!Number.isFinite(start)) throw new Error("The experiment start time is unavailable.");
   const selected = new Set(experiment.sensor_ids);
+  const matched = new Map(experiment.walker_study_probe_matches?.map(m => [m.source_sensor_id,m]));
+  const afterMatch = (sensorId: number, at: string) => {
+    const m = matched.get(sensorId);
+    return !m || Date.parse(at) >= Date.parse(m.opened_at);
+  };
   // The study's record ends when it was completed, and leaves out any time its recording was paused or stopped.
   const end = experiment.ended_at ? Date.parse(experiment.ended_at) : Number.NaN;
   const recording = walkerRecording(experiment);
   const kept = (at: string) => { const ms = Date.parse(at); return ms >= start && (!Number.isFinite(end) || ms <= end) && isRecordedAt(ms, recording); };
   const series = snapshot.series.filter(item => selected.has(item.source_sensor_id)).map(item => ({
-    ...item, points: item.points.filter(point => kept(point.at)),
+    ...item, position_number: matched.get(item.source_sensor_id)?.pot_number ?? item.position_number,
+    points: item.points.filter(point => kept(point.at) && afterMatch(item.source_sensor_id, point.at)),
   }));
   const recorded = new Map(series.map(item => [item.source_sensor_id, item.points]));
-  const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(sensor => {
-    if (sensor.latest_reading_at && kept(sensor.latest_reading_at)) return sensor;
+  const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(source => {
+    const m = matched.get(source.source_sensor_id);
+    const sensor = m ? {...source, position_number: m.pot_number, display_label: "Pot " + m.pot_number} : source;
+    if (sensor.latest_reading_at && kept(sensor.latest_reading_at) && afterMatch(sensor.source_sensor_id,sensor.latest_reading_at)) {
+      if (m && Number.isFinite(sensor.latest_calibrated_value)) {
+        const points = recorded.get(sensor.source_sensor_id);
+        // The latest unbucketed reading keeps the new live trace visible between chart buckets.
+        if (points && !points.some(p => p.at===sensor.latest_reading_at)) {
+          const v = sensor.latest_calibrated_value!;
+          points.push({at:sensor.latest_reading_at, minimum:v, maximum:v, average:v, sample_count:1});
+        }
+      }
+      return sensor;
+    }
     // The sensor's newest reading is outside the study's record (paused, stopped or completed):
     // the study's own newest reading stands, so a paused study never shows a live time as its own.
     const last = sensor.latest_reading_at && Date.parse(sensor.latest_reading_at) >= start ? recorded.get(sensor.source_sensor_id)?.at(-1) : undefined;
@@ -72,11 +91,12 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   };
 }
 
-export function walkerPairings(sensors: readonly WalkerSensorOption[]): PairingRow[] {
+export function walkerPairings(sensors: readonly WalkerSensorOption[], study?: WalkerPortalExperiment): PairingRow[] {
+  const matched = new Map(study?.walker_study_probe_matches?.map(m => [m.source_sensor_id,m.pot_number]));
   const boards = [...new Set(sensors.map(sensor => sensor.board_serial_id))].sort();
   return sensors.map(sensor => ({
     id: sensor.source_sensor_id, source_sensor_id: sensor.source_sensor_id, name: sensor.source_pairing_name,
-    zone: boards.indexOf(sensor.board_serial_id) + 1, pot_number: sensor.position_number ?? sensor.source_sensor_id,
+    zone: boards.indexOf(sensor.board_serial_id) + 1, pot_number: matched.get(sensor.source_sensor_id) ?? sensor.position_number ?? sensor.source_sensor_id,
     sensor_key: sensor.sensor_key, valve_key: "", source_valve_id: null, wtc_percent_limit: -999999,
     valve_open_time_ms: 0, measurement_interval_ms: 0,
   }));

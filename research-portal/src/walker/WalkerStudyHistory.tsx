@@ -27,9 +27,9 @@ export function WalkerStudyHistory({ study, userId, exporting, closeExport }: { 
   const [error, setError] = useState(false);
   useEffect(() => {
     let active = true;
-    void loadWalkerSensorOptions().then(rows => { if (active) setInventory(walkerPairings(rows)); }).catch(() => { if (active) setError(true); });
+    void loadWalkerSensorOptions().then(rows => { if (active) setInventory(walkerPairings(rows,study)); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, []);
+  }, [study]);
   const report = useMemo(() => inventory ? walkerStudyModel(study, inventory) : null, [study, inventory]);
   const source = useCallback(async (window: { startMs: number; endMs: number }) => {
     const [revisions, live] = await Promise.allSettled([loadWalkerHistory(study.id), loadWalkerLiveSnapshot(false, gapWindowHours, gapWindowHours)]);

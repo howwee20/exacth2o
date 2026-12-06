@@ -19,7 +19,8 @@ export function WalkerPotInspector({ study, experiment, pairing, nowMs, onClose 
   study: WalkerPortalExperiment | null; experiment: PortalExperiment | null; pairing: PairingRow; nowMs: number; onClose: () => void;
 }) {
   const completed = experiment ? experimentIsCompleted(experiment, nowMs) : false;
-  const startMs = study ? Date.parse(study.started_at) : Number.NaN;
+  const effective = study?.walker_study_probe_matches?.find(m=>m.source_sensor_id===pairing.source_sensor_id);
+  const startMs = study ? Math.max(Date.parse(study.started_at), effective ? Date.parse(effective.opened_at) : -Infinity) : Number.NaN;
   const endMs = study?.ended_at ? Date.parse(study.ended_at) : Number.NaN;
   const [loaded, setLoaded] = useState<{ name: string; readings: SensorReading[] } | null>(null);
   const [error, setError] = useState(false);
