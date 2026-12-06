@@ -53,6 +53,7 @@ const piCalls: { host: string; auth: string; key: string }[] = [], rpcBodies: an
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 type Cmd = Record<string, any>;
 let run: Record<string, any>, commands: Cmd[], rpcCalls: number;
+let sweepMock:((body:any)=>Response)|undefined;
 let reader: (key: string, n: number) => Response | Promise<Response>;
 let rpcMode: "ok" | "committed-then-502" | "lost" | "cooling";
 let level: Record<string, number>;
@@ -60,6 +61,7 @@ const asked: Record<string, number> = {};
 const normal = (key: string) => json({ sensorKey: key, rawValue: level[key], capturedAt:new Date().toISOString() });
 
 function reset(pots: number[], probes = keys) {
+  sweepMock=undefined;
   others = [];
   // Rhee is an ordinary machine record; there is no copy of it in code.
   machineRows = [{ ...rheeRecord, pulse_seconds: 10 }];
@@ -209,6 +211,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   const req = input instanceof Request ? input : new Request(input, init);
   const url = new URL(req.url);
   if (url.host === "pi.test" || url.host === "pi2.test") {
+    if(url.pathname.endsWith("/api/probe-sweep"))return sweepMock?.(await req.json())??json({},404);
     const key = url.searchParams.get("key")!;
     piCalls.push({ host: url.host, auth: req.headers.get("Authorization") ?? "", key });
     return reader(key, ++asked[key]);
@@ -1467,3 +1470,29 @@ Deno.test({name:"100-pot Walker timing model",ignore:!Deno.env.get("AUTOPAIR_SCA
   const out=await w.drive();console.log("Walker scale model",JSON.stringify(out));
   check(out.right===100 && !out.wrongMatches && out.pulses===100 && out.status==="review","Scale result "+JSON.stringify(out));
 }});
+
+Deno.test("local sweeps run the two-pass rule, remove the matched key and hold on incomplete or ambiguous evidence",options,async()=>{
+ for(const fault of ["none","missing","ambiguous","baseline missing","unavailable"]){
+  reset([1,2]);Object.assign(run.progress,{rule:2,timing:1,sequence:true});machineRows[0].pulse_seconds=7;
+  const passes:{keys:string[];at:number;phase:string}[]=[];
+  const jobs=new Map();sweepMock=({id,keys:kk,existing,stop})=>{
+    if(fault==="unavailable")return json({},404);
+    if(existing)return json(jobs.get(id));
+    const phase=run.progress.phase, start=Date.now();skew+=10;
+    const post=phase==="observe",second=commands.length===2;
+    const missing=(fault==="missing"&&post||fault==="baseline missing"&&!post)?kk.slice(-1):[];
+    const rows=kk.filter((k:string)=>!missing.includes(k)).map((key:string)=>({key,began:start,c:Date.now(),raw:level[key]+(post&&(key===(second?keys[1]:keys[0])||fault==="ambiguous"&&key===keys[1])?80:0)}));
+    if((phase==="baseline"||phase==="observe"&&Date.now()>=(run.progress.openingWatch?.due??Infinity))&&!stop)passes.push({keys:kk,at:start,phase});jobs.set(id,{id,keys:kk,start,end:Date.now(),rows,missing});
+    return json({id,keys:kk,start,end:null,rows:[],missing:[]});
+  };
+  for(let t=0;t<110&&run.status==="running";t++){
+    skew+=5000;
+    if(run.progress.phase==="receipt"&&commands.at(-1)?.status==="queued")confirmTimed(7);
+    await tick();
+  }
+  check(run.status==="review",fault+" finished");
+  if(fault==="none"){check(run.progress.matches.map((x:any)=>x.sensorKey).join()===keys.slice(0,2).join(),"two unique matches");
+    check(passes.length===6&&passes.slice(4).every(p=>!p.keys.includes(keys[0])),"two pre sweeps, four post sweeps, never read assigned probe again")}
+  else check(commands.length===(fault==="unavailable"||fault==="baseline missing"?0:1)&&run.progress.matches.length===0,"hold without repulse: "+fault);
+ }
+});

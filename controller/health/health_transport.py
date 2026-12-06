@@ -132,7 +132,7 @@ def fetch_json(url, timeout=4):
         }
 
 
-def fetch_json_post(url, payload, timeout=4):
+def fetch_json_post(url, payload, timeout=4, headers=None):
     started = time.time()
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
@@ -142,6 +142,7 @@ def fetch_json_post(url, payload, timeout=4):
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
+            **(headers or {}),
         },
     )
     try:

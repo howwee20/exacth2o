@@ -440,6 +440,22 @@ class Handler(BaseHTTPRequestHandler):
         if auth_result is not True:
             return auth_result
 
+        if path == "/api/probe-sweep":
+            # Only the authenticated reader can acquire. Browser cookies alone cannot start a sweep.
+            if not check_basic_auth(self.headers.get("Authorization", "")):
+                return self.send_json({"error": "Reader authentication required"}, status=401)
+            from health_config import CRON_BASE
+            from health_transport import fetch_json_post
+            try:
+                data = json.loads(body)
+                secret = os.environ.get("EXACTH2O_CONTROLLER_COMMAND_SECRET", "")
+                if not secret:
+                    return self.send_json({"error": "Local reader authentication unavailable"}, status=503)
+                result = fetch_json_post(CRON_BASE+"/sensors/sweep", data, timeout=5, headers={"X-ExactH2O-Controller-Secret": secret})
+                return self.send_json(result.get("data") if result.get("ok") else {"error": "Local sweep unavailable"}, status=result.get("status") or 503)
+            except (ValueError, TypeError):
+                return self.send_json({"error": "Invalid sweep request"}, status=400)
+
         if path == "/api/alert-test":
             errors = send_owner_alert(
                 "plain-feather alert test",

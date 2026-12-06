@@ -129,7 +129,7 @@ export class SerialController {
    * @param command The command to send (without trailing ! or \r\n).
    * @returns The response from the device.
    */
-  public async sendCommand(command: string): Promise<string> {
+  public async sendCommand(command: string, accept?: (frame: string) => boolean): Promise<string> {
     if (!this.serialPort || !this.serialPort.isOpen || !this.parser) { // Check parser too
       throw new Error("Serial connection is not open or parser not available.");
     }
@@ -140,6 +140,8 @@ export class SerialController {
       // Use a specific listener for this command's response
       const dataListener = (data: Buffer | string) => {
         // console.log(`DEBUG: Received data: ${data.toString().trim()}`); // Optional debug
+        if (accept && !accept(data.toString().trim())) return;
+        this.parser!.removeListener("data", dataListener);
         clearTimeout(timeoutId); // Clear timeout on receive
         resolve(data.toString().trim()); // Convert buffer to string if needed
       };
@@ -152,7 +154,7 @@ export class SerialController {
       }, READING_TIMEOUT_MS); // 1-second timeout per command
 
       // Attach the single-use listener
-      this.parser!.once("data", dataListener);
+      this.parser!.on("data", dataListener);
 
       // Write the command
       // console.log(`Sending command: ${formattedCommand.trim()}`); // Already logged elsewhere usually

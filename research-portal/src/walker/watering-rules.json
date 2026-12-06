@@ -45,11 +45,11 @@
       },
       {
         "id": "autopair-timing.5",
-        "text": "If another sweep is needed, the minute starts again after the preceding sweep finishes."
+        "text": "The two confirmation sweeps run back to back after the one-minute wait."
       },
       {
         "id": "autopair-timing.6",
-        "text": "Probe checks are serial on the current worker. Seven seconds of water and one minute of soak do not imply a 67-second completed pot."
+        "text": "The new reader sweeps separate adapters concurrently, one measurement at a time per adapter. Actual duration depends on the reader and eligible fleet."
       }
     ]
   },
@@ -58,7 +58,7 @@
     "rules": [
       {
         "id": "probe-coverage.1",
-        "text": "Take three baseline readings per eligible probe. A changing baseline can hold the run."
+        "text": "Use the arithmetic mean of the two complete pre-pulse sweeps for each unassigned probe. Exclude a matched probe from later pots."
       },
       {
         "id": "probe-coverage.2",
@@ -71,19 +71,7 @@
     "rules": [
       {
         "id": "matching.1",
-        "text": "The winning probe must rise at least 0.30 VWC points."
-      },
-      {
-        "id": "matching.2",
-        "text": "Raw change must exceed three times the measured baseline noise."
-      },
-      {
-        "id": "matching.3",
-        "text": "Three successive captures must remain on the wet side. The last two must retain at least half the median raw change."
-      },
-      {
-        "id": "matching.4",
-        "text": "A second rise at 70% or more of the leader prevents an automatic match."
+        "text": "Exactly one eligible probe must rise by at least 0.30 VWC points above its two-sweep baseline on both consecutive confirmation sweeps. A missing reading or another riser holds the pot without another pulse."
       }
     ]
   },

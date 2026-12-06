@@ -339,7 +339,7 @@ test("the water-free AutoPair replay runs to the next pot without any control or
   await expect(page.getByRole("status").filter({hasText:"Incomplete fleet check"})).toBeVisible();
   await page.getByLabel("Data",{exact:true}).selectOption("simulation");
   await page.getByRole("button",{name:"Play simulation"}).click();
-  await expect(page.getByText("Pot 52 · Valve opens",{exact:true})).toBeVisible();
+  await expect(page.getByRole("combobox",{name:"Pot",exact:true})).toHaveValue("1");
   await expect(page.getByRole("status").filter({hasText:"Matched Y"})).toBeVisible();
   expect(methods).toEqual(["GET","GET"]);
   expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
@@ -357,7 +357,7 @@ test("private six-pot replay preserves the experiment chart and one marker per w
   await expect(screen.getByRole("heading",{name:"AutoPair simulation · Walker Pi"})).toBeVisible();
   if(dir)await fs.mkdir(dir,{recursive:true});
   for(let i=0;i<6;i++){
-    for(let step=0;step<4;step++){
+    for(let step=0;step<5;step++){
       if(step)await screen.getByRole("button",{name:/^Next ·/}).click();
       await expect(screen.locator(".trace-time-mark.is-opening")).toHaveCount(i+1);
       await expect(screen.getByRole("group",{name:/Change in VWC \(points\) for 45 sensors/})).toBeVisible();
@@ -377,6 +377,7 @@ test("private six-pot replay preserves the experiment chart and one marker per w
 
 test("rule review saves an individual decision and never sends a watering command",async({page})=>{
   const {calls}=await open(page);let row:Record<string,unknown>|null=null;
+  await page.route("**/rest/v1/rpc/walker_water_rule_catalog",r=>r.fulfill({json:[{group:"Manual watering",rules:[{id:"manual-watering.1",text:"1–60 seconds per outlet."}]}]}));
   await page.route("**/rest/v1/walker_water_rule_reviews?*",async r=>{
     const method=r.request().method();
     if(method==="POST")row=r.request().postDataJSON();
@@ -391,4 +392,15 @@ test("rule review saves an individual decision and never sends a watering comman
   await page.reload();await page.getByText("Manual watering",{exact:true}).click();await expect(line.getByText("Marked for deletion")).toBeVisible();
   await line.getByText("Marked for deletion").click();await expect(line.getByText("Approve",{exact:true})).toBeVisible();
   expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
+});
+
+test("a Walker researcher can play the simulation but cannot open the rules page directly",async({page})=>{
+ const {calls}=await open(page);
+ await page.goto("/portal?view=walker-new-experiment");
+ await expect(page.getByRole("link",{name:"Play simulation"})).toBeVisible();
+ await expect(page.getByRole("link",{name:"Watering rules"})).toHaveCount(0);
+ await page.goto("/portal?view=walker-new-experiment&setup=rules");
+ await expect(page.getByRole("alert")).toHaveText("Walker administrator access required.");
+ await expect(page.getByRole("button",{name:"Approve"})).toHaveCount(0);
+ expect(calls.some(p=>p.endsWith("/walker_water_rule_reviews"))).toBe(false);
 });

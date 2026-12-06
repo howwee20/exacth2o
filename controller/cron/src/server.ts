@@ -1,3 +1,4 @@
+import {ProbeSweeps} from "./services/ProbeSweep"
 import fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fastifyCors from '@fastify/cors'
 import { MachineState } from './types'
@@ -98,6 +99,13 @@ export function createServer(stateMachine: StateMachine, options: { environment:
     reply.status(401).send({ message: 'Controller command authentication required' })
     return false
   }
+
+  const sweeps = new ProbeSweeps(key=>stateMachine.sweepCapture(key));
+  server.post(`/${pathPrefix}/sensors/sweep`, async (request:FastifyRequest<{Body:{id:string;keys:string[];existing?:boolean;stop?:boolean}}>,reply) => {
+    if (!requireControllerSecret(request, reply)) return
+    try {const {id,keys,existing,stop}=request.body;return reply.send(sweeps.request(id,keys,existing===true,stop===true))}
+    catch(e){return reply.code(409).send({error:(e as Error).message})}
+  })
 
   server.get(`/${pathPrefix}/sensors`, async (request: FastifyRequest<{ Querystring: { boardSerialId: string, sensorAddress: string, measurements?: number } }>, reply: FastifyReply) => {
     const { boardSerialId, sensorAddress } = request.query

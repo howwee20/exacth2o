@@ -44,6 +44,25 @@ export class SDI12SystemManager {
     return await SerialControllerPool.getInstance().getController(boardSerial);
   }
 
+  // Dedicated AutoPair read. The normal study acquisition path stays unchanged.
+  async sweepCapture(key: string) {
+    const [board, addr] = key.split(":");
+    if (!this.initializer.getBoardSensorMap().get(board)?.includes(addr)) throw Error("Unknown probe");
+    const queued = Date.now();
+    return SerialControllerPool.getInstance().withMeasurement(board, async () => {
+      const port = await this.getOrCreateController(board);
+      const began = Date.now();
+      const frame = await port.sendCommand(addr+"M", s => s[0]===addr && /^.[0-9]{3}[1-9]$/.test(s));
+      const ack=Date.now(), wait=Number(frame.slice(1,4))*1000;
+      if (wait>0) await new Promise(resolve=>setTimeout(resolve,wait));
+      const response=await port.sendCommand(addr+"D0", s=>{
+        try {new SoilData(s,addr);return true} catch {return false}
+      });
+      const c=Date.now(), raw=new SoilData(response,addr).volumetricWaterContent;
+      return {key,raw,queued,began,ack,c};
+    });
+  }
+
   async closeAllConnections() {
     // Use the pool to close all
     await SerialControllerPool.getInstance().closeAll();

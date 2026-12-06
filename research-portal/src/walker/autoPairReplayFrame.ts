@@ -1,17 +1,18 @@
 import type {AutoPairGraph} from "../LiveSensorTraces";
 import type {DiscoveryRun} from "../RheeDiscovery";
 import {replay} from "../../../supabase/functions/_shared/autopair-replay.mjs";
-import {completeScenario,type FieldTrial} from "../../../supabase/functions/_shared/autopair-scenario.mjs";
+import {fieldComparison, modeledTrial} from "../../../supabase/functions/_shared/two-sweep-replay.mjs";
+import {type FieldTrial} from "../../../supabase/functions/_shared/autopair-scenario.mjs";
 export type ArchivedTrial=FieldTrial & {calibration?:{coefficients_ascending:number[]}};
 export const stages=["Valve opens","Valve closes","First observed rise","One-minute recheck","End of recorded window"];
 export function replayFrame(rows:ArchivedTrial[],index:number,stage:number,sim:boolean,clockMs?:number){
   const original=rows[index],graph:AutoPairGraph={asOf:0,keys:[],coefficients:original.calibration?.coefficients_ascending??[0,1],samples:{},events:[]};
   const first=Date.parse(rows[0].receipt.startedAt),seen=new Set<string>(),matched:DiscoveryRun["matches"]=[];
   const carried=new Map<string,{raw:number;vwc:number}>();
-  let current!:ReturnType<typeof replay>, isolated=true, pulse=7;
+  let current!:ReturnType<typeof replay>, verdict:string|null=null, isolated=true, pulse=7,simStart=first;
   for(let i=0;i<=index;i++){
-    const orig=rows[i],t=sim?completeScenario(orig):orig,open=Date.parse(t.receipt.startedAt),close=Date.parse(t.receipt.closedAt);
-    const start=sim?first+i*82000:open,shift=start-open,phase=i===index?stage:sim?3:4;
+    const orig=rows[i],t=sim?modeledTrial(orig,rows[0].reporting_before_first_pulse.length):orig,open=Date.parse(t.receipt.startedAt),close=Date.parse(t.receipt.closedAt);
+    const start=sim?simStart:open,shift=start-open,phase=i===index?stage:4;
     const stops=[0,close-open,Date.parse(orig.accepted_match.first_observed_at)-open,close-open+60000,Date.parse(t.window_end)-open];
     const elapsed=i===index && clockMs!==undefined?Math.min(stops[phase+1]??Infinity,Math.max(stops[phase],clockMs)):stops[phase];
     current=replay(t,undefined,elapsed);isolated=open+elapsed<=Date.parse(t.window_end);
@@ -23,13 +24,19 @@ export function replayFrame(rows:ArchivedTrial[],index:number,stage:number,sim:b
     const latest=new Map<string,{raw:number;vwc:number}>();
     for(const r of [...t.baseline,...t.observations]){
       const at=Date.parse(r.at);if(at>asOf || at>=Date.parse(t.window_end))continue;
-      if(at>=open && Date.parse(r.began)<open)continue;
+      if(at>=open && Date.parse(r.began)<open || sim && i>0 && at<open)continue;
       const prev=sim?carried.get(r.key):undefined,base=bases.get(r.key);
       const value=prev&&base?{raw:prev.raw+(r.raw-base.raw),vwc:prev.vwc+(r.vwc-base.vwc)}:r;
       (graph.samples[r.key]??=[]).push([at+shift,value.raw,value.vwc]);latest.set(r.key,value);
     }
     if(sim)for(const [key,value] of latest)carried.set(key,value);
-    const winner=sim?current.threePassWinner:(phase===4?orig.accepted_match.probe:null);
+    const scored=fieldComparison(t,asOf);
+    const wet=t.accepted_match.probe,b=t.baseline.filter(p=>p.key===wet&&Date.parse(p.at)<open).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).slice(-2);
+    const last=t.observations.filter(p=>p.key===wet&&Date.parse(p.began)>=open&&Date.parse(p.at)<=asOf&&Date.parse(p.at)<Date.parse(t.window_end)).sort((a,b)=>Date.parse(a.at)-Date.parse(b.at)).at(-1);
+    if(b.length===2&&last){const delta=last.vwc-(b[0].vwc+b[1].vwc)/2; current={...current,suggested:delta>=.3?wet:null,lastRisePoints:delta};}
+    verdict=scored.verdict==="Hold"?null:scored.verdict;
+    if(sim)simStart+=Date.parse(t.window_end)-open;
+    const winner=sim?verdict:(phase===4?orig.accepted_match.probe:null);
     if(winner){
       matched.push({pot,name:"Pot "+pot,sensorKey:winner,valveKey:"",delta:current.lastRisePoints??0});
     }
@@ -44,6 +51,6 @@ export function replayFrame(rows:ArchivedTrial[],index:number,stage:number,sim:b
     preview:current.suggested&&stage>=2?[{key:current.suggested,delta:current.lastRisePoints??0,rawDelta:0}]:[],
     pulse:{seconds:Math.round(pulse),single:Math.round(pulse)}};
   const start=Date.parse(original.receipt.startedAt);
-  const stops=[0,pulse*1000,Date.parse(original.accepted_match.first_observed_at)-start,(pulse*1000)+60000, Date.parse(original.window_end)-start];
-  return {graph,run,result:current,isolated,pot,pulse,end:sim?3:4,stops};
+  const stops=[0,pulse*1000,Date.parse(original.accepted_match.first_observed_at)-start,(pulse*1000)+60000, Date.parse((sim?modeledTrial(original,rows[0].reporting_before_first_pulse.length):original).window_end)-start];
+  return {graph,run,result:current,isolated,pot,pulse,verdict,end:4,stops};
 }

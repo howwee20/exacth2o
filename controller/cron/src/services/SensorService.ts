@@ -68,6 +68,11 @@ export class SensorService {
     }
   }
 
+  async sweepCapture(key:string) {
+    if(!this.sensorManager) throw Error("Reader unavailable");
+    return this.sensorManager.sweepCapture(key);
+  }
+
   async operateSensor(boardSerial: string, sensorAddress: string, measurements: number = 1): Promise<ISoilData[] | null> {
     const data: ISoilData[] = []
     if (!this.sensorManager) {

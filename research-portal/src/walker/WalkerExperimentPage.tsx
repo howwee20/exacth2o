@@ -11,13 +11,14 @@ import { useWalkerOverview } from "../WalkerObservationView";
 import { ExperimentPage } from "../product/ExperimentPage";
 import { WalkerStudyHistory } from "./WalkerStudyHistory";
 import { loadWalkerSetupAccess, setWalkerStudyState, type WalkerStudyAction } from "../walkerExperimentClient";
+import { supabase } from "../supabase";
 import { WalkerWateringRules } from "./WalkerWateringRules";
 import { WalkerAutoPairReplay } from "./WalkerAutoPairReplay";
 import { WalkerCreateExperiment } from "./WalkerCreateExperiment";
 
 export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; userId?: string }) {
   const view=usePortalQueryValue("view"), setup=usePortalQueryValue("setup");
-  if(view==="walker-new-experiment" && setup==="rules") return <WalkerWateringRules />;
+  if(view==="walker-new-experiment" && setup==="rules") return <WalkerWateringRules key={userId} />;
   if(view==="walker-new-experiment" && setup==="replay") return <WalkerAutoPairReplay />;
   return <WalkerStudyPage onBack={onBack} userId={userId}/>;
 }
@@ -48,12 +49,14 @@ function WalkerStudyPage({onBack,userId}:{onBack:()=>void;userId?:string}) {
     if (id) void loadWalkerTraceExperiment(userId, id).then(data => { if (active) setRecord(data); }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
   }, [id, userId]);
+  const [rulesAdmin,setRulesAdmin]=useState<string|null>(null);
+  useEffect(()=>{let live=true;if(creating&&userId)void supabase.rpc("walker_water_rules_admin").then(({data})=>{if(live)setRulesAdmin(data===true?userId:null)});return()=>{live=false}},[creating,userId]);
   const setupAccess = { autoPairReady: access?.autopair_ready ?? false };
   // New experiment opens as its own page, as it does on every system.
   if (creating) return <section className="px-page px-new-experiment-page">
     <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
     <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"replay",play:"1"}}>Play simulation</PortalLink>
-    <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>
+    {userId&&rulesAdmin===userId&&<PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>}
     <WalkerCreateExperiment key="new" study={null} presentation="inline" {...setupAccess}
       onClose={() => navigatePortal({ view: "home" })} onSaved={study => { rememberWalkerStudy(userId, study); navigatePortal({ view: "walker" }, { extra: { study: study.id } }); }} />
   </section>;

@@ -76,7 +76,7 @@ export function buildMachine({projectId, deviceId, record = null, routes = [], e
   return Object.freeze({
     projectId,
     deviceId,
-    registered: true,
+    registered: true, readerProtocol:row.autopair_reader_version===2?2:1,
     enabled,
     label: String(row.label || 'This system').slice(0, 60),
     reason: enabled ? null

@@ -38,6 +38,7 @@ import {
 } from "./model.ts";
 import { appendCapture, openingSamples, sinceRecheck, latestThree, RECHECK_MS, type OpeningWatch } from "./trial-clock.ts";
 import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
+import {twoSweep} from "../_shared/two-sweep.mjs";
 type Phase =
   | "baseline"
   | "pulse"
@@ -69,7 +70,7 @@ type Trace = {
   pot: number; seconds: number; single?: boolean; command: string;
   before: Record<string, Sample[]>; after: Record<string, Sample[]>;
   queuedAt: number; openedAt?: number; acknowledgedAt?: number;
-  comparisonPasses?: number;
+  baselinePasses?:number; recheckAt?:number; comparisonPasses?: number;
   // Every identity that was eligible, with the outcome of its last read. Absent on older traces.
   eligible?: string[]; reads?: Record<string, ReadNote>; decisions?: CoverageDecision[];
 };
@@ -78,7 +79,7 @@ type FieldPlan = {
   field: { pot: number; key: string; before: number; after: number }[];
 };
 type Progress = {
-  timing?: 1; openingWatch?: OpeningWatch;
+  rule?:2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // One pot at a time: the next valve opens only after this pot has a clear match.
   sequence?: boolean;
   installNext?: boolean; // the controller takes 19 pairings at a time
@@ -215,6 +216,19 @@ async function saved(m: Machine, id: unknown) {
       .eq("device_id", m.deviceId).in("status", [...SAVED_STATUSES]).maybeSingle(),
   ) as Run | null;
 }
+function joinedTrace(g:Progress){
+  const opening=openingSamples(g.openingWatch,g.openedAt);
+  return Object.fromEntries(g.candidates.map(k=>[k,[...(opening[k]??[]),...(g.after[k]??[])]]));
+}
+function twoSweepPreview(g: Progress) {
+  const trace=joinedTrace(g);
+  return g.candidates.flatMap(key=>{
+    const b=g.baseline[key],p=trace[key]?.at(-1);
+    if(b?.length!==2||!p)return [];
+    const delta=p.v-(b[0].v+b[1].v)/2, rawDelta=(p.raw??0)-((b[0].raw??0)+(b[1].raw??0))/2;
+    return delta>0 ? [{key,delta,rawDelta}] : [];
+  }).sort((a,b)=>b.delta-a.delta).slice(0,5);
+}
 function liveTrace(r: Run, m: Machine): Trace | null {
   const g = r.progress, pot = r.setup.pots[g.potIndex]?.pot;
   if (!pot) return null;
@@ -222,21 +236,21 @@ function liveTrace(r: Run, m: Machine): Trace | null {
   return {
     pot, seconds: single ? m.singlePulseSeconds : m.pulseSeconds, single,
     command: g.command,
-    before: g.baseline, after: g.timing && !g.openingWatch?.initialized && g.openingWatch?.command === g.command ? openingSamples(g.openingWatch,g.openedAt) : g.after, queuedAt: g.pulseAt || 0,
-    ...(g.series ? { comparisonPasses: 2 } : {}),
+    before: g.baseline, after: g.rule===2 && g.openingWatch ? joinedTrace(g) : g.timing && !g.openingWatch?.initialized && g.openingWatch?.command === g.command ? openingSamples(g.openingWatch,g.openedAt) : g.after, queuedAt: g.pulseAt || 0,
+    ...(g.rule===2 ? {baselinePasses:2,comparisonPasses:2,recheckAt:g.openingWatch?.due}: g.series ? { comparisonPasses: 2 } : {}),
     openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
-    eligible: g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
+    eligible: g.rule===2 ? g.candidates : g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
   };
 }
-const postPasses = (g: Progress) => g.series ? 3 : g.singlePot ? 4 : 3;
+const postPasses = (g: Progress) => g.rule===2 ? 2 : g.series ? 3 : g.singlePot ? 4 : 3;
 function covered(g: Progress, post = 0): Coverage {
   const out = new Set(g.leftOut?.map((p) => p.key));
   return coverage(
-    g.probes.map((p) => p.key).filter((key) => !out.has(key)),
+    g.rule===2 ? g.candidates : g.probes.map((p) => p.key).filter((key) => !out.has(key)),
     g.baseline,
     g.after,
     g.reads,
-    { baseline: 3, post },
+    { baseline: g.rule===2?2:3, post },
     g.decisions,
   );
 }
@@ -332,7 +346,7 @@ const visible = (
       leftOut: r.progress.leftOut?.map((p) => p.key) ?? [],
       watch: shownWatch(r, detail),
       preview: r.progress.phase === "observe"
-        ? rankResponses(
+        ? r.progress.rule===2 ? twoSweepPreview(r.progress) : rankResponses(
           r.progress.baseline,
           r.progress.timing && !r.progress.openingWatch?.initialized ? openingSamples(r.progress.openingWatch,r.progress.openedAt) : r.progress.after,
           r.progress.candidates,
@@ -747,12 +761,65 @@ async function checkpoint(r: Run) {
   return !saved.error && saved.data?.length === 1;
 }
 function resetScans(g: Progress) {
+  delete g.localSweep;
   g.pass = 0;
   g.cursor = 0;
   g.tries = 0;
   delete g.fill;
 }
+// Read one whole eligible fleet locally. Polling this receipt cannot start a second
+// acquisition; if the Pi loses an acknowledged job the pot holds.
+async function strictScan(r:Run,i:Inventory) {
+  const g=r.progress, base=g.phase==="baseline", pot=r.setup.pots[g.potIndex].pot;
+  const reader=i.machine.reader;if(!reader)throw noReader(i.machine);
+  const assigned=new Set(g.matches.map(p=>p.sensorKey));
+  const eligible=unpairedProbes(i).filter(p=>!assigned.has(p.key));
+  const keys=eligible.map(p=>p.key).sort();
+  if(!keys.length||keys.length!==g.probes.filter(p=>!assigned.has(p.key)).length||
+     eligible.some(p=>!g.probes.some(old=>old.id===p.id&&old.key===p.key)))throw Error("Eligible probes changed. Review the fleet.");
+  g.candidates=keys;
+  const points=base?g.baseline:g.after;
+  if(g.pass<2){
+    const existing=!!g.localSweep, id=g.localSweep??crypto.randomUUID();
+    const call=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
+      headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
+      body:JSON.stringify({id,keys,existing}),signal:AbortSignal.timeout(12000)});
+    if(!call.ok)throw Error("Local fleet reader unavailable ("+call.status+").");
+    const job=await call.json();
+    if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
+    g.localSweep=id;g.cursor=job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
+    if(job.end===null)return;
+    const due=g.openingWatch?.due;
+    if(!Number.isFinite(job.start)||!Number.isFinite(job.end)||job.end<job.start||job.end>Date.now()+1000||(!base&&(due===undefined||job.start<due)))throw Error("Invalid sweep time.");
+    const values=new Map<string,Sample>();
+    for(const row of job.rows){
+      const v=vwc(g,row.raw);
+      if(!keys.includes(row.key)||values.has(row.key)||!Number.isFinite(row.raw)||row.raw<=0||!Number.isFinite(v)||
+        !Number.isFinite(row.began)||!Number.isFinite(row.c)||row.began<job.start||row.c<row.began||row.c>job.end||
+        row.began<=(points[row.key]?.at(-1)?.c??0))throw Error("Invalid or repeated sensor acquisition.");
+      values.set(row.key,{v,raw:row.raw,c:row.c,t:row.c});
+    }
+    for(const [key,v] of values){(points[key]??=[]).push(v);remember(g,key,"ok")}
+    delete g.localSweep;g.cursor=0;g.pass++;
+    if(job.missing.length||values.size!==keys.length){
+      for(const key of keys)if(!values.has(key))remember(g,key,"silent");
+      if(!base)g.archive=liveTrace(r,i.machine)!;
+      throw Error("Missing reading. Held pot "+pot+".");
+    }
+    if(g.pass<2)return;
+  }
+  if(base){
+    if(keys.some(k=>points[k]?.length!==2))throw Error("Incomplete baseline.");
+    g.phase="pulse";g.command=crypto.randomUUID();g.openingWatch={command:g.command,cursor:0,samples:{}};g.message="Baseline ready for pot "+pot;return;
+  }
+  const judge=twoSweep(keys,g.baseline,g.after,g.openedAt??NaN,g.openingWatch?.due??NaN);
+  const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:deltas.every(d=>d>=.30-1e-9)})).sort((a,b)=>b.delta-a.delta);
+  const best=rises.find(x=>x.key===judge.winner)??null;
+  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,judge.reason);
+}
+
 async function scan(r: Run, i: Inventory) {
+  if(r.progress.rule===2)return await strictScan(r,i);
   const g = r.progress;
   const baseline = g.phase === "baseline",
     first = baseline && !g.candidates.length && g.pass === 0;
@@ -996,23 +1063,14 @@ async function scan(r: Run, i: Inventory) {
   const rises = rankResponses(g.baseline, forMatching, comparable(g));
   const winner = clearResponse(rises, complete);
   const best = (g.series || oneByOne(g)) && winner && winner.delta < .3 ? null : winner;
-  const evidence = (g.evidence ??= {})[pot] = {
-    rises: rises.slice(0, 8), // the saved trace keeps every sensor
-    complete,
-    coverage: cov,
-    reason: best
-      ? "Clear response"
-      : gap
-      ? gap
-      : !complete
-      ? "Incomplete readings"
-      : rises.length
-      ? "No distinct, sustained rise"
-      : "No rise recorded",
-  };
+  finishScan(r,i,pot,complete,cov,rises,best,best?"Clear response":gap||(!complete?"Incomplete readings":rises.length?"No distinct, sustained rise":"No rise recorded"));
+}
+function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string) {
+  const g=r.progress;
+  const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason};
   if (best && g.timing && g.openedAt) {
-    const base=g.baseline[best.key]?.at(-1)?.v;
-    const first=g.after[best.key]?.find(s=>s.c !== undefined && base !== undefined && s.v-base>=.3);
+    const base=g.rule===2 ? (g.baseline[best.key][0].v+g.baseline[best.key][1].v)/2 : g.baseline[best.key]?.at(-1)?.v;
+    const first=[...(openingSamples(g.openingWatch,g.openedAt)[best.key]??[]),...(g.after[best.key]??[])].find(s=>s.c !== undefined && base !== undefined && s.v-base>=.3);
     if (first?.c) g.evidence![pot].firstRiseMs=first.c-g.openedAt;
   }
   const prior = best
@@ -1097,6 +1155,7 @@ async function scan(r: Run, i: Inventory) {
   resetScans(g);
   // Recent post-pulse measurements can seed the next pot. Always take one new
   // reading per probe and run the ordinary stability check before opening a valve.
+  if(g.rule===2)g.candidates=g.candidates.filter(k=>!g.matches.some(m=>m.sensorKey===k));
   const reuse = complete && g.candidates.every((key) => {
     const samples = g.after[key];
     return oneByOne(g)
@@ -1356,9 +1415,27 @@ async function copyScheduled(r: Run, w: Watch) {
 }
 // One bounded, serialized read per probe per visit. This only observes; the timed
 // valve closes independently, including if this worker dies while reading.
-async function captureOpening(g: Progress, i: Inventory) {
+async function captureOpening(g: Progress, i: Inventory, stop=false) {
   const w=g.openingWatch;
   if (!w || w.command !== g.command || !g.candidates.length) return;
+  if(g.rule===2){
+    const reader=i.machine.reader;if(!reader)throw noReader(i.machine);
+    const keys=[...g.candidates].sort(), eligible=new Map(unpairedProbes(i).map(p=>[p.key,p.id]));
+    if(keys.some(k=>eligible.get(k)!==g.probes.find(p=>p.key===k)?.id))throw Error("Opening-watch inventory changed.");
+    if(stop&&!w.localId)return;
+    const existing=!!w.localId,id=w.localId??crypto.randomUUID();
+    const response=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
+      headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
+      body:JSON.stringify({id,keys,existing,stop}),signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw Error("Opening watch unavailable.");
+    const job=await response.json();
+    if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows))throw Error("Invalid opening watch receipt.");
+    w.localId=id;
+    for(const row of job.rows)if(keys.includes(row.key)&&Number.isFinite(row.began)&&Number.isFinite(row.c)&&Number.isFinite(row.raw))
+      appendCapture(w,row.key,{asked:row.began,c:row.c,t:Date.now(),raw:row.raw,v:vwc(g,row.raw)});
+    if(stop||job.end!==null)delete w.localId;
+    return;
+  }
   const began=Date.now(), allowed=new Map(probes(i).map(p=>[p.key,p.id]));
   for(let n=0;n<g.candidates.length && Date.now()-began<6000;n++) {
     const asked=Date.now();
@@ -1386,7 +1463,7 @@ async function pulse(r: Run, i: Inventory) {
   if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
     throw Error("The outlet is outside the current continuation step.");
   }
-  const free = g.series || g.singlePot ? unpairedProbes(i) : runProbes(r.setup, i, g);
+  const free = g.rule===2 || g.series || g.singlePot ? unpairedProbes(i) : runProbes(r.setup, i, g);
   if (g.probes.some(probe => !free.some(current => current.key === probe.key && current.id === probe.id))) {
     throw Error("Available probes changed. Refresh the baseline before continuing.");
   }
@@ -1738,10 +1815,10 @@ async function step(r: Run, action: string) {
     if (Date.now()-w.due > observeMs(g)) throw Error("The observation window expired. This outlet will not be pulsed again automatically.");
     if(Date.now()<w.due) { await captureOpening(g,i); return; }
     if(w.nextPass && Date.now()<w.nextPass) return;
-    if(!w.initialized) { g.after=openingSamples(w,g.openedAt); w.initialized=true; w.samples={}; }
+    if(!w.initialized) { if(g.rule===2)await captureOpening(g,i,true); g.after=g.rule===2?{}:openingSamples(w,g.openedAt); w.initialized=true; if(g.rule!==2)w.samples={}; }
     const pass=g.pass;
     await scan(r,i);
-    if(g.phase==="observe" && g.pass!==pass) w.nextPass=Date.now()+RECHECK_MS;
+    if(g.rule!==2 && g.phase==="observe" && g.pass!==pass) w.nextPass=Date.now()+RECHECK_MS;
   }
   else if (
     g.phase === "observe" &&
@@ -1905,8 +1982,8 @@ Deno.serve(async (req) => {
       const trace: Trace | null = record[0]?.trace ?? null;
       // Older traces kept no eligible list. The run's own last readings still cover its last pulse.
       const cov = trace?.eligible
-        ? coverage(trace.eligible, trace.before, trace.after, trace.reads, {
-          baseline: 3,
+        ? coverage(trace.eligible, trace.before, trace.baselinePasses===2 ? Object.fromEntries(Object.entries(trace.after).map(([k,rows])=>[k,rows.filter(s=>(s.c??0)>=(trace.recheckAt??Infinity))])) : trace.after, trace.reads, {
+          baseline: trace.baselinePasses??3,
           // Older traces carry no single-pot flag; their single test was always 10 seconds.
           post: trace.comparisonPasses ?? ((trace.single ?? trace.seconds === 10) ? 4 : 3),
         }, trace.decisions)
@@ -1948,12 +2025,14 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       const coefficients = checkSelection(i, setup);
-      const prospective = runProbes(setup, i);
+      const strict=m.readerProtocol===2;
+      if(strict && setup.retest)throw Error("AutoPair uses only unassigned probes.");
+      const prospective = strict?unpairedProbes(i):runProbes(setup, i);
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
       }
       const progress: Progress = {
-        sequence: true, timing: 1,
+        sequence: true, timing: 1, ...(strict?{rule:2 as const}:{}),
         evidence: {},
         phase: "baseline",
         potIndex: 0,
@@ -2196,6 +2275,7 @@ Deno.serve(async (req) => {
         issues: [],
         message: "Reading a new baseline for the unresolved pots.",
       };
+      delete g.localSweep;
       delete g.fill;
       delete g.unsure;
       delete g.coverage;

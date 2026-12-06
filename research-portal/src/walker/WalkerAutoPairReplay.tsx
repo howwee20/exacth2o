@@ -24,29 +24,30 @@ export function WalkerAutoPairReplay() {
   const [sim,mode]=useState(true),[index,select]=useState(0),[phase,step]=useState(0);
   useEffect(()=>{let on=true;loadTrials().then(r=>{if(on)setRows(r)}).catch(()=>{if(on)err(true)});return()=>{on=false}},[]);
   const frame=useMemo(()=>rows?.[index]?replayFrame(rows,index,phase,sim,elapsed):null,[rows,index,phase,sim,elapsed]);
-  const result=frame?.result, end=sim?3:4;
+  const result=frame?.result, end=4;
   useEffect(()=>{
     if(!playing||!rows||!frame)return;
     const timer=window.setTimeout(()=>{
       if(phase<end) {
-        const next=(elapsed??frame.stops[phase])+3500;
+        const next=(elapsed??frame.stops[phase])+(sim?17500:3500);
         if(next>=frame.stops[phase+1]) {advanceClock(undefined);step(phase+1)} else advanceClock(next);
       }
-      else if(sim && result?.threePassWinner && index+1<rows.length){select(index+1);step(0);advanceClock(undefined)}
+      else if(sim && frame?.verdict && index+1<rows.length){select(index+1);step(0);advanceClock(undefined)}
       else play(false);
     },phase===end?850:170);
     return ()=>window.clearTimeout(timer);
-  },[playing,rows,sim,phase,end,index,frame,result?.threePassWinner,elapsed]);
+  },[playing,rows,sim,phase,end,index,frame,frame?.verdict,elapsed]);
   return <section className="px-page is-wide px-experiment-page is-traces" aria-label="AutoPair replay">
     <PortalLink className="px-home-button" to={{view:"walker-new-experiment"}}>← Experiment setup</PortalLink>
     {error?<p role="alert">Could not read the saved trials.</p>:!rows?<p role="status">Loading saved trials…</p>:!frame||!result?<p>No trials available for this account.</p>:
     <LiveSensorTraces busy={false} run={frame.run} replayGraph={frame.graph} playbackControls={<div className="px-toolbar ap-replay-controls">
       <label>Data <select aria-label="Data" value={sim?"simulation":"recorded"} onChange={e=>{play(false);advanceClock(undefined);mode(e.target.value==="simulation");step(0);select(0)}}><option value="simulation">Simulation</option><option value="recorded">Field recording</option></select></label>
+      {sim&&<span className="px-subtitle">Simulated · 7 s water · 60 s wait · 2 min for the initial fleet sweep</span>}
       <label>Pot <select value={index} onChange={e=>{play(false);advanceClock(undefined);select(Number(e.target.value));step(0)}}>{rows.map((r,j)=><option key={r.target.pot} value={j}>{r.target.pot}</option>)}</select></label>
       <button type="button" className="px-button is-small" onClick={()=>{if(!playing&&phase===end){advanceClock(undefined);step(0);if(index===rows.length-1)select(0)}play(!playing)}}>{playing?"Pause":sim?"Play simulation":"Play recording"}</button>
-      {phase<end?<button type="button" className="px-button is-small" onClick={()=>{play(false);advanceClock(undefined);step(phase+1)}}>Next · {stages[phase+1]}</button>:<button type="button" className="px-button is-small" onClick={()=>{play(false);advanceClock(undefined);select((index+1)%rows.length);step(0)}}>{index===rows.length-1?"Replay from first pot":sim?"Continue simulation":"View next recorded trial"}</button>}
-      <p className="px-subtitle" role="status"><b>Pot {frame.pot} · {stages[phase]}</b> {phase<1?"":phase===1?`· ${frame.pulse.toFixed(1)} s`:result.threePassWinner?`· Matched ${result.threePassWinner.split(":").at(-1)}`:!sim&&phase===4?`· Field confirmed ${rows[index].accepted_match.probe.split(":").at(-1)}`:
-        (result.suggested?`· ${result.suggested.split(":").at(-1)} +${result.lastRisePoints!.toFixed(2)} VWC points · ${((frame.stops[2])/1000).toFixed(1)} s`:"")+(phase===3?" · Incomplete fleet check":"")}</p>
+      {phase<end?<button type="button" className="px-button is-small" onClick={()=>{play(false);advanceClock(undefined);step(phase+1)}}>Next · {sim&&phase===3?"Second sweep complete":stages[phase+1]}</button>:<button type="button" className="px-button is-small" onClick={()=>{play(false);advanceClock(undefined);select((index+1)%rows.length);step(0)}}>{index===rows.length-1?"Replay from first pot":sim?"Continue simulation":"View next recorded trial"}</button>}
+      <p className="px-subtitle" role="status"><b>Pot {frame.pot} · {sim&&phase===4?"Second sweep complete":stages[phase]}</b> {phase<1?"":phase===1?`· ${frame.pulse.toFixed(1)} s`:frame.verdict?`· Matched ${frame.verdict.split(":").at(-1)}`:!sim&&phase===4?`· Field confirmed ${rows[index].accepted_match.probe.split(":").at(-1)}`:
+        (result.suggested?`· ${result.suggested.split(":").at(-1)} +${result.lastRisePoints!.toFixed(2)} VWC points · ${((frame.stops[2])/1000).toFixed(1)} s`:"")+(phase===3?(sim?" · First sweep begins":" · Incomplete fleet check"):"")}</p>
     </div>}/>}
   </section>;
 }

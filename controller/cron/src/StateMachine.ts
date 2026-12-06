@@ -1252,6 +1252,8 @@ class StateMachine {
     return this.pairingService.isPairingsFetched()
   }
 
+  sweepCapture(key:string) { return this.sensorService.sweepCapture(key) }
+
   async operateSensor(boardSerialId: string, sensorAddress: string, measurements: number = 1): Promise<any> {
     return await this.sensorService.operateSensor(boardSerialId, sensorAddress, measurements)
   }

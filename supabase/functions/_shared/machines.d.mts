@@ -21,6 +21,7 @@ export type Machine = Readonly<{
   projectId: string;
   deviceId: string;
   registered: boolean;
+  readerProtocol?: 1|2;
   enabled: boolean;
   label: string;
   reason: string | null;
