@@ -25,8 +25,8 @@ export type WalkerLiveStatus = {
   project_id: string;
   device_id: string;
   device_name: string;
-  observation_only: true;
-  portal_control_available: false;
+  observation_only: boolean;
+  portal_control_available: boolean;
   expected_sensor_count: number;
   evidenced_sensor_count: number;
   current_sensor_count: number;

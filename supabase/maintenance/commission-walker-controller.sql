@@ -16,8 +16,7 @@ drop trigger if exists block_walker_portal_access on public.portal_access;
 drop function if exists public.walker_observation_block_membership();
 
 update public.machine_installations set
-  disabled_reason = 'Confirm the valves first.',
-  pulse_seconds = 10, single_pulse_seconds = 10,
+  calibration_enabled = true, disabled_reason = null,
   reader_base_url = 'https://a1c4ace2b367fbee8521f1aff6a6329b.balena-devices.com/owner-health',
   reader_secret = 'EXACTH2O_WALKER_READER', hold_secret = 'EXACTH2O_WALKER_HOLD_SECRET',
   updated_at = now()

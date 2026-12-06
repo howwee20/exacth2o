@@ -311,5 +311,84 @@ test('physical match feeds its new study pot and leaves the old slot pending',as
  await expect(page.locator('#experiment-pots .pot-toggle').filter({hasText:'51'})).toContainText('20');
  await expect(page.getByRole('link',{name:'Inspect Pot 51'})).toBeVisible();
  await page.getByRole('button',{name:'Watering',exact:true}).click();
- await expect(page.getByRole('region',{name:'Watering activity'}).getByRole('status')).toHaveText('1 opening');
+ await expect(page.getByRole('region',{name:'Watering activity'}).getByRole('status')).toHaveText('1–1 of 1');
+});
+
+test("the water-free AutoPair replay runs to the next pot without any control or study writes", async ({page})=>{
+  const {calls}=await open(page);
+  const base=1800000000000,iso=(s:number)=>new Date(base+s*1000).toISOString();
+  const archived=(pot:number,wet:string)=>{const row=(key:string,s:number,vwc:number)=>({key,at:iso(s),began:iso(s),vwc,raw:1800+vwc}); return {
+    target:{pot},receipt:{status:"closed",startedAt:iso(0),closedAt:iso(7)},window_end:iso(100),
+    reporting_before_first_pulse:["mock:X","mock:Y","mock:Z"],reserved_before:[],
+    baseline:["mock:X","mock:Y","mock:Z"].flatMap(k=>[-15,-10,-5].map(s=>row(k,s,1))),
+    observations:[row(wet,20,4)],accepted_match:{probe:wet,first_observed_at:iso(20),baseline_vwc:1,first_observed_vwc:4}
+  }};
+  const methods:string[]=[];
+  await page.route("**/rest/v1/walker_study_autopair_trials?*",async r=>{
+    methods.push(r.request().method());const query=new URL(r.request().url()).searchParams;
+    expect(query.get("project_id")).toBe("eq."+project);expect(query.get("device_id")).toBe("eq."+device);
+    const listing=query.get("select")==="study_id";
+    if(!listing)expect(query.get("study_id")).toBe("eq."+studyId);
+    await r.fulfill({json:listing?{study_id:studyId}:[{evidence:archived(51,"mock:X")},{evidence:archived(52,"mock:Y")}]});
+  });
+  await page.goto("/portal?view=walker-new-experiment&setup=replay");
+  await expect(page.getByRole("heading",{name:"AutoPair simulation · Walker Pi"})).toBeVisible(); await page.getByLabel("Data",{exact:true}).selectOption("recorded");
+  await page.getByRole("button",{name:"Next · Valve closes"}).click();
+  await page.getByRole("button",{name:"Next · First observed rise"}).click();
+  await page.getByRole("button",{name:"Next · One-minute recheck"}).click();
+  await expect(page.getByRole("status").filter({hasText:"Incomplete fleet check"})).toBeVisible();
+  await page.getByLabel("Data",{exact:true}).selectOption("simulation");
+  await page.getByRole("button",{name:"Play simulation"}).click();
+  await expect(page.getByText("Pot 52 · Valve opens",{exact:true})).toBeVisible();
+  await expect(page.getByRole("status").filter({hasText:"Matched Y"})).toBeVisible();
+  expect(methods).toEqual(["GET","GET"]);
+  expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
+});
+
+test("private six-pot replay preserves the experiment chart and one marker per watering",async({page})=>{
+  const fixture=process.env.WALKER_AUTOPAIR_FIXTURE,dir=process.env.WALKER_AUTOPAIR_FRAMES;
+  test.skip(!fixture,"Supply the private field archive to replay the real six trials");
+  const fs=await import("node:fs/promises");
+  const archive=JSON.parse(await fs.readFile(fixture!,"utf8"));
+  const {calls}=await open(page);
+  await page.route("**/rest/v1/walker_study_autopair_trials?*",r=>r.fulfill({json:new URL(r.request().url()).searchParams.get("select")==="study_id"?{study_id:studyId}:archive.map((evidence:unknown)=>({evidence}))}));
+  await page.setViewportSize({width:1320,height:860});await page.goto("/portal?view=walker-new-experiment&setup=replay");
+  const screen=page.getByRole("region",{name:"Calibration traces"});
+  await expect(screen.getByRole("heading",{name:"AutoPair simulation · Walker Pi"})).toBeVisible();
+  if(dir)await fs.mkdir(dir,{recursive:true});
+  for(let i=0;i<6;i++){
+    for(let step=0;step<4;step++){
+      if(step)await screen.getByRole("button",{name:/^Next ·/}).click();
+      await expect(screen.locator(".trace-time-mark.is-opening")).toHaveCount(i+1);
+      await expect(screen.getByRole("group",{name:/Change in VWC \(points\) for 45 sensors/})).toBeVisible();
+      if(dir)await screen.screenshot({path:dir+"/pot-"+(51+i)+"-"+step+".png",animations:"disabled"});
+    }
+    await expect(screen.getByRole("button",{name:new RegExp("Pot "+(51+i)+", matched to")})).toBeVisible();
+    if(i<5)await screen.getByRole("button",{name:"Continue simulation"}).click();
+  }
+  await expect(screen.getByRole("status").filter({hasText:"6/6 matched"})).toBeVisible();
+  await screen.getByRole("button",{name:/Pot 51 · .*Simulated watering/}).click();
+  await expect(screen.locator(".dt-moment")).toContainText("7.0 s");
+  await page.setViewportSize({width:390,height:844});
+  await expect.poll(()=>page.evaluate(()=>[...document.querySelectorAll("body *")].filter(el=>el.getBoundingClientRect().right>innerWidth+1 && !el.closest(".ap-pots,[hidden]")).slice(0,12).map(el=>[el.tagName,el.className,el.getBoundingClientRect().right]))).toEqual([]);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
+});
+
+test("rule review saves an individual decision and never sends a watering command",async({page})=>{
+  const {calls}=await open(page);let row:Record<string,unknown>|null=null;
+  await page.route("**/rest/v1/walker_water_rule_reviews?*",async r=>{
+    const method=r.request().method();
+    if(method==="POST")row=r.request().postDataJSON();
+    else if(method==="DELETE")row=null;
+    await r.fulfill({json:method==="GET"&&row?[row]:[]});
+  });
+  await page.goto("/portal?view=walker-new-experiment&setup=rules");
+  await page.getByText("Manual watering",{exact:true}).click();
+  const line=page.getByRole("group",{name:"1–60 seconds per outlet."});
+  await line.getByRole("button",{name:"Approve",exact:true}).click();await expect(line.getByText("Approved")).toBeVisible();
+  await line.getByText("Mark for deletion",{exact:true}).click();await expect(line.getByText("Marked for deletion")).toBeVisible();
+  await page.reload();await page.getByText("Manual watering",{exact:true}).click();await expect(line.getByText("Marked for deletion")).toBeVisible();
+  await line.getByText("Marked for deletion").click();await expect(line.getByText("Approve",{exact:true})).toBeVisible();
+  expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
 });

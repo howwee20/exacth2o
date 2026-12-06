@@ -865,6 +865,7 @@ test("manual_water waits for a normal close before reporting a clean pulse", asy
     { api, dryRun: false, manualWaterEnabled: true, manualWaterMaxSeconds: 60, manualWaterMaxValveSeconds: 120 },
   );
   assert.equal(result.interrupted, undefined);
+  assert.ok(Number.isFinite(Date.parse(result.pulses[0].closedAt)));
   assert.ok(calls.some(([method, path]) => method === "GET" && path.startsWith("/valves/pulse/")));
 });
 

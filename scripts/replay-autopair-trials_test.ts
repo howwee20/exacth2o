@@ -11,14 +11,14 @@ function trial(): Trial {
   return {
     target: { pot: 3 },
     receipt: { status: "closed", startedAt: time(0), closedAt: time(5000) },
-    window_end: time(60000),
+    window_end: time(95000),
     reporting_before_first_pulse: ["x", "X"],
     reserved_before: [],
     baseline: ["x", "X"].flatMap((k) =>
       [-9000, -6000, -3000].map((ms) => row(k, ms, 1))
     ),
     observations: ["x", "X"].flatMap((k) =>
-      [7000, 9000, 11000].map((ms) => row(k, ms, k === "X" ? 4 : 1))
+      [7000, 9000, 67000].map((ms) => row(k, ms, k === "X" ? 4 : 1))
     ),
   };
 }
@@ -57,11 +57,16 @@ Deno.test("cross-pulse samples, duplicates, and readings from the next outlet ca
     row("X", 6000, 30, -1000),
     row("X", 7000, 2),
     row("X", 7000, 2),
-    row("X", 60000, 32),
+    row("X", 95000, 32),
   ];
   const r = replay(t, Date.parse(time(-1000)));
   ok(
     r.comparable === 1 && r.fullSeries === 0 && r.firstObservedMs === 7000 &&
       r.lastRisePoints === 1 && r.baselineAfterPreviousPulse === false,
   );
+});
+
+Deno.test("a wet capture during the pulse is visible immediately but cannot confirm before the minute",()=>{
+  const t=trial();t.observations.unshift(row("X",2500,4));
+  const r=replay(t,undefined,2500);ok(r.suggested==="X"&&r.firstObservedMs===2500&&r.threePassWinner===null);
 });

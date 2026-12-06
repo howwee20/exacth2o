@@ -36,6 +36,7 @@ import {
   valveId,
   withDecision,
 } from "./model.ts";
+import { appendCapture, openingSamples, sinceRecheck, latestThree, RECHECK_MS, type OpeningWatch } from "./trial-clock.ts";
 import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
 type Phase =
   | "baseline"
@@ -77,6 +78,7 @@ type FieldPlan = {
   field: { pot: number; key: string; before: number; after: number }[];
 };
 type Progress = {
+  timing?: 1; openingWatch?: OpeningWatch;
   // One pot at a time: the next valve opens only after this pot has a clear match.
   sequence?: boolean;
   installNext?: boolean; // the controller takes 19 pairings at a time
@@ -92,7 +94,7 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { rises: Rise[]; complete: boolean; reason: string; coverage?: Coverage }
+    { rises: Rise[]; complete: boolean; reason: string; firstRiseMs?: number; coverage?: Coverage }
   >;
   watch?: Watch;
   reads?: Record<string, ReadNote>; // last outcome for every eligible probe
@@ -220,7 +222,7 @@ function liveTrace(r: Run, m: Machine): Trace | null {
   return {
     pot, seconds: single ? m.singlePulseSeconds : m.pulseSeconds, single,
     command: g.command,
-    before: g.baseline, after: g.after, queuedAt: g.pulseAt || 0,
+    before: g.baseline, after: g.timing && !g.openingWatch?.initialized && g.openingWatch?.command === g.command ? openingSamples(g.openingWatch,g.openedAt) : g.after, queuedAt: g.pulseAt || 0,
     ...(g.series ? { comparisonPasses: 2 } : {}),
     openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
     eligible: g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
@@ -332,18 +334,19 @@ const visible = (
       preview: r.progress.phase === "observe"
         ? rankResponses(
           r.progress.baseline,
-          r.progress.after,
+          r.progress.timing && !r.progress.openingWatch?.initialized ? openingSamples(r.progress.openingWatch,r.progress.openedAt) : r.progress.after,
           r.progress.candidates,
         ).filter((rise) => !r.progress.matches.some((match) => match.sensorKey === rise.key)).slice(0, 5)
         : [],
       status: r.status,
       setup: r.setup,
       message: r.progress.message,
-      phase: !r.progress.singlePot && r.progress.phase === "observe" &&
+      recheckAt: r.progress.timing && r.progress.phase === "observe" ? r.progress.openingWatch?.nextPass ?? r.progress.openingWatch?.due : undefined,
+      phase: !r.progress.timing && !r.progress.singlePot && r.progress.phase === "observe" &&
           Date.now() - (r.progress.acknowledgedAt ?? 0) < 60000
         ? "soak"
         : r.progress.phase,
-      soakUntil: r.progress.phase === "observe"
+      soakUntil: !r.progress.timing && r.progress.phase === "observe"
         ? (r.progress.acknowledgedAt ?? 0) + 60000
         : undefined,
       scan: ["baseline", "observe"].includes(r.progress.phase)
@@ -402,6 +405,15 @@ async function sensorInventory(machine: Machine) {
     assignments.map((a) => normalizedValveKey(a.valve_key_snapshot)),
   );
   const occupiedPots = new Set(assignments.map((a) => a.pot_number));
+  const recordingRows=requireData(await db.rpc("autopair_recording_holds",{p_project: project,p_device:device}));
+  for(const h of recordingRows as {pot_number:number|null;sensor_key:string|null}[]) {
+    if(h.sensor_key) occupiedSensors.add(h.sensor_key);
+    if(h.pot_number!=null) {
+      occupiedPots.add(h.pot_number);
+      const on=machine.map.find(p=>p.pot===h.pot_number);
+      if(on?.relayAddress!=null && on.channel!=null) occupiedValves.add(normalizedValveKey(on.relayAddress+":"+on.channel));
+    }
+  }
   const pairs: Pair[] = config.pairings;
   for (const p of pairs) {
     if (names.has(p.name)) {
@@ -488,7 +500,10 @@ async function calibrationGraph(r: Run, m: Machine) {
       if (p?.ok !== true || !String(p.pulseId).startsWith(cmd.id+":")) continue;
       const pot = routes.get(normalizedValveKey(String(p.pulseId).slice(cmd.id.length+1)) ?? "");
       const at = Date.parse(p.startedAt);
-      if (pot && Number.isFinite(at) && at >= since) events.push({id:p.pulseId,pot,at,source:"Valve pulse"});
+      if (pot && Number.isFinite(at) && at >= since) {
+        const closed=Date.parse(p.closedAt);
+        events.push({id:p.pulseId,pot,at,...(Number.isFinite(closed) && closed>=at?{end:closed}:{}),source:"Valve pulse"});
+      }
     }
   }
   for (const e of requireData(automatic)) {
@@ -816,7 +831,7 @@ async function scan(r: Run, i: Inventory) {
       const v = g.coefficients.reduceRight((value, c) => value * raw + c, 0);
       const c = "raw" in read ? read.capturedAt : undefined;
       const last = readings[key]?.at(-1)?.c ?? 0;
-      const fresh = oneByOne(g)
+      const fresh = g.timing ? c !== undefined && c > last && c >= asked-1000 && c <= Date.now()+1000 && (baseline || c >= (g.openingWatch?.due ?? Infinity)) : oneByOne(g)
         // A repeated or pre-water capture is not a new reading. Both times are the controller's own.
         ? c === undefined || (c > last && (baseline || c >= (g.openedAt ?? 0)))
         : !g.series || (c && c > (readings[key]?.at(-1)?.c ?? 0) &&
@@ -836,9 +851,10 @@ async function scan(r: Run, i: Inventory) {
     }
     g.tries = 0;
     g.cursor++;
-    if ((g.series || oneByOne(g)) && !baseline && g.pass === 2) {
+    if ((g.series || oneByOne(g)) && !baseline && (g.timing
+      ? g.cursor===keys.length && sinceRecheck(g.after,g.candidates,g.openingWatch?.due ?? Infinity) : g.pass === 2)) {
       // Two complete comparisons on both boards, plus a third independent capture of the winner.
-      const ranks = rankResponses(g.baseline, g.after, comparable(g));
+      const ranks = rankResponses(g.baseline, g.timing ? latestThree(g.after) : g.after, comparable(g));
       if (ranks[0]?.delta >= .3 && clearResponse(ranks, !coverageGap(covered(g, 2)))) {
         early = true;
         break;
@@ -886,7 +902,7 @@ async function scan(r: Run, i: Inventory) {
   }
   g.cursor = 0;
   g.pass++;
-  if (g.pass < passes) {
+  if ((!early || !g.timing) && g.pass < passes) {
     if ((g.series || oneByOne(g)) && !baseline && g.pass === 2) {
       const leader = rankResponses(g.baseline, g.after, comparable(g))[0]?.key;
       if (leader) g.candidates = [leader, ...g.candidates.filter(k => k !== leader)];
@@ -963,6 +979,7 @@ async function scan(r: Run, i: Inventory) {
     }
     g.phase = "pulse";
     g.command = crypto.randomUUID();
+    if (g.timing) g.openingWatch = { command: g.command, cursor: 0, samples: {} };
     g.message = "Baseline ready for pot " + r.setup.pots[g.potIndex].pot;
     return;
   }
@@ -970,10 +987,10 @@ async function scan(r: Run, i: Inventory) {
   const needed = early ? 2 : passes;
   const cov = g.coverage = covered(g, needed);
   const gap = coverageGap(cov);
-  const complete = !gap &&
+  const complete = !gap && (!g.timing || sinceRecheck(g.after,g.candidates,g.openingWatch?.due ?? Infinity)) &&
     g.candidates.every((k) => (g.after[k]?.length ?? 0) >= needed);
   // Single-pot trials show the immediate response and score three subsequent readings.
-  const forMatching = g.singlePot
+  const forMatching = g.timing ? latestThree(g.after) : g.singlePot
     ? Object.fromEntries(g.candidates.map(k => [k, (g.after[k] ?? []).slice(-3)]))
     : g.after;
   const rises = rankResponses(g.baseline, forMatching, comparable(g));
@@ -993,6 +1010,11 @@ async function scan(r: Run, i: Inventory) {
       ? "No distinct, sustained rise"
       : "No rise recorded",
   };
+  if (best && g.timing && g.openedAt) {
+    const base=g.baseline[best.key]?.at(-1)?.v;
+    const first=g.after[best.key]?.find(s=>s.c !== undefined && base !== undefined && s.v-base>=.3);
+    if (first?.c) g.evidence![pot].firstRiseMs=first.c-g.openedAt;
+  }
   const prior = best
     ? g.matches.find((m) => m.sensorKey === best.key)
     : undefined;
@@ -1068,6 +1090,7 @@ async function scan(r: Run, i: Inventory) {
   g.pulseAt = 0;
   delete g.openedAt;
   delete g.acknowledgedAt;
+  delete g.openingWatch;
   g.potIndex = g.queue
     ? (g.queue.shift() ?? r.setup.pots.length)
     : g.potIndex + 1;
@@ -1331,6 +1354,21 @@ async function copyScheduled(r: Run, w: Watch) {
     w.reads[row.sensor_key] = { state: "ok", t: c, last: c };
   }
 }
+// One bounded, serialized read per probe per visit. This only observes; the timed
+// valve closes independently, including if this worker dies while reading.
+async function captureOpening(g: Progress, i: Inventory) {
+  const w=g.openingWatch;
+  if (!w || w.command !== g.command || !g.candidates.length) return;
+  const began=Date.now(), allowed=new Map(probes(i).map(p=>[p.key,p.id]));
+  for(let n=0;n<g.candidates.length && Date.now()-began<6000;n++) {
+    const asked=Date.now();
+    if(w.due && asked>=w.due) break;
+    const key=g.candidates[w.cursor++ % g.candidates.length], probe=g.probes.find(p=>p.key===key);
+    if(!probe || allowed.get(key)!==probe.id) continue;
+    const result=await rawProbe(probe,i.machine);
+    if("raw" in result && result.capturedAt !== undefined) appendCapture(w,key,{asked,t:Date.now(),c:result.capturedAt,raw:result.raw,v:vwc(g,result.raw)});
+  }
+}
 async function pulse(r: Run, i: Inventory) {
   const m = i.machine, project = m.projectId, device = m.deviceId;
   const g = r.progress,
@@ -1393,6 +1431,7 @@ async function pulse(r: Run, i: Inventory) {
   );
   if (hold.length) throw Error("Manual watering is in progress.");
   const now = Date.now();
+  const armed = g.timing ? captureOpening(g,i).catch(() => {}) : Promise.resolve();
   const queued = await db.rpc("pulse_rhee_discovery", {
     run_id: r.id,
     expected_revision: r.revision,
@@ -1400,6 +1439,7 @@ async function pulse(r: Run, i: Inventory) {
     cmd: g.command,
     expected_valve: v.key,
   });
+  await armed;
   if (queued.error) {
     // An SQLSTATE means the database rejected the pulse and rolled back: nothing was queued.
     if (/^[0-9A-Z]{5}$/.test(queued.error.code ?? "") &&
@@ -1482,11 +1522,12 @@ async function receipt(r: Run, m: Machine) {
   const opened = Date.parse(timed?.startedAt);
   const routeKey = route(m.map, pot).key;
   const recordedRoute = String(timed?.pulseId ?? "").split(":").slice(1).join(":");
-  const verifiedTimer = !g.series || (timed?.commandId === c.id && c.id &&
+  const expectedSeconds = g.singlePot ? m.singlePulseSeconds : m.pulseSeconds;
+  const verifiedTimer = (!g.series && !g.timing) || (timed?.commandId === c.id && c.id &&
     String(timed?.pulseId ?? "").startsWith(c.id + ":") && c.result?.failSafe === "controller_timed_pulse" &&
     normalizedValveKey(recordedRoute) === normalizedValveKey(routeKey) &&
-    c.result?.durationSeconds === m.singlePulseSeconds && Number.isFinite(opened) &&
-    Date.parse(c.completed_at) - opened >= m.singlePulseSeconds * 1000 - 500);
+    c.result?.durationSeconds === expectedSeconds && Number.isFinite(opened) &&
+    Date.parse(c.completed_at) - opened >= expectedSeconds * 1000 - 500);
   const clean = verifiedTimer && c.status === "succeeded" && c.result &&
     c.result.dryRun === false && Array.isArray(c.result.pulses) &&
     c.result.pulses.length === 1 && !c.result?.interruptions?.length &&
@@ -1519,9 +1560,18 @@ async function receipt(r: Run, m: Machine) {
   const openedAt = Date.parse(c.result.pulses[0]?.startedAt);
   if (Number.isFinite(openedAt)) g.openedAt = openedAt;
   g.acknowledgedAt = Date.parse(c.completed_at) || Date.now();
+  if (g.timing) {
+    const w=g.openingWatch;
+    if (!w || w.command!==g.command || !g.openedAt) throw Error("Opening watch does not match this receipt.");
+    // Older executors return the verified completion time after observing closure.
+    const closed = timed.closedAt == null ? g.acknowledgedAt : Date.parse(timed.closedAt);
+    if (!Number.isFinite(closed) || closed < opened + expectedSeconds*1000-500 || closed > g.acknowledgedAt+1000)
+      throw Error("The closing time on this pulse could not be verified.");
+    w.closedAt=closed; w.due=closed+RECHECK_MS;
+  }
   g.phase = "observe";
   resetScans(g);
-  g.message = g.singlePot ? "Pulse confirmed. Reading the first sensor responses." : "Pulse confirmed. Waiting for water to reach the probes.";
+  g.message = g.timing ? "Valve closed. Watching the probes until the one-minute recheck." : g.singlePot ? "Pulse confirmed. Reading the first sensor responses." : "Pulse confirmed. Waiting for water to reach the probes.";
 }
 async function apply(r: Run, i: Inventory) {
   const matches = r.progress.matches;
@@ -1673,12 +1723,26 @@ async function step(r: Run, action: string) {
       .gte("started_at", new Date(g.pulseAt).toISOString()).limit(1));
     if (otherWater.length) throw Error("Manual watering overlapped this trial. Review the response before advancing.");
   }
-  if (g.sequence && !g.singlePot && g.phase === "observe" && await otherWatering(r, i)) {
+  if ((g.timing || (g.sequence && !g.singlePot)) && g.phase === "observe" && await otherWatering(r, i)) {
     throw Error("Other watering overlapped this trial. Review the response before advancing.");
   }
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
-  else if (g.phase === "receipt") await receipt(r, m);
+  else if (g.phase === "receipt") {
+    await receipt(r, m);
+    if (g.timing && r.status === "running" && (g.phase as Phase) !== "review") await captureOpening(g,i);
+  }
+  else if (g.phase === "observe" && g.timing) {
+    const w=g.openingWatch;
+    if (!w?.due || w.command!==g.command || !g.openedAt) throw Error("Cannot verify the pulse observation window.");
+    if (Date.now()-w.due > observeMs(g)) throw Error("The observation window expired. This outlet will not be pulsed again automatically.");
+    if(Date.now()<w.due) { await captureOpening(g,i); return; }
+    if(w.nextPass && Date.now()<w.nextPass) return;
+    if(!w.initialized) { g.after=openingSamples(w,g.openedAt); w.initialized=true; w.samples={}; }
+    const pass=g.pass;
+    await scan(r,i);
+    if(g.phase==="observe" && g.pass!==pass) w.nextPass=Date.now()+RECHECK_MS;
+  }
   else if (
     g.phase === "observe" &&
     (!!g.singlePot || Date.now() - (g.acknowledgedAt ?? Date.now()) >= 60000)
@@ -1889,7 +1953,7 @@ Deno.serve(async (req) => {
         throw Error("There are too few free probes.");
       }
       const progress: Progress = {
-        sequence: true,
+        sequence: true, timing: 1,
         evidence: {},
         phase: "baseline",
         potIndex: 0,

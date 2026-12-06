@@ -82,7 +82,7 @@ test('a registered system reached through another controller is refused, never t
 
 test('unsafe saved values fall back to safe ones', () => {
   const odd = buildMachine({...BENCH, record: {...record, pulse_seconds: 60, single_pulse_seconds: 0, single_probe_pattern: '(', reader_base_url: 'http://plain.example', reader_secret: 'lower-case'}, routes, env: {'lower-case_USER': 'x', 'lower-case_PASSWORD': 'y'}});
-  assert.deepEqual([odd.pulseSeconds, odd.singlePulseSeconds], [3, 10]);
+  assert.deepEqual([odd.pulseSeconds, odd.singlePulseSeconds], [7, 7]);
   assert.equal(odd.singleProbePattern, null);
   assert.equal(odd.reader, null);
 });
@@ -122,4 +122,9 @@ test('a machine that has gone quiet is waited for, not treated as having no read
   assert.equal(quiet({reports_address: true}), true);
   assert.equal(quiet({}), false);
   assert.equal(buildMachine({...BENCH, record: {...record, reader_base_url: null, reports_address: true}, routes, reported: 'https://a.trycloudflare.com'}).quiet, false);
+});
+test('new installations use seven seconds without altering explicit shorter hardware profiles',()=>{
+  const {pulse_seconds:unused,single_pulse_seconds:single,...defaults}=record;
+  const standard=buildMachine({...BENCH,record:defaults,routes});
+  assert.deepEqual([standard.pulseSeconds,standard.singlePulseSeconds],[7,7]);
 });

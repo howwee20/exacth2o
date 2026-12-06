@@ -842,7 +842,8 @@ export async function executeCommand(command, options) {
           }
           if (!status?.closedAt && !status?.interruptedBy) {
             interruptions.push({ pulseId, interruptedBy: "close_not_confirmed", status: status?.status ?? null });
-          } else if (status?.interruptedBy) interruptions.push({ pulseId, interruptedBy: status.interruptedBy, closedAt: status.closedAt ?? null });
+          } else if (status?.closedAt && !status.interruptedBy) pulse.closedAt = status.closedAt;
+          else if (status?.interruptedBy) interruptions.push({ pulseId, interruptedBy: status.interruptedBy, closedAt: status.closedAt ?? null });
         } catch (error) {
           interruptions.push({ pulseId, interruptedBy: "status_unavailable", error: String(error?.message || error).slice(0, 200) });
         }

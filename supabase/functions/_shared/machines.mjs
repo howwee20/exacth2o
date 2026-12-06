@@ -65,7 +65,7 @@ export function buildMachine({projectId, deviceId, record = null, routes = [], e
     return Object.freeze({
       projectId, deviceId, registered: false, enabled: false, label: 'This system',
       reason: 'Calibration is not set up on this system yet.',
-      map: Object.freeze([]), singleProbePattern: null, pulseSeconds: 3, singlePulseSeconds: 10,
+      map: Object.freeze([]), singleProbePattern: null, pulseSeconds: 7, singlePulseSeconds: 7,
       controllerBase: null, reader: null, holdSecret: null, defaultCurve: null, quiet: false, outputLimit: null,
     });
   }
@@ -85,8 +85,8 @@ export function buildMachine({projectId, deviceId, record = null, routes = [], e
       : 'No valve route is confirmed on this system yet.',
     map,
     singleProbePattern: pattern(row.single_probe_pattern),
-    pulseSeconds: seconds(row.pulse_seconds, 3),
-    singlePulseSeconds: seconds(row.single_pulse_seconds, 10),
+    pulseSeconds: seconds(row.pulse_seconds, 7),
+    singlePulseSeconds: seconds(row.single_pulse_seconds, 7),
     controllerBase: base,
     reader: readerFor(row, base, env),
     holdSecret: secretName.test(row.hold_secret ?? '') ? (env[row.hold_secret] || null) : null,

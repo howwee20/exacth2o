@@ -1032,7 +1032,7 @@ function ExperimentBuilderContent({
             {unpairedPots.size>0 ? <footer className="experiment-builder-actions">
               {machine && !machine.singleProbe && <p role="status">{machine.label} needs a probe reader before AutoPair can start.</p>}
               {!discovery && <p role="status" className={autopairReady ? "xb-ready" : undefined}>{autopairReadiness == null ? "Checking the controller…" : autopairReady ? "Controller ready" : autopairReadiness.reasons.join(" ")}</p>}
-              {discoveryReview && <p>{testCount} {testCount===1?"outlet":"outlets"} · {machine?.pulseSeconds??10} s each, one at a time · baseline first</p>}
+              {discoveryReview && <p>{testCount} {testCount===1?"outlet":"outlets"} · {machine?.pulseSeconds??7} s each, one at a time · baseline first</p>}
               {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Name and soil curve needed</p>}
               {discovery && <p>Autopair setup open on {discovery.system??machine?.label??"this system"} · <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
               <button type="button" className="is-primary" disabled={discoveryBusy || !draft.name.trim() || !selectedCurve || (discoveryReview && (!!discovery || calibrationRunning || machine?.singleProbe === false || !autopairReady))} onClick={()=>discoveryReview?void discoveryAction("start"):setReviewedSetup(setupSignature)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>

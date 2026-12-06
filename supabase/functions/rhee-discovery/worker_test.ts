@@ -57,7 +57,7 @@ let reader: (key: string, n: number) => Response | Promise<Response>;
 let rpcMode: "ok" | "committed-then-502" | "lost" | "cooling";
 let level: Record<string, number>;
 const asked: Record<string, number> = {};
-const normal = (key: string) => json({ sensorKey: key, rawValue: level[key] });
+const normal = (key: string) => json({ sensorKey: key, rawValue: level[key], capturedAt:new Date().toISOString() });
 
 function reset(pots: number[], probes = keys) {
   others = [];
@@ -213,6 +213,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
     piCalls.push({ host: url.host, auth: req.headers.get("Authorization") ?? "", key });
     return reader(key, ++asked[key]);
   }
+  if (url.pathname === "/rest/v1/rpc/autopair_recording_holds") return json([]);
   if (url.pathname === "/auth/v1/user") return json({ id: "owner" });
   if (url.pathname === "/rest/v1/rpc/rhee_watch_scheduled") {
     const b=await req.json();
@@ -242,6 +243,7 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
       );
     }
     commands.push({
+      id:crypto.randomUUID(),route:b.expected_valve,
       client_request_id: b.cmd,
       command_type: "manual_water",
       requested_at: new Date().toISOString(),
@@ -337,7 +339,7 @@ async function tick(target: Record<string, any> = run) {
   await resp.body?.cancel();
 }
 async function until(done: () => boolean, limit = 40, target: Record<string, any> = run) {
-  for (let n = 0; n < limit && !done(); n++) await tick(target);
+  for (let n = 0; n < limit && !done(); n++) { if(target.progress.timing) skew+=5000; await tick(target); }
   if (!done()) throw Error("stuck: " + JSON.stringify(target.progress.message));
 }
 const check = (ok: unknown, why: string) => {
@@ -351,6 +353,13 @@ const confirm = (extra: Cmd = {}) =>
     result: { dryRun: false, pulses: [{}] },
     ...extra,
   });
+function confirmTimed(seconds:number) {
+  const cmd=commands.at(-1)!, startedAt=new Date().toISOString();
+  skew +=seconds*1000;
+  const closedAt=new Date().toISOString();
+  confirm({started_at:startedAt,completed_at:closedAt,result:{dryRun:false,failSafe:"controller_timed_pulse",durationSeconds:seconds,
+    pulses:[{ok:true,commandId:cmd.id,pulseId:cmd.id+":"+cmd.route,startedAt,closedAt}]}});
+}
 const options = { sanitizeOps: false, sanitizeResources: false };
 
 Deno.test(
@@ -878,7 +887,7 @@ Deno.test("a second machine runs its own Autopair: own reader, own valve map, ow
   check(piCalls.length >= 12 && piCalls.every((c) => c.host === "pi2.test" && c.auth === basic("bench", "bench-pass") && benchKeys.includes(c.key)), "every read went to the second machine's reader with its own credentials");
   await tick(bench);
   check(bench.progress.phase === "receipt" && rpcBodies.length === 1 && rpcBodies[0].run_id === bench.id && rpcBodies[0].expected_valve === "0x20:1", "the pulse is asked for this machine's own valve route: " + JSON.stringify(rpcBodies));
-  confirm();
+  confirmTimed(3);
   await tick(bench);
   level["Q1:2"] += 40;
   skew += 61000;
@@ -1249,7 +1258,7 @@ Deno.test("a paired pot still needs the retest choice before it can be watered",
 // ---------------------------------------------------------------- any number of pots
 // A whole run at the pace measured on Rhee on December 1: 4.9 s a read, about 7 minutes a pass over 85 sensors.
 type Plant = {
-  pots: number; sensors: number; readMs?: number; tauMs?: number; rise?: number;
+  pots: number; sensors: number; pulseSeconds?:number; readMs?: number; tauMs?: number; rise?: number;
   wrong?: Record<number, string | null>; bad?: (key: string, n: number, at: number) => boolean;
   offline?: (at: number) => boolean; gap?: (pot: number) => number; maxTicks?: number;
 };
@@ -1259,7 +1268,7 @@ async function wholeRun(p: Plant) {
   benchKeys = list;
   benchOutlets = p.pots;
   for (const k of list) asked[k] = 0;
-  machineRows = [rheeRecord, { ...benchRecord(), pulse_seconds: 10, single_pulse_seconds: 10 }];
+  machineRows = [rheeRecord, { ...benchRecord(), pulse_seconds: p.pulseSeconds??10, single_pulse_seconds:p.pulseSeconds??10 }];
   const wet: Record<string, number> = {}; // when water reached each sensor
   const begun = Date.now();
   online = () => !p.offline?.(Date.now() - begun);
@@ -1279,6 +1288,7 @@ async function wholeRun(p: Plant) {
   const started = await call({ action: "start", version: 2, setup: benchSetup(Array.from({ length: p.pots }, (_, n) => n + 1)) });
   if (!started.run) throw Error("did not start: " + started.error);
   const target = others.at(-1)!;
+  if(p.pulseSeconds)target.progress.timing=1;
   let ticks = 0, largest = 0;
   const drive = async () => {
     for (; target.status === "running" && ticks < (p.maxTicks ?? 60000); ticks++) {
@@ -1287,8 +1297,7 @@ async function wholeRun(p: Plant) {
       if (target.progress.phase === "receipt" && commands.at(-1)!.status === "queued") {
         const reached = p.wrong && pot in p.wrong ? p.wrong[pot] : truth(pot);
         if (reached) wet[reached] = Date.now();
-        confirm({ result: { dryRun: false, pulses: [{ startedAt: new Date(Date.now()).toISOString() }] } });
-        skew += 10000;
+        confirmTimed(p.pulseSeconds??10);
         Object.assign(commands.at(-1)!, { completed_at: new Date().toISOString() });
         skew += p.gap?.(pot) ?? 0;
       }
@@ -1409,3 +1418,52 @@ Deno.test("a pot whose name is on another pot's valve is never reported as saved
   check(/already used for another outlet/.test(said), "it says why: " + said);
   check(installs === 0, "nothing was sent to the controller");
 });
+
+// Drive the portal worker itself with an in-memory timed controller and SDI reader.
+// The optional input is read on disk, never sent to a controller or committed to source.
+Deno.test("seven-second runs arm before opening, wait a minute after closure, and advance only after a fresh fleet recheck", options, async()=>{
+  reset([1,2,3,4,5,6]); run.progress.sequence=true; run.progress.timing=1;
+  machineRows[0].pulse_seconds=7;
+  const file=Deno.env.get("AUTOPAIR_FIELD_TRIALS");
+  const archive=file?JSON.parse(await Deno.readTextFile(file)):null;
+  const delays:number[]=archive?.map((r:any)=>r.accepted_match.seconds_from_open*1000)??[22000,17000,20000,23000,18000,21000];
+  const rises:number[]=archive?.map((r:any)=>r.accepted_match.delta_vwc_points)??[1,.8,.35,3,4,2];
+  const physical=[keys[4],keys[1],keys[5],keys[2],keys[0],keys[3]];
+  const levels=Object.fromEntries(keys.map(k=>[k,1800]));
+  let wetAt=Infinity,wetKey="",delta=0;
+  reader=k=>{
+    skew+=10;
+    const raw=levels[k]+(k===wetKey&&Date.now()>=wetAt?delta:0);
+    return json({sensorKey:k,rawValue:raw,capturedAt:new Date().toISOString()});
+  };
+  for(let ix=0;ix<6;ix++) {
+    await until(()=>run.progress.phase==="pulse",100);
+    const oldReads=piCalls.length;
+    await tick();
+    check(commands.length===ix+1 && run.progress.openingWatch?.command===run.progress.command && piCalls.length>oldReads,"armed in the pulse dispatch");
+    const open=Date.now(), command=commands.at(-1)!; wetAt=open+delays[ix];wetKey=physical[ix];
+    const base=levels[wetKey],slope=2*.00004*base-.1289;
+    delta=(-slope+Math.sqrt(slope*slope+4*.00004*rises[ix]))/(2*.00004);
+    confirmTimed(7); await tick();
+    const due=run.progress.openingWatch.due;
+    check(due-open===67000 && command.result.durationSeconds===7,"one minute after real closure");
+    for(const elapsed of [12000,21000,27000,46000,55000,60000]) {
+      skew+=Math.max(0,open+elapsed-Date.now()); await tick();
+      check(run.progress.phase==="observe" && run.progress.matches.length===ix && commands.length===ix+1,"never advances before due");
+    }
+    const seen=await act({action:"status",detail:true});
+    check(seen.run.trace.after[wetKey]?.length && seen.run.recheckAt===due,"early data is in the existing portal trace before recheck");
+    await until(()=>run.progress.matches.length===ix+1 || run.status==="review",100);
+    check(run.progress.matches[ix]?.sensorKey===wetKey && run.progress.evidence[ix+1].firstRiseMs>=delays[ix],"measured match and real observation latency");
+    check(commands.length===ix+1,"one physical command in mock per outlet");
+    levels[wetKey]+=delta; wetAt=Infinity;
+  }
+  check(run.status==="review"&&run.progress.matches.length===6&&commands.length===6,"all six unique measurements finish");
+});
+
+// Opt-in scale test. Mock database, local clock and synthetic SDI reader only.
+Deno.test({name:"100-pot Walker timing model",ignore:!Deno.env.get("AUTOPAIR_SCALE_TEST"),...options,fn:async()=>{
+  const w=await wholeRun({pots:100,sensors:100,pulseSeconds:7,readMs:14863,tauMs:20000});
+  const out=await w.drive();console.log("Walker scale model",JSON.stringify(out));
+  check(out.right===100 && !out.wrongMatches && out.pulses===100 && out.status==="review","Scale result "+JSON.stringify(out));
+}});

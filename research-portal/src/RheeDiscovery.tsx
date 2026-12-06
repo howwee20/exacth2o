@@ -17,7 +17,7 @@ type Scan = {pass:number; done:number; total:number; answering:number; readMs?:n
 type Issue = {t:number; probe:string; phase:string; pass:number; pot?:number; reason:string};
 type Unconfirmed = {pot:number; at:number; why:string};
 type Continuation = {pots:number[]; field:{pot:number;key:string;before:number;after:number}[]; startedAt?:number; canStart:boolean};
-export type DiscoveryRun = {readOnly?:boolean;closedAt?:string|null;tracedPots?:number[];continuation?:Continuation;projectId?:string;deviceId?:string;system?:string;pulse?:{seconds:number;single:number};sequence?:boolean;watch?:LiveWatch;leftOut?:string[];coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number;installed?:boolean}[]; missing:number[]};
+export type DiscoveryRun = {replay?:boolean;readOnly?:boolean;closedAt?:string|null;tracedPots?:number[];continuation?:Continuation;projectId?:string;deviceId?:string;system?:string;pulse?:{seconds:number;single:number};sequence?:boolean;watch?:LiveWatch;leftOut?:string[];coverage?:DiscoveryCoverage|null;singlePot?:number;lastPot?:number;trace?:DiscoveryTrace|null;id:string; owner:boolean; canClose?:boolean; status:string; setup:DiscoverySetup; phase:string; message:string; finished:number; pot?:number; scan?:Scan; soakUntil?:number; recheckAt?:number; issues?:Issue[]; unconfirmed?:Unconfirmed[]; updatedAt?:string; workerVersion?:number; preview?:Rise[]; evidence?:Record<string,{rises:Rise[]; reason:string}>; matches:{pot:number;name:string;sensorKey:string;valveKey:string;delta:number;installed?:boolean}[]; missing:number[]};
 // Which system a request is about. Autopair, its traces and its live readings belong to one system.
 export type DiscoveryScope = {projectId:string; deviceId?:string|null};
 const scoped=(scope?:DiscoveryScope)=>scope?{projectId:scope.projectId,...(scope.deviceId?{deviceId:scope.deviceId}:{})}:{};
@@ -85,9 +85,10 @@ export function useAutopairReadiness(projectId:string,deviceId:string|null|undef
   },[enabled,projectId,deviceId,key]);
   return enabled&&found?.key===key?found.readiness:null;
 }
-const singleSeconds=(run:DiscoveryRun)=>run.pulse?.single??10;
-const pulseSeconds=(run:DiscoveryRun)=>run.pulse?.seconds??10;
+const singleSeconds=(run:DiscoveryRun)=>run.pulse?.single??7;
+const pulseSeconds=(run:DiscoveryRun)=>run.pulse?.seconds??7;
 export function stateLabel(run:DiscoveryRun) {
+  if(run.replay)return run.status==="review"?(run.missing.length?"Needs review":"Complete"):run.phase==="pulse"?"Valve open":"Watching moisture";
   if(run.readOnly && run.status==='parked')return 'Review set aside';
   if(run.readOnly)return run.status==='failed'?'Failed · read only':'Closed · read only';
   if(run.status==='review')return 'Needs review';
@@ -101,6 +102,7 @@ export function stateLabel(run:DiscoveryRun) {
 const clock=(t:number)=>new Date(t).toLocaleTimeString();
 function scanLine(run:DiscoveryRun) {
   const s=run.scan;
+  if(run.phase==='observe' && run.recheckAt && Date.now()<run.recheckAt)return `Watching VWC · next fleet check at ${clock(run.recheckAt)}`;
   if(run.phase==='soak' && run.soakUntil)return `Reading probes again at ${clock(run.soakUntil)}`;
   if(!s || !['baseline','observe'].includes(run.phase))return '';
   const left=s.readMs?Math.ceil((s.total-s.done)*s.readMs/60000):0;

@@ -11,9 +11,17 @@ import { useWalkerOverview } from "../WalkerObservationView";
 import { ExperimentPage } from "../product/ExperimentPage";
 import { WalkerStudyHistory } from "./WalkerStudyHistory";
 import { loadWalkerSetupAccess, setWalkerStudyState, type WalkerStudyAction } from "../walkerExperimentClient";
+import { WalkerWateringRules } from "./WalkerWateringRules";
+import { WalkerAutoPairReplay } from "./WalkerAutoPairReplay";
 import { WalkerCreateExperiment } from "./WalkerCreateExperiment";
 
 export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; userId?: string }) {
+  const view=usePortalQueryValue("view"), setup=usePortalQueryValue("setup");
+  if(view==="walker-new-experiment" && setup==="rules") return <WalkerWateringRules />;
+  if(view==="walker-new-experiment" && setup==="replay") return <WalkerAutoPairReplay />;
+  return <WalkerStudyPage onBack={onBack} userId={userId}/>;
+}
+function WalkerStudyPage({onBack,userId}:{onBack:()=>void;userId?:string}) {
   const id = usePortalQueryValue("study");
   const creating = usePortalQueryValue("view") === "walker-new-experiment";
   const action = usePortalQueryValue("setup");
@@ -44,6 +52,8 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
   // New experiment opens as its own page, as it does on every system.
   if (creating) return <section className="px-page px-new-experiment-page">
     <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
+    <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"replay",play:"1"}}>Play simulation</PortalLink>
+    <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>
     <WalkerCreateExperiment key="new" study={null} presentation="inline" {...setupAccess}
       onClose={() => navigatePortal({ view: "home" })} onSaved={study => { rememberWalkerStudy(userId, study); navigatePortal({ view: "walker" }, { extra: { study: study.id } }); }} />
   </section>;

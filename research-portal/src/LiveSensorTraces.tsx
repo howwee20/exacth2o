@@ -31,10 +31,11 @@ export type LiveWatch = {
 };
 export type Observation = { t: number; by: string; text: string };
 type Event = { id:string; pot:number; at:number; end?:number; source:string };
-type Graph = { asOf:number; keys:string[]; coefficients:number[]; samples:Samples; events:Event[] };
+export type AutoPairGraph = { startAt?:number; asOf:number; keys:string[]; coefficients:number[]; samples:Samples; events:Event[] };
 const clock = (ms:number) => new Date(ms).toLocaleTimeString([], {hour:"numeric",minute:"2-digit",second:"2-digit"});
 const minutes = 60000;
 
+type Graph = AutoPairGraph;
 function sensorColor(key:string) {
   let hash = 2166136261;
   for (const char of key) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
@@ -50,8 +51,10 @@ const boardOf = (key:string) => key.slice(0, key.lastIndexOf(":"));
 const describeNothing = () => null;
 
 /** Calibration traces on the experiment page layout: the same header, toolbar, pot list, chart and time bar. */
-export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
-  const [graph,setGraph] = useState<Graph|null>(null);
+export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playbackControls}:{replayGraph?:Graph;playbackControls?:ReactNode;run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
+  const [remoteGraph,setGraph] = useState<Graph|null>(null);
+  const graph=replayGraph??remoteGraph;
+  const replaying=!!replayGraph;
   const [error,setError] = useState("");
   const [raw,setRaw] = useState(false);
   const [change,setChange] = useState(true);
@@ -73,16 +76,17 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
   const autoToken = run.id+":"+(run.watch?.startedAt ?? 0);
   useEffect(()=>{
     // A paused or fully matched AutoPair run waits for a decision. Starting live readings would hide it.
-    if (decisionPending) return;
+    if (replaying || decisionPending) return;
     if (run.setup.mode!=="calibration" || run.watch?.paused || !canStart || busy || !onAction || attempted.current === autoToken || sessionStorage.getItem(pauseKey)) return;
     // An expired monitor can renew while the graph is open. A failed or intentionally stopped
     // monitor stays stopped until the operator asks to resume.
     if (run.watch && run.message !== "" && !run.message.startsWith("Live readings ended after") && attempted.current) return;
     attempted.current=autoToken;
     onAction("monitor");
-  },[autoToken,canStart,busy,onAction,pauseKey,run.message,run.watch,run.setup.mode,decisionPending]);
+  },[autoToken,canStart,busy,onAction,pauseKey,run.message,run.watch,run.setup.mode,decisionPending,replaying]);
 
   useEffect(()=>{
+    if (replaying) return;
     let active=true, pending=false;
     const refresh=async()=>{
       if(pending) return;
@@ -98,7 +102,7 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
     void refresh();
     const stop=scheduleVisiblePolling(refresh,15000);
     return ()=>{active=false;stop();};
-  },[run.id,run.projectId,run.deviceId]);
+  },[run.id,run.projectId,run.deviceId,replaying]);
   const matched=useMemo(()=>{
     const groups=new Map([...run.setup.pots,...(run.setup.existing ?? [])].map(p=>[p.pot,p.group]));
     return new Map(run.matches.map(m=>[m.sensorKey,{pot:m.pot,group:groups.get(m.pot) ?? ""}]));
@@ -107,12 +111,16 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
   const firstOpening=useMemo(()=>Math.min(Infinity,...(graph?.events ?? []).map(e=>e.at)),[graph]);
   const series=useMemo<ChartSeries[]>(()=> (graph?.keys ?? []).map(name=>{
     const seen = new Map<number,number>();
+    const recorded = new Map<number,number>();
     // Only the fresh graph inventory can admit a key. Status polls publish new reads between history refreshes.
-    for(const [at,value] of [...(graph?.samples[name] ?? []), ...(run.watch?.samples?.[name] ?? [])]){
-      if(at >= (graph?.asOf ?? 0)-86400000 && Number.isFinite(value) && value>0) seen.set(at,value);
+    for(const [at,value,calibrated] of [...(graph?.samples[name] ?? []), ...(run.watch?.samples?.[name] ?? [])]){
+      if(at >= (graph?.asOf ?? 0)-86400000 && Number.isFinite(value) && value>0) {seen.set(at,value); if(replaying && Number.isFinite(calibrated)) recorded.set(at,calibrated);}
+    }
+    for(const s of [...(run.trace?.before[name]??[]),...(run.trace?.after[name]??[])]) {
+      if(s.raw!==undefined && Number.isFinite(s.raw) && s.raw>0) seen.set(s.c??s.t,s.raw);
     }
     const levels=[...seen].sort(([a],[b])=>a-b).flatMap(([timestampMs,count])=>{
-      const value=raw ? count : graph?.coefficients.length ? graph.coefficients.reduceRight((v,c)=>v*count+c,0) : NaN;
+      const value=raw ? count : recorded.has(timestampMs) ? recorded.get(timestampMs)! : graph?.coefficients.length ? graph.coefficients.reduceRight((v,c)=>v*count+c,0) : NaN;
       if(!Number.isFinite(value))return [];
       return [{timestampMs,value}];
     });
@@ -121,14 +129,15 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
     const points=change ? levels.map(p=>({...p,value:p.value-base})) : levels;
     const pot=matched.get(name);
     const treatment=/drought/i.test(pot?.group ?? "") ? "drought" : /control/i.test(pot?.group ?? "") ? "control" : "unknown";
-    return {name,kind:"sensor",potNumber:pot?.pot ?? 0,zone:0,treatment,plantGroup:"unknown",color:pot ? autoPairColor(run.setup.pots,pot.pot) : sensorColor(name),
+    return {name,kind:"sensor",potNumber:pot?.pot ?? 0,zone:0,treatment,plantGroup:"unknown",color:pot ? autoPairColor(run.setup.pots,pot.pot) : name===run.preview?.[0]?.key && run.pot ? autoPairColor(run.setup.pots,run.pot) : sensorColor(name),
       points,rawPointCount:points.length,
       // Field trials can take several rapid readings from one probe. The newest intervals
       // describe its current sweep better than the median across those earlier trials.
       expectedIntervalMs:observedCadenceMs(points.slice(-9)),invalidCount:0,duplicateCount:0,conflictingDuplicateCount:0};
-  }),[graph,run.watch?.samples,raw,change,matched,firstOpening,run.setup.pots]);
+  }),[graph,run.watch?.samples,run.trace,raw,change,matched,firstOpening,run.setup.pots,run.preview,run.pot,replaying]);
   // Before the first match every sensor is equal. After it, the rest step back.
-  const quietNames=useMemo(()=>matched.size ? new Set(series.filter(s=>!matched.has(s.name)).map(s=>s.name)) : undefined,[series,matched]);
+  const leader=run.preview?.[0]?.key;
+  const quietNames=useMemo(()=>matched.size || leader ? new Set(series.filter(s=>!matched.has(s.name)&&s.name!==leader).map(s=>s.name)) : undefined,[series,matched,leader]);
   const reporting=series.filter(s=>s.points.length);
   const activeSensor=selected && reporting.some(s=>s.name===selected) && !hidden.has(selected) ? selected : null;
   const visible=useMemo(()=>new Set(series.filter(s=>!hidden.has(s.name)).map(s=>s.name)),[series,hidden]);
@@ -138,11 +147,12 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
     return [...groups].sort(([a],[b])=>a.localeCompare(b));
   },[series]);
   const marks=useMemo(()=>[
-    ...(graph?.events ?? []).map(e=>({id:e.id,at:e.at,end:e.end,label:eventLabel(e),note:false,pot:e.pot,color:run.matches.some(m=>m.pot===e.pot) ? autoPairColor(run.setup.pots,e.pot) : undefined})),
+    ...(graph?.events ?? []).map(e=>({id:e.id,at:e.at,end:e.end,label:eventLabel(e),note:false,pot:e.pot,color:autoPairColor(run.setup.pots,e.pot)})),
     ...(run.setup.observations ?? []).filter(n=>n.t>=(graph?.asOf ?? 0)-86400000).map(n=>({id:"note-"+n.t,at:n.t,label:clock(n.t)+" · "+n.text,note:true,pot:undefined,color:undefined})),
-  ].sort((a,b)=>a.at-b.at),[graph,run.setup.observations,run.setup.pots,run.matches]);
+  ].sort((a,b)=>a.at-b.at),[graph,run.setup.observations,run.setup.pots]);
   const bounds=useMemo(()=>{
     if(!graph) return null;
+    if(graph.startAt!==undefined)return {startMs:graph.startAt,endMs:Math.max(graph.asOf,graph.startAt+60000)};
     const earliest=Math.min(...series.map(s=>s.points[0]?.timestampMs ?? Infinity),...marks.map(e=>e.at),graph.asOf-minutes);
     const latest=Math.max(graph.asOf,...series.map(s=>s.points.at(-1)?.timestampMs ?? 0));
     return {startMs:Math.max(graph.asOf-86400000,earliest-minutes),endMs:latest};
@@ -205,6 +215,7 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu}:{run:DiscoveryRu
         </DisclosureMenu>
       </div>
     </div></div>
+    {playbackControls}
     {error && <div className="banner error" role="alert">{error}</div>}
     <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
       <section ref={dashboardMainRef} className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}>

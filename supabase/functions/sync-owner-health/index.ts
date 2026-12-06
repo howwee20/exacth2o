@@ -16,6 +16,7 @@ import { uptimeSecondsFromSources } from "./uptime-policy.mjs";
 import { acquireLeaseWithin, leaseWaitMs } from "./lease-policy.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { anySecretMatches } from "../_shared/secret-compare.mjs";
+import { scopedSync } from "./scoped-sync.mjs";
 import { machinesToSync } from "./machines-to-sync.mjs";
 
 // Every registered machine's health is read the same way: from its own health program, at its
@@ -1314,14 +1315,6 @@ serve(async (request) => {
   });
 
   const syncSecretAuthorized = hasSyncSecret(request);
-  if (!syncSecretAuthorized) {
-    return jsonResponse(
-      { error: "Server ingestion authorization is required" },
-      401,
-      origin,
-    );
-  }
-
   let syncRequest: SyncRequest = {};
   try {
     const parsed = await request.json();
@@ -1332,7 +1325,11 @@ serve(async (request) => {
     // Scheduled watchdog calls intentionally use an empty request body.
   }
 
-  const machines = await machinesToSync(admin, syncRequest, Deno.env.toObject()) as SyncedMachine[];
+  const env = Deno.env.toObject();
+  if (!syncSecretAuthorized && !await scopedSync(admin, syncRequest, request.headers.get("x-sync-owner-health-secret"), env)) {
+    return jsonResponse({error:"Server ingestion authorization is required"},401,origin);
+  }
+  const machines = await machinesToSync(admin, syncRequest, env) as SyncedMachine[];
   if (!machines.length) {
     return jsonResponse({ ok: true, machines: [], skipped: "No registered machine can be read yet." }, 200, origin);
   }

@@ -90,3 +90,10 @@
 .dt-event-log button { text-align:left; border:1px solid var(--px-rule); border-radius:8px; background:white; color:var(--px-ink); padding:6px 10px; cursor:pointer }
 .dt-trace-screen .dt-mark { margin:0 }.dt-trace-screen .dt-mark input { flex:1 1 180px; min-height:36px }
 @media(max-width:600px) { .dt-trace-screen .chart-key { top:2px; bottom:auto; right:10px; max-width:100%; flex-wrap:nowrap; font-size:11px; gap:10px }.dt-trace-screen .chart-key i { width:14px }.dt-trace-screen .chart-key:has(.is-solid) span:has(.is-gap) { display:none } }
+.ap-replay-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:8px 0 12px; } .ap-replay-controls>p {flex-basis:100%;margin:0} .ap-replay-controls label {display:inline-flex;align-items:center;gap:5px}
+
+.ap-replay-controls select { width:auto;max-width:100% }
+.px-page:has(.ap-replay-controls) .ap-progress, .px-page:has(.ap-replay-controls) .ap-line, .px-page:has(.ap-replay-controls) .px-pots-tab { min-width:0 }
+@media(max-width:600px){.px-page:has(.ap-replay-controls) .ap-pots {flex-wrap:wrap}.px-page:has(.ap-replay-controls) .px-exp-head-row {flex-wrap:wrap}}
+@media(max-width:700px){.px-shell:has(.ap-replay-controls)>.dashboard-header{width:100%;max-width:100%;margin-inline:0;box-sizing:border-box}}
+.wr-review details {border-bottom:1px solid var(--px-rule);padding:.7rem 0}.wr-review summary {cursor:pointer;font-weight:600}.wr-review ul{padding:0;list-style:none}.wr-review li {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem;margin:.85rem 0}.wr-review li>span{flex:1 1 280px}.wr-review li div{display:flex;gap:.35rem}.wr-review [aria-pressed=true]{background:var(--px-ink);color:white}

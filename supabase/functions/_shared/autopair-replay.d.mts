@@ -1,0 +1,3 @@
+export type Row={key:string;at:string;began:string;raw:number;vwc:number};
+export type Trial={target:{pot:number};receipt:{status:string;startedAt:string;closedAt:string};window_end:string;reporting_before_first_pulse:string[];reserved_before:string[];baseline:Row[];observations:Row[]};
+export function replay(t:Trial,previousClose?:number,elapsedMs?:number):{pot:number;reporting:number;rechecked:number;recheckSeconds:number;comparable:number;comparableUnreserved:number;fullSeries:number;suggested:string|null;lastRisePoints:number|null;firstObservedMs:number|null;baselineAfterPreviousPulse:boolean|null;threePassWinner:string|null};

@@ -20,7 +20,7 @@ export function AutoPairProgress({ run, sensors, busy, onAction, onPot, onUse }:
   const [confirm, setConfirm] = useState<string | null>(null);
   const pots = run.setup.pots, total = pots.length;
   if (!total) return null;
-  const seconds = run.pulse?.seconds ?? 10;
+  const seconds = run.pulse?.seconds ?? 7;
   const active = run.status === "running" && run.phase !== "monitor";
   const paused = run.status === "review" && run.sequence && run.missing.length > 0;
   const heldPots = new Set(run.unconfirmed?.map(u => u.pot));
