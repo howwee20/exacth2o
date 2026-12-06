@@ -17,6 +17,10 @@
       {
         "id": "manual-watering.4",
         "text": "One outlet opens at a time."
+      },
+      {
+        "id": "manual-watering.5",
+        "text": "The database rejects overlapping manual commands on a device and applies a 60-second cooldown from the previous manual command’s completion or request."
       }
     ]
   },
@@ -42,6 +46,10 @@
       {
         "id": "autopair-timing.5",
         "text": "If another sweep is needed, the minute starts again after the preceding sweep finishes."
+      },
+      {
+        "id": "autopair-timing.6",
+        "text": "Probe checks are serial on the current worker. Seven seconds of water and one minute of soak do not imply a 67-second completed pot."
       }
     ]
   },
@@ -168,6 +176,10 @@
       {
         "id": "physical-routes.3",
         "text": "An unknown route or a route on another machine cannot be substituted."
+      },
+      {
+        "id": "physical-routes.4",
+        "text": "Walker’s multi-pot setup does not require a single-probe address filter. Its route, reader, device identity and account checks still apply."
       }
     ]
   },
@@ -239,6 +251,18 @@
       {
         "id": "worker-and-commands.6",
         "text": "Single-pot AutoPair can be limited to an installation’s configured probe pattern. The database also limits a configured machine output count to 1–100."
+      },
+      {
+        "id": "worker-and-commands.7",
+        "text": "An AutoPair pulse enqueued by the worker expires after 45 seconds. A device needs an enabled executor token and its command stream must be outside quarantine."
+      },
+      {
+        "id": "worker-and-commands.8",
+        "text": "A command must match the worker lease, revision, current pot, current phase and the confirmed relay address. Repeating a command ID returns its previous result."
+      },
+      {
+        "id": "worker-and-commands.9",
+        "text": "A short reader outage can retry. A prolonged outage, lost ownership or an interrupted receipt leaves the outlet for review."
       }
     ]
   },
@@ -260,6 +284,10 @@
       {
         "id": "press-and-hold.4",
         "text": "Lost contact closes the outlet."
+      },
+      {
+        "id": "press-and-hold.5",
+        "text": "By default, the valve arbiter settles for 60 seconds after manual control and reserves 120 seconds of quiet after timed pulses where the controller’s manual-control rules apply. Walker reports no separate continuous-hold duration override."
       }
     ]
   },
