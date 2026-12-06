@@ -82,7 +82,7 @@ test('a Walker study shows its entire period and the standard page', async ({ pa
   await expect(header.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
   await header.locator('.px-more-actions > summary').click();
   await expect(header.locator('.px-menu-panel').locator('a,button')).toHaveText(['Experiment history', 'Create experiment', 'Edit experiment', 'Duplicate experiment',
-    'Pause · No valves', 'Stop', 'Pause recording', 'Stop recording', 'Complete experiment', 'Archive experiment', 'Copy link']);
+    'Pause · Unavailable in portal', 'Stop', 'Pause recording', 'Stop recording', 'Complete experiment', 'Archive experiment', 'Copy link']);
   await header.locator('.px-more-actions > summary').click();
 
   // No status strip and no last-recorded switch: Rhee has neither.
@@ -100,7 +100,9 @@ test('a Walker study shows its entire period and the standard page', async ({ pa
   await expect(labels.last()).toContainText(shortDay(now));
   // Stored readings were asked for from the study's start up to where the live window begins.
   await expect.poll(() => stored.some(call => call.labels.length === 4 && call.starts_at !== null && Math.abs(Date.parse(call.starts_at) - started) < 1000)).toBe(true);
-  expect(stored.filter(call => call.labels.length === 4).every(call => Date.parse(call.ends_at) <= now - 71 * hour)).toBe(true);
+  const archiveCalls = stored.filter(call => call.labels.length === 4 && call.starts_at && Date.parse(call.starts_at) < now - 71 * hour);
+  expect(archiveCalls.length).toBeGreaterThan(0);
+  expect(archiveCalls.every(call => Date.parse(call.ends_at) <= now - 71 * hour)).toBe(true);
   // 14 days selects 14 days.
   await page.getByRole('button', { name: '14d', exact: true }).click();
   await expect(page.getByRole('button', { name: '14d', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -147,7 +149,7 @@ test('a Walker study shows its entire period and the standard page', async ({ pa
   await expect(watering.getByText('Latest opening')).toBeVisible();
   await expect(watering.getByRole('heading', { name: 'Individual openings' })).toBeVisible();
   await expect(watering.getByRole('status')).toHaveText('0 openings');
-  await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
+  await expect(page.getByText('No valves on this system', { exact: true })).toHaveCount(0);
   await expect(page.getByText(/Watering history is unavailable|moisture readings only/)).toHaveCount(0);
   await page.screenshot({ path: test.info().outputPath('walker-watering.png'), fullPage: true });
   await page.getByRole('button', { name: 'VWC', exact: true }).click();
@@ -296,18 +298,18 @@ test('whole machine stays visible with an active study and shows silent probes',
 test('study lists a physical pot without claiming an unidentified reading',async({page})=>{
  await open(page,{study:{sensor_ids:[2,3,4],pending_pot_numbers:[51]}});
  await page.goto(`/portal?view=walker&study=${studyId}`);
- const section=page.getByRole('region',{name:'Study pot roster'});
- await expect(section.getByRole('listitem')).toHaveCount(4);
- await expect(section.getByText('Awaiting probe ID · no moisture reading')).toBeVisible();
- await expect(section.getByText('Pot 52',{exact:true})).toBeVisible();
+ await expect(page.getByRole('region',{name:'Study pot roster'})).toHaveCount(0);
+ await expect(page.locator('#experiment-pots').getByText('Pot 51 · Awaiting probe ID')).toBeVisible();
+ await expect(page.getByRole('link',{name:'Inspect Pot 52'})).toBeVisible();
 });
 test('physical match feeds its new study pot and leaves the old slot pending',async({page})=>{
  const opened=new Date(Date.now()-180_000).toISOString(),closed=new Date(Date.parse(opened)+7000).toISOString(),seen=new Date(Date.parse(opened)+42_000).toISOString();
  await open(page,{study:{sensor_ids:[2,3,4],pending_pot_numbers:[52],walker_study_probe_matches:[{pot_number:51,source_sensor_id:2,opened_at:opened,closed_at:closed,first_observed_at:seen}]}});
  await page.goto(`/portal?view=walker&study=${studyId}`);
- const panel=page.getByRole('region',{name:'Study pot roster'});
- await expect(panel.getByText(/First rise observed 42 s/)).toBeVisible();
- await expect(panel.getByRole('listitem').filter({hasText:'Pot 51'})).toContainText('D30GQN2S:2 · 20.00% VWC');
- await expect(panel.getByRole('listitem').filter({hasText:'Pot 52'})).toContainText('Awaiting probe ID');
+ await expect(page.getByRole('region',{name:'Study pot roster'})).toHaveCount(0);
+ await expect(page.locator('#experiment-pots').getByText('Pot 52 · Awaiting probe ID')).toBeVisible();
+ await expect(page.locator('#experiment-pots .pot-toggle').filter({hasText:'51'})).toContainText('20');
  await expect(page.getByRole('link',{name:'Inspect Pot 51'})).toBeVisible();
+ await page.getByRole('button',{name:'Watering',exact:true}).click();
+ await expect(page.getByRole('region',{name:'Watering activity'}).getByRole('status')).toHaveText('1 opening');
 });

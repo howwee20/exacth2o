@@ -49,6 +49,12 @@
       "cadence": "1 s tick; lighting_native_status every 1 s only while a command awaits receipt, else 5 s",
       "edge": false
     },
+    "research-portal/src/product/MachineProbes.tsx": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "Refresh the Walker snapshot and study list every 60 seconds while the machine trace view is visible",
+      "edge": false
+    },
     "research-portal/src/WalkerObservationView.tsx": {
       "scheduleVisiblePolling": 1,
       "setInterval": 0,
@@ -98,9 +104,9 @@
       "edge": false
     },
     "research-portal/src/walker/WalkerExperimentView.tsx": {
-      "scheduleVisiblePolling": 1,
+      "scheduleVisiblePolling": 2,
       "setInterval": 0,
-      "cadence": "walker live snapshot every 60 s",
+      "cadence": "Walker inventory snapshot every 60 seconds and indexed study readings every 15 seconds while a recording experiment is visible",
       "edge": false
     },
     "research-portal/src/walker/WalkerPotInspector.tsx": {

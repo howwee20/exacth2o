@@ -60,7 +60,7 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
   const canEdit = owns && status === "active";
   // Walker has no valves. Its state is the study's recording and record-keeping, read by the same rules as every system.
   const state = studyState({ status, wateringState: "off", recordingState: record?.recording_state, recordingPauses: record?.recording_pauses,
-    recordingStoppedAt: record?.recording_stopped_at ?? undefined, endedAt: record?.ended_at ?? undefined }, { valves: false });
+    recordingStoppedAt: record?.recording_stopped_at ?? undefined, endedAt: record?.ended_at ?? undefined }, { valves: false, unavailableReason: "Unavailable in portal" });
   const open = (study: string | null, setup?:string) => navigatePortal({view:"walker"}, {extra:{study,setup:setup ?? null}});
   const remember = (study: WalkerPortalExperiment) => { rememberWalkerStudy(userId,study); setRecord(study); };
   // Pausing and resuming recording take effect at once, with a line that says it is saving and one that says it failed.
@@ -78,7 +78,7 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
     else if (choice === "complete" || choice === "archive" || choice === "restore") setAsking(choice);
   };
   const confirmations: Partial<Record<WalkerStudyAction, { title: string; button: string; facts: string[] }>> = {
-    stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed", "No valves on this system"] },
+    stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed", "Automatic watering is unavailable in this portal"] },
     complete: { title: "Complete experiment", button: "Complete", facts: ["Recording ends", "Record kept, read only", "No more edits"] },
     archive: { title: "Archive experiment", button: "Archive", facts: ["Leaves Home", "Record kept, read only", "Found in the system's Archive"] },
     restore: { title: "Restore experiment", button: "Restore", facts: ["Returns to completed history", "Completion time kept", "Read only"] },
@@ -88,8 +88,6 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
     <ExperimentPage experiment={id && record ? record : all} experiments={[all, ...choices.map(choice => choice.id === record?.id ? record : choice)]} tab={history && id ? "record" : "pots"}
       tabRoute={tab => ({ to: { view: "walker" }, extra: { study: id, tab: tab === "record" ? "record" : null } })}
       notice={record && id ? <>
-        {experiments.filter(x=>x.continues_study_id===record.id&&x.status!=="archived").map(x=><p className="px-notice" key={x.id}>Recording continues in <PortalLink to={{view:"walker"}} extra={{study:x.id}}>{x.name}</PortalLink>.</p>)}
-        {record.continues_study_id && <p className="px-notice"><PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Open the original study and its earlier readings</PortalLink></p>}
         {stateLine(state) ? <p className="px-notice" role="status"><span>{stateLine(state)}</span></p> : null}
         {saving ? <p className="px-notice" role="status"><span>Saving…</span></p> : null}
         {problem ? <p className="px-notice is-bad" role="alert"><span>{problem}</span></p> : null}
@@ -100,6 +98,8 @@ export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; u
       actions={id ? <>{owns ? <WateringButton state={state} onChoose={() => {}} /> : null}
         <button className="px-button is-small" onClick={() => setExporting(true)}>Export</button></> : undefined}
       secondaryActions={<>
+        {record?.continues_study_id && <PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Open original experiment</PortalLink>}
+        {record && experiments.filter(x=>x.continues_study_id===record.id&&x.status!=="archived").map(x=><PortalLink key={x.id} to={{view:"walker"}} extra={{study:x.id}}>Open {x.name}</PortalLink>)}
         <button onClick={() => open(id,"create")}>Create experiment</button>
         {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
         {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}

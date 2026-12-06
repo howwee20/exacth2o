@@ -11,5 +11,3 @@
 @import "./styles/11-home-polish.css";
 @import "./styles/12-interface-system.css";
 @import "./styles/13-lifecycle.css";
-
-.study-physical-pots{margin:1rem 0;padding:1rem;border:1px solid #d7e1dc;border-radius:.65rem}.study-physical-pots h2{font-size:1.1rem;margin:0}.study-physical-pots p{color:#52645c}.study-physical-pots ul{list-style:none;padding:0;margin:.7rem 0 0}.study-physical-pots li{display:flex;flex-wrap:wrap;gap:.5rem 1rem;padding:.4rem 0;border-top:1px solid #e7ece9}.study-physical-pots li strong{min-width:4rem}

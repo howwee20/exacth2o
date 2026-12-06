@@ -10,6 +10,7 @@ import type { WateringReview } from "./experimentClient";
 import type { PortalExperiment } from "./experimentRegistry";
 
 export type StudyState = {
+  unavailableReason?: string;
   phase: "active" | "paused" | "stopped" | "completed" | "archived";
   /** "none" on a system without valves. "applying" while the controller is taking new settings. */
   watering: "on" | "off" | "applying" | "none";
@@ -25,7 +26,7 @@ export type StudyFacts = Pick<PortalExperiment, "status" | "wateringState" | "re
 
 const time = (value?: string | null) => { const ms = value ? Date.parse(value) : Number.NaN; return Number.isFinite(ms) ? ms : null; };
 
-export function studyState(study: StudyFacts, { valves = true, nowMs = Date.now() }: { valves?: boolean; nowMs?: number } = {}): StudyState {
+export function studyState(study: StudyFacts, { valves = true, nowMs = Date.now(), unavailableReason }: { valves?: boolean; nowMs?: number; unavailableReason?: string } = {}): StudyState {
   const endedAt = time(study.endedAt);
   const recording = study.recordingState ?? "recording";
   const watering = !valves ? "none" : study.status === "activating" ? "applying" : study.wateringState === "controller_managed" ? "on" : "off";
@@ -33,6 +34,7 @@ export function studyState(study: StudyFacts, { valves = true, nowMs = Date.now(
   const finished = study.status === "archived" ? "archived"
     : study.status === "completed" || (endedAt != null && endedAt <= nowMs) ? "completed" : null;
   return {
+    ...(unavailableReason ? {unavailableReason} : {}),
     phase: finished ?? (wateringPausedAt != null ? "paused" : recording === "stopped" && watering !== "on" && watering !== "applying" ? "stopped" : "active"),
     watering,
     recording,
@@ -77,7 +79,7 @@ export function lifecycleItems(state: StudyState): LifecycleItem[] {
   if (state.phase === "completed") return [{ choice: "archive", label: "Archive experiment" }];
   const items: LifecycleItem[] = [];
   const applying = state.watering === "applying";
-  if (state.watering === "none") items.push({ choice: "pause", label: "Pause", disabled: true, hint: "No valves" });
+  if (state.watering === "none") items.push({ choice: "pause", label: "Pause", disabled: true, hint: state.unavailableReason ?? "No valves" });
   else if (state.phase === "paused") items.push({ choice: "resume", label: "Resume", disabled: applying, hint: applying ? "Applying" : undefined });
   else items.push({ choice: "pause", label: "Pause", disabled: state.watering !== "on", hint: applying ? "Applying" : state.watering === "off" ? "Watering off" : undefined });
   // Stop has nothing left to end once recording has stopped and no pot is watering.
@@ -93,7 +95,7 @@ export function lifecycleItems(state: StudyState): LifecycleItem[] {
 /** The one watering control on the experiment page. Nothing for a finished experiment. */
 export function wateringControl(state: StudyState): { action: "start_watering" | "stop_watering"; label: string; disabled?: boolean; hint?: string } | null {
   if (state.phase === "completed" || state.phase === "archived") return null;
-  if (state.watering === "none") return { action: "start_watering", label: "Start automatic watering", disabled: true, hint: "No valves" };
+  if (state.watering === "none") return { action: "start_watering", label: "Start automatic watering", disabled: true, hint: state.unavailableReason ?? "No valves" };
   if (state.watering === "applying") return { action: "start_watering", label: "Start automatic watering", disabled: true, hint: "Applying" };
   return state.watering === "on" ? { action: "stop_watering", label: "Stop automatic watering" } : { action: "start_watering", label: "Start automatic watering" };
 }

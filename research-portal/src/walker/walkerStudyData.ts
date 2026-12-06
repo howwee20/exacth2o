@@ -163,6 +163,13 @@ export function walkerRecordItems(study: WalkerPortalExperiment, revisions: read
     if (at == null) return;
     items.push({ id: `${study.id}:${id}`, kind: "plan", happenedAt: at, recordedAt: null, title, detail, pots: [], basis: "recorded", source });
   };
+  for (const match of study.walker_study_probe_matches??[]) {
+    const secs=(Date.parse(match.closed_at)-Date.parse(match.opened_at))/1000;
+    const lag=(Date.parse(match.first_observed_at)-Date.parse(match.opened_at))/1000;
+    items.push({id:study.id+":field-pulse:"+match.pot_number,kind:"watering",happenedAt:Date.parse(match.opened_at),recordedAt:null,
+      title:"Pot "+match.pot_number+" watered",detail:secs.toFixed(1)+" s pulse · first rise observed "+lag.toFixed(1)+" s after opening",
+      pots:[String(match.pot_number)],basis:"recorded",source:"walker_study_probe_matches"});
+  }
   const ordered = revisions.slice().sort((a, b) => a.version - b.version);
   if (!ordered.length) add("created", time(study.created_at), "Sensor selection recorded", `${study.sensor_ids.length} pots`, "walker_portal_experiments");
   for (const revision of ordered) {

@@ -50,7 +50,7 @@ export function WalkerStudyHistory({ study, userId, exporting, closeExport }: { 
   if (!inventory || !report) return <p className="px-empty" role={error ? "alert" : "status"}>{error ? "Could not load experiment history." : "Loading history…"}</p>;
   return <>
     <RecordView key={study.id + ":" + (study.plan_version ?? 0)} experiment={report} projectId={walkerProjectId} deviceId={walkerDeviceId} pairings={inventory}
-      nowMs={nowMs} userId={userId ?? null} source={source} unavailableKinds={unavailableKinds} />
+      nowMs={nowMs} userId={userId ?? null} source={source} unavailableKinds={study.walker_study_probe_matches?.length?{...unavailableKinds,watering:undefined}:unavailableKinds} />
     {exporting && <WalkerExport study={study} report={report} inventory={inventory} nowMs={nowMs} onClose={closeExport} />}
   </>;
 }

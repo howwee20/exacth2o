@@ -9,12 +9,12 @@ import { prepareSeries } from "../seriesStatistics";
 import { scheduleVisiblePolling } from "../visiblePolling";
 import { usePageClock } from "../pageClock";
 import { fullTimeWindow } from "../portalConstants";
-import { type ChartPoint, type ChartSeries, type ExperimentGraphMode, type TimeBounds } from "../portalTypes";
+import { type HealthSelectedDetail, type HealthWateringEvent, type ChartPoint, type ChartSeries, type ExperimentGraphMode, type TimeBounds } from "../portalTypes";
 import { colorForPotNumber } from "../potColors";
 import { type SensorReading } from "../types";
 import { isWalkerAccessDenied, walkerConnection, type WalkerLiveSnapshot, walkerSensorsByBoard } from "../walkerObservation";
 import { loadWalkerTraceSnapshot } from "../walkerTraceCache";
-import { walkerPairings, walkerStudyModel, walkerStudyPlan, scopeWalkerSnapshot, type WalkerPortalExperiment } from "../walkerExperiments";
+import { walkerPairings, walkerStudyModel, walkerStudyPlan, withWalkerLiveReadings, scopeWalkerSnapshot, type WalkerPortalExperiment } from "../walkerExperiments";
 import { useExpandedGraph } from "../charts/useExpandedGraph";
 import { overlayTimeBounds } from "../wateringOverlay";
 import { ExperimentGraphToolbar } from "../product/ExperimentGraphToolbar";
@@ -22,12 +22,15 @@ import { SavedTraceViews } from "../product/SavedTraceViews";
 import { ExperimentPotGroups } from "../product/ExperimentPotGroups";
 import type { PortalExperiment } from "../experimentRegistry";
 import { navigatePortal, usePortalQueryValue } from "../portalRoute";
+import { HealthSelectedDetailDrawer } from "../health/HealthPanels";
 import { ResearchWateringActivity } from "../watering/WateringActivity";
 import { DirectExperiment, type DirectChartState } from "../product/DirectExperiment";
 import { experimentSidebarGroups, experimentSplitGroups, plantGroupForExperimentPairing, treatmentForExperimentPairing } from "../experimentPresentation";
 import { loadWalkerExperiment, saveWalkerPlan } from "../walkerExperimentClient";
 import { walkerProjectId } from "../walkerObservation";
 import { SplitTraceGraphs } from "../product/SplitTraceGraphs";
+import { loadExportReadings } from "../experimentExportClient";
+import { walkerDeviceId } from "../walkerObservation";
 import { useWalkerStudyArchive } from "./useWalkerStudyArchive";
 import { WalkerExport } from "./WalkerExport";
 import { WalkerPotInspector } from "./WalkerPotInspector";
@@ -84,8 +87,7 @@ export function walkerChartSeries(snapshot: WalkerLiveSnapshot): ChartSeries[] {
 }
 
 const noTargets: DirectChartState = { affected:new Set(), lines:[], freezeScale:false, extraTargetValues:[] };
-const noWatering: never[] = [];
-const noDetail = () => {};
+
 const sensorIdOf = (name: string) => Number(name.slice("walker-sensor-".length));
 const hasPoints = (snapshot: WalkerLiveSnapshot) => snapshot.series.some(item => item.points.length > 0);
 
@@ -95,7 +97,27 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   const [recordedSnapshot, setRecorded] = useState<WalkerLiveSnapshot | null>(null);
   const showingRecorded = Boolean(!experiment && liveSnapshot && !hasPoints(liveSnapshot) && recordedSnapshot && hasPoints(recordedSnapshot));
   const sourceSnapshot = showingRecorded ? recordedSnapshot : liveSnapshot;
-  const snapshot = useMemo(() => sourceSnapshot && experiment ? scopeWalkerSnapshot(sourceSnapshot, experiment) : sourceSnapshot, [sourceSnapshot, experiment]);
+  const [recentRows,setRecentRows]=useState<SensorReading[]>([]);
+  const labels=useMemo(()=>JSON.stringify(liveSnapshot?.sensors.filter(s=>experiment?.sensor_ids.includes(s.source_sensor_id)).map(s=>s.source_pairing_name).sort()??[]),[liveSnapshot,experiment]);
+  const activeRecording=!!experiment&&(experiment.status??"active")==="active"&&(experiment.recording_state??"recording")==="recording";
+  useEffect(()=>{
+    setRecentRows([]);const names:string[]=JSON.parse(labels);if(!activeRecording||!names.length)return;
+    let busy=false,lastSuccess=0;const cancel=new AbortController();
+    const load=async()=>{
+      if(busy)return;busy=true;const now=Date.now(),floor=now-2*3600000;
+      try{
+        const {readings}=await loadExportReadings({walkerArchive:true,projectId:walkerProjectId,deviceId:walkerDeviceId,pairingNames:names,startMs:lastSuccess?Math.max(floor,lastSuccess-180000):floor,endMs:now,signal:cancel.signal});
+        if(cancel.signal.aborted)return;
+        lastSuccess=now;
+        setRecentRows(old=>{
+          const keep=new Map(old.filter(x=>Date.parse(x.device_recorded_at)>=floor).map(x=>[x.event_id,x]));
+          for(const x of readings)keep.set(x.event_id,x);return [...keep.values()];
+        });
+      }catch{/* The normal snapshot refresh and its freshness labels remain available. */}finally{busy=false;}
+    };
+    void load();const stop=scheduleVisiblePolling(load,15000);return()=>{cancel.abort();stop();};
+  },[activeRecording,labels]);
+  const snapshot=useMemo(()=>sourceSnapshot&&experiment?scopeWalkerSnapshot(withWalkerLiveReadings(sourceSnapshot,recentRows),experiment):sourceSnapshot,[sourceSnapshot,experiment,recentRows]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedSensorIds, setSelectedSensorIds] = useState<Set<number>>(new Set());
@@ -161,6 +183,11 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
 
   const sensors = useMemo(() => snapshot?.sensors ?? [], [snapshot]);
   const inventory = useMemo(() => walkerPairings(sensors), [sensors]);
+  const [detail,setDetail]=useState<HealthSelectedDetail|null>(null);
+  const wateringEvents=useMemo<HealthWateringEvent[]>(()=>(experiment?.walker_study_probe_matches??[]).flatMap(m=>{
+    const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
+    return p ? [{t:m.opened_at,physicalPot:m.pot_number,pairingName:p.name,sensor:p.sensor_key,valveOpenTimeMs:Date.parse(m.closed_at)-Date.parse(m.opened_at)}] : [];
+  }),[experiment,inventory]);
   const report = useMemo(() => experiment ? walkerStudyModel(experiment, inventory) : null, [experiment, inventory]);
   // The standard pot list reads an experiment; with no study open the whole system stands in for one.
   const shownExperiment = useMemo<PortalExperiment>(() => report ?? { id: "all-readings", name: walkerSystemName, shortDescription: "", mode: "observation",
@@ -283,7 +310,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   function renderChart(direct: DirectChartState) {
     const affected = new Set([...byTrace].filter(([,p]) => direct.affected.has(p.name)).map(([name]) => name));
     const shared = {series:visibleSeries, selectedName:selectedSeriesName, onSelectSeries:setSelectedSeriesName,
-      loading:loading && !snapshot, xDomain:domain, describeTarget, affectedNames:affected};
+      loading:loading && !snapshot, xDomain:domain, wateringEvents:mode==="overlay"?wateringEvents:undefined, describeTarget, affectedNames:affected};
     return split && panels.length > 1 ? <SplitTraceGraphs panels={panels} {...shared} /> :
       <SensorCanvasChart {...shared} visibleNames={visibleNames} viewMode="traces" targetLines={direct.lines}
         targetLayer={direct.targetLayer} freezeScale={direct.freezeScale} extraTargetValues={direct.extraTargetValues} />;
@@ -291,7 +318,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   function renderBody(direct: DirectChartState) {
     return <section ref={dashboardMainRef} className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}>
         <section className={`chart-card ${mode === "watering" ? "is-watering" : ""}`}>
-          <ExperimentGraphToolbar mode={mode} onMode={setMode} potsOpen={panelOpen} potCount={visibleNames.size}
+          <ExperimentGraphToolbar mode={mode} onMode={v=>{setMode(v); if(v!=="watering")setDetail(null);}} potsOpen={panelOpen} potCount={visibleNames.size}
             onPots={() => setPotsOpen(!panelOpen)} groupCount={groups.length} split={split}
             onSplit={() => setSplit(!split)} expanded={graphExpanded} onExpand={toggleExpandedGraph} />
           <aside id="experiment-pots" aria-label="Pots" hidden={!panelOpen} className={`control-panel px-pots-panel ${panelOpen ? "is-open" : ""}`}>
@@ -306,6 +333,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
                 clockNowMs={nowMs} affectedPots={direct.affected} selectedSeriesName={selectedSeriesName ? byTrace.get(selectedSeriesName)?.name ?? null : null}
                 setGroupVisibility={setGroupVisibility} togglePot={togglePot} wateringFlag={false}
                 detailRoute={pairing => ({ to: { view: "walker" }, extra: { study: experiment?.id ?? null, pot: pairing.name } })} />
+              {experiment?.pending_pot_numbers?.map(pot=><p key={pot} className="px-muted">Pot {pot} · Awaiting probe ID</p>)}
             </div>
           </aside>
           <section className="chart-panel-main" aria-label={mode === "watering" ? "Watering activity chart" : mode === "overlay" ? "VWC and watering overlay chart" : "Walker VWC observation chart"}>
@@ -313,8 +341,8 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
               <div className="chart-bottom-controls watering-time-controls">
                 <TimeRangeControl bounds={timeBounds} value={timeWindow} onChange={setTimeWindow} />
               </div>
-              <small className="px-muted" role="status" style={{ display: "block", margin: "6px 16px" }}>No valves on this system</small>
-              <ResearchWateringActivity events={noWatering} experiment={report ?? undefined} windowOverride={domain ?? undefined} pairings={visiblePairings} onSelectDetail={noDetail} />
+
+              <ResearchWateringActivity events={wateringEvents} experiment={report ?? undefined} windowOverride={domain ?? undefined} pairings={visiblePairings} onSelectDetail={setDetail} />
             </> : <>
               {report && canEdit && !report.assignments?.some(a => a.target_vwc_percent != null) &&
                 <button className="px-button is-small" onClick={onEdit}>Set VWC reference</button>}
@@ -337,13 +365,6 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
           </button>
         </div>
       ) : null}
-      {experiment && (!!experiment.pending_pot_numbers?.length || !!experiment.walker_study_probe_matches?.length) && <section className="study-physical-pots" aria-label="Study pot roster">
-        <h2>Study pots</h2>{experiment.walker_study_probe_matches?.map(m=><p key={m.pot_number}>Pot {m.pot_number} matched to {snapshot?.sensors.find(s=>s.source_sensor_id===m.source_sensor_id)?.sensor_key ?? "probe "+m.source_sensor_id}. Live trace from {formatMeasurementTime(Date.parse(m.opened_at))}. First rise observed {Math.round((Date.parse(m.first_observed_at)-Date.parse(m.opened_at))/1000)} s after opening.</p>)}<p>{experiment.sensor_ids.length + (experiment.pending_pot_numbers?.length ?? 0)} positions · {experiment.sensor_ids.length} assigned probes</p>
-        <ul>{[
-          ...(experiment.pending_pot_numbers ?? []).map(pot=>({pot,key:"pending-"+pot,body:"Awaiting probe ID · no moisture reading"})),
-          ...(snapshot?.sensors??[]).map(sensor=>({pot:sensor.position_number,key:sensor.sensor_key,body:sensor.sensor_key+" · "+(sensor.latest_reading_at&&sensor.latest_calibrated_value!=null?`${sensor.latest_calibrated_value.toFixed(2)}% VWC · ${formatMeasurementTime(Date.parse(sensor.latest_reading_at))}`:"Waiting for a study reading")}))
-        ].sort((a,b)=>(a.pot??Infinity)-(b.pot??Infinity)).map(row=><li key={row.key}><strong>{row.pot!=null?"Pot "+row.pot:row.key}</strong><span>{row.body}</span></li>)}</ul>
-      </section>}
       {notices.map((item, index) => (
         <p key={`${item.kind}-${index}`} className={`px-notice ${item.kind === "controller-offline" ? "is-bad" : ""}`} role="status">
           <span className="px-notice-mark" aria-hidden="true">!</span>
@@ -359,6 +380,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
           if (!complete) throw new Error("Refresh the complete sensor inventory before editing.");
           onSaved(await saveWalkerPlan(experiment.id, experiment.plan_version ?? 0, draft.name, walkerStudyPlan(draft,inventory)));
         }} onRefresh={async () => onSaved(await loadWalkerExperiment(experiment.id))}>{renderBody}</DirectExperiment> : renderBody(noTargets)}
+      <HealthSelectedDetailDrawer detail={detail} onClose={()=>setDetail(null)}/>
       {inspected ? <WalkerPotInspector study={experiment ?? null} experiment={report} pairing={inspected} nowMs={nowMs}
         onClose={() => navigatePortal({ view: "walker" }, { extra: { study: experiment?.id ?? null } })} /> : null}
       {exporting && report && experiment && snapshot && <WalkerExport study={experiment} report={report} inventory={inventory} nowMs={nowMs}

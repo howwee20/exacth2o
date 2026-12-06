@@ -49,6 +49,33 @@ export function walkerRecording(study: WalkerPortalExperiment): Recording {
   return { recordingState: study.recording_state ?? "recording", recordingPauses: study.recording_pauses ?? [], recordingStoppedAt: study.recording_stopped_at ?? null };
 }
 
+/** Add original time-stamped samples to the plot between the slower inventory refreshes. */
+export function withWalkerLiveReadings(snapshot:WalkerLiveSnapshot,rows:readonly SensorReading[]):WalkerLiveSnapshot {
+  if(!rows.length)return snapshot;
+  const byKey=new Map<string,SensorReading[]>();
+  for(const row of rows){
+    if(!Number.isFinite(row.calibrated_value)||!Number.isFinite(Date.parse(row.device_recorded_at)))continue;
+    const list=byKey.get(row.sensor_key)??[];list.push(row);byKey.set(row.sensor_key,list);
+  }
+  const sensorRows=new Map<number,SensorReading[]>();
+  const sensors=snapshot.sensors.map(s=>{
+    const data=byKey.get(s.sensor_key)?.filter(r=>r.pairing_name===s.source_pairing_name).sort((a,b)=>Date.parse(a.device_recorded_at)-Date.parse(b.device_recorded_at));
+    if(!data?.length)return s;
+    sensorRows.set(s.source_sensor_id,data);const last=data[data.length-1];
+    return !s.latest_reading_at||Date.parse(last.device_recorded_at)>Date.parse(s.latest_reading_at) ?
+      {...s,latest_reading_at:last.device_recorded_at,latest_calibrated_value:last.calibrated_value} : s;
+  });
+  const series=snapshot.series.map(item=>{
+    const data=sensorRows.get(item.source_sensor_id);if(!data)return item;
+    const earliest=Date.parse(data[0].device_recorded_at);
+    const pts=new Map(item.points.filter(p=>Date.parse(p.at)+snapshot.bucket_seconds*1000<=earliest).map(p=>[Date.parse(p.at),p]));
+    for(const row of data){const v=row.calibrated_value;pts.set(Date.parse(row.device_recorded_at),{at:row.device_recorded_at,average:v,maximum:v,minimum:v,raw:row.raw_value,sample_count:1});}
+    return {...item,points:[...pts.values()].sort((a,b)=>Date.parse(a.at)-Date.parse(b.at))};
+  });
+  const newest=Math.max(Date.parse(snapshot.range_end),...sensors.map(s=>Date.parse(s.latest_reading_at??"")).filter(Number.isFinite));
+  return {...snapshot,range_end:new Date(newest).toISOString(),sensors,series};
+}
+
 /** A saved observation filters only Walker readings; it cannot carry controller settings. */
 export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: WalkerPortalExperiment) {
   if (snapshot.project_id !== walkerProjectId || snapshot.device_id !== walkerDeviceId ||
