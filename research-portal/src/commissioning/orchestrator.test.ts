@@ -138,7 +138,7 @@ describe("start gate", () => {
     expect(validateConfig({ ...defaultCommissioningConfig, pulseSeconds: hardLimits.maxPulseSeconds + 1 }).length).toBeGreaterThan(0);
     expect(validateConfig({ ...defaultCommissioningConfig, escalatedPulseSeconds: 60 }).length).toBeGreaterThan(0);
     expect(validateConfig({ ...defaultCommissioningConfig, maxTotalValveSeconds: 5000 }).length).toBeGreaterThan(0);
-    // Budgets scale with the selection: 100 pots may use 100 x (3 s + 6 s) = 900 valve-seconds.
+    // Budgets scale with the selection and the configured pulse and retry durations.
     expect(validateConfig(configForSelection(100), 100)).toEqual([]);
     expect(validateConfig({ ...configForSelection(100), maxTotalValveSeconds: 2501 }, 100).length).toBeGreaterThan(0);
   });

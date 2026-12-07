@@ -58,7 +58,7 @@ describe("full 100-pot installation", () => {
     }
     // One pulse per valve: nothing needed a retry, and the controller saw no overlap.
     expect(input.controller.pulseRequests).toHaveLength(100);
-    expect(result.valveSecondsRequested).toBe(300);
+    expect(result.valveSecondsRequested).toBe(700);
     expect(result.pulsesRequested).toBeLessThanOrEqual(200);
     expect(input.controller.overlapViolations).toEqual([]);
     // Every pulse was measured on all 100 sensors: one response matrix, no batches.
@@ -102,14 +102,14 @@ describe("full 100-pot installation", () => {
     expect(result.proposals.find((proposal) => proposal.valveKey === subset[4].valveKey)).toBeUndefined();
   }, 120_000);
 
-  it("bounds escalations: every silent valve gets exactly one retry, inside the 900 valve-second budget", async () => {
+  it("allows one retry per silent valve within the configured water budget", async () => {
     const input = setup({ preset: "disconnected-hose", count: 20, seed: 5 });
     // Disconnect every hose: no pulse can move a sensor.
     input.world.valves.forEach((valve) => { valve.fault = "disconnected_hose"; });
     const { result } = await execute(input);
     expect(input.controller.pulseRequests).toHaveLength(40);
     expect(input.controller.pulseRequests.filter((request) => request.step.includes("escalated"))).toHaveLength(20);
-    expect(result.valveSecondsRequested).toBe(20 * 9);
+    expect(result.valveSecondsRequested).toBe(20 * (7 + 7));
     expect(result.unresolved).toHaveLength(20);
     expect(result.unresolved.every((item) => item.reason === "no_response")).toBe(true);
   }, 120_000);
