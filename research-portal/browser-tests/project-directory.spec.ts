@@ -151,6 +151,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         data = walkerStatus;
       } else if (url.pathname === '/rest/v1/rpc/walker_live_observation_snapshot') {
         data = { ...walkerStatus, sensors: [], series: [], bucket_seconds: 900, range_start: new Date(Date.now() - 72 * 3600000).toISOString(), range_end: now };
+      } else if (url.pathname === '/rest/v1/rpc/has_gas_mixer_native_access') {
+        data = email === 'alamriek@msu.edu';
       } else if (url.pathname === '/rest/v1/rpc/gas_mixer_native_status') {
         data = { online: true, last_seen_at: now, remote_control_allowed: true, active_session: false };
       } else if (url.pathname.startsWith('/rest/v1/rpc/')) data = false;
@@ -261,7 +263,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     for (const pot of lockedOrUnresolved) {
       await expect(physicalMap.getByRole('button', { name: new RegExp(`^Pot ${pot},`) })).toBeDisabled();
     }
-    const availableCount = page.getByText('0 selected · 83 available', { exact: true });
+    const availableCount = page.getByText(/^0 selected · 83 available \(81 need AutoPair\)/);
     const selected = page.getByRole('region', { name: 'Selected', exact: true });
     await expect(availableCount).toBeVisible();
     await expect(page.getByRole('region', { name: 'Available', exact: true })).toHaveCount(0);
@@ -366,7 +368,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByLabel('Watering activity chart')).toBeVisible();
     // The standard watering view, at zero openings, with one short label.
     await expect(page.getByRole('region', { name: 'Watering activity', exact: true }).getByText('Openings in range')).toBeVisible();
-    await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
+    await expect(page.getByRole('region', {name:'Watering activity',exact:true}).locator('strong').filter({hasText:/^0 openings$/})).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('walker-watering-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'VWC', exact: true }).click();
     await page.locator('.px-more-actions > summary').click();

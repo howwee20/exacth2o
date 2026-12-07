@@ -10,7 +10,7 @@ import { healthDateWithAge } from "./healthValues";
 import { HealthLineChart } from "./health/HealthLineChart";
 import { Card, Stat } from "./health/HealthParts";
 import { MachineTile } from "./product/MachineHome";
-import { loadFinishedExperiments, loadPortalExperimentCatalog } from "./experimentClient";
+import { countFinishedExperiments, loadFinishedExperiments, loadPortalExperimentCatalog } from "./experimentClient";
 import { experimentIsCompleted } from "./experimentMeasurement";
 import { DiscoveryTile } from "./RheeDiscovery";
 import { walkerProjectId, walkerDeviceId } from "./walkerObservation";
@@ -73,6 +73,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     void import("./walker/WalkerExperimentPage").catch(() => {});
   }, [experiments, loading, userId, visible]);
   if (!visible) return null;
+  const finishedRecordings=experiments.filter(s=>s.status==="completed"||s.status==="archived").length;
   const archive=async():Promise<ArchivedStudy[]>=>{
     const observed:ArchivedStudy[]=(await loadWalkerExperiments()).filter(s=>s.status==="completed"||s.status==="archived")
       .map(s=>({id:s.id,name:s.name,status:s.status as "completed"|"archived",endedAt:s.ended_at??null,potCount:s.sensor_ids.length,to:{view:"walker"},extra:{study:s.id}}));
@@ -92,7 +93,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
     creation={{to:{view:controller?"new-experiment":"walker-new-experiment"}}}
-    archive={<MachineArchive name={machineName} reload={controller} load={archive}/>}
+    archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId):0)} name={machineName} reload={controller} load={archive}/>}
   />;
 }
 

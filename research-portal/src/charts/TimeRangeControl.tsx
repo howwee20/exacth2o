@@ -15,9 +15,9 @@ export function TimeRangeControl({
   value,
   onChange,
   presets = timeRangePresets,
-  initialHours = null,
+  initialHours = null, onPresetHours,
 }: {
-  initialHours?: number | null;
+  initialHours?: number | null; onPresetHours?: (hours:number|null)=>void;
   presets?: readonly {label:string;hours:number|null}[];
   bounds: TimeBounds | null;
   value: TimeWindow;
@@ -168,7 +168,7 @@ export function TimeRangeControl({
       </div>
       <div className="time-range-presets" role="group" aria-label="Time range">
         {presets.map((preset) => <button key={preset.label} type="button" aria-pressed={!customOpen && selected === preset}
-          onClick={() => { setCustomOpen(false); setCustomError(""); const next = presetTimeWindow(bounds, preset.hours); pinnedPreset.current = { hours: preset.hours, value: next }; onChange(next); }}>{preset.label}</button>)}
+          onClick={() => { onPresetHours?.(preset.hours); setCustomOpen(false); setCustomError(""); const next = presetTimeWindow(bounds, preset.hours); pinnedPreset.current = { hours: preset.hours, value: next }; onChange(next); }}>{preset.label}</button>)}
         <button type="button" aria-pressed={customOpen || !selected} onClick={() => {
           setCustomStart(localInput(startMs)); setCustomEnd(localInput(endMs)); setCustomError(""); setCustomOpen((open) => !open);
         }}>Custom</button>

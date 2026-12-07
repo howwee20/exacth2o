@@ -1,7 +1,7 @@
 import { SensorCanvasChart } from "../charts/SensorCanvasChart";
 import type { ChartSeries, ChartTargetLine, HealthWateringEvent, TimeBounds } from "../portalTypes";
 
-export type SplitGraphPanel = { id: string; label: string; names: Set<string>; targetLines: ChartTargetLine[] };
+export type SplitGraphPanel = { id: string; label: string; names: Set<string>; targetLines: ChartTargetLine[]; /** What one trace is called when it is not a pot. */ noun?: string };
 
 /** The traces chart, once per group. Every graph shares the time range; each fits its own readings. */
 export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries, loading, xDomain, wateringEvents, describeTarget, affectedNames, measurement, timeline, onSelectMoment }: {
@@ -24,7 +24,7 @@ export function SplitTraceGraphs({ panels, series, selectedName, onSelectSeries,
         <section className="px-split-graph" key={panel.id} aria-label={panel.label}>
           <header>
             <h3>{panel.label}</h3>
-            <span>{panel.names.size} {panel.names.size === 1 ? "pot" : "pots"}</span>
+            <span>{panel.names.size} {panel.noun ?? "pot"}{panel.names.size === 1 ? "" : "s"}</span>
           </header>
           <SensorCanvasChart
             series={series}

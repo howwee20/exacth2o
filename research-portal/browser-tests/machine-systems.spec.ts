@@ -131,7 +131,7 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  await page.addInitScript(()=>{
    const draw=CanvasRenderingContext2D.prototype.fillText;
    CanvasRenderingContext2D.prototype.fillText=function(...args:Parameters<typeof draw>){
-     if(this.canvas.closest(".mp-graph")&&/^-\d/.test(args[0]))this.canvas.dataset.hasNegativeTick="true";
+     if(this.canvas.closest(".px-probes-tab")&&/^-\d/.test(args[0]))this.canvas.dataset.hasNegativeTick="true";
      return draw.apply(this,args);
    };
  });
@@ -146,15 +146,15 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
    return r.fulfill({json:snapshot.independent});
  });
  await page.goto("/portal?view=machine-traces&project="+config.project_id);
- const counts=page.getByLabel("Probe counts",{exact:true}),table=page.getByRole("table",{name:"Probe status and latest measurements"});
- await expect(counts.locator("strong").filter({hasText:"Known probes"})).toHaveText("100Known probes");
- await expect(counts.locator("strong").filter({hasText:/Paired$/})).toHaveText("57Paired");
- await expect(counts.locator("strong").filter({hasText:"Unpaired"})).toHaveText("43Unpaired");
+ await page.locator(".px-probe-list summary").click();
+ const counts=page.getByLabel("Sensor counts",{exact:true}),table=page.getByRole("table",{name:"Sensor status and latest measurements"});
+ await expect(page.locator(".px-probe-list summary")).toContainText("100 sensors");
+ await expect(counts).toContainText("57 paired · 43 unpaired");
  await expect(table.locator("tbody tr")).toHaveCount(100);
  if(snapshot.independent.some((p:{points:[number,number,number|null][]})=>p.points.some((v)=>v[2]!==null&&v[2]<0))) {
-   await expect(page.locator(".mp-graph canvas")).toHaveAttribute("data-has-negative-tick","true");
+   await expect(page.locator(".px-probes-tab canvas")).toHaveAttribute("data-has-negative-tick","true");
  }
- await page.getByLabel("Probe status filter").selectOption("unpaired");
+ await page.getByLabel("Sensor status filter").selectOption("unpaired");
  await expect(table.locator("tbody tr")).toHaveCount(43);
  const first=snapshot.independent.find((s:{latest:unknown})=>s.latest);
  expect(first).toBeTruthy();
@@ -163,4 +163,43 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  await page.getByLabel("Measurement",{exact:true}).selectOption("raw");await expect(row).toContainText(String(first.latest[1]));
  const output=process.env.RHEE_TRACE_SCREENSHOT;
  if(output){await page.setViewportSize({width:1320,height:860});await page.getByLabel("Measurement",{exact:true}).selectOption("vwc");await page.screenshot({path:output});}
+});
+
+test("an irrigation admin cannot see Chamber on Home or Graph or open either direct route",async({page})=>{
+  await open(page,benchMachine,"admin");
+  const chamber="44444444-4444-4444-8444-444444444441", calls:string[]=[];
+  await page.route("**/rest/v1/portal_access?*",r=>r.fulfill({json:[bench.project,chamber].map(project_id=>({project_id,role:"admin",email:user.email,access_scope:"project"}))}));
+  await page.route("**/rest/v1/projects?*",r=>r.fulfill({json:[{id:bench.project,name:bench.name},{id:chamber,name:"Chamber Control"}]}));
+  await page.on("request",r=>{if(/gas_mixer_native_status|gas_mixer_remote_status|lighting_native_status|chamber_schedule_overview/.test(r.url()))calls.push(r.url());});
+  await page.goto("/portal?project="+bench.project);
+  await expect(page.getByRole("group",{name:bench.name,exact:true})).toBeVisible();
+  await expect(page.getByText(/^(Chamber|Chamber Control)$/)).toHaveCount(0);
+  await page.getByRole("button",{name:"Graph",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Graph",exact:true})).toHaveAttribute("aria-pressed","true");
+  await expect(page.getByText(/^(Chamber|Chamber Control)$/)).toHaveCount(0);
+  for(const route of ["view=chamber","view=chamber-health","project="+chamber]){
+    await page.goto("/portal?"+route);
+    await expect(page.getByRole("alert")).toHaveText("You do not have access to this system.");
+  }
+  expect(calls).toEqual([]);
+});
+
+test("machine archives show counts, place completed studies first, and omit empty archives",async({page})=>{
+  await open(page,benchMachine,"admin");
+  const sample=[{id:"a",slug:"qa",name:"QA archived",status:"archived",ended_at:"2026-12-02",pot_count:1},{id:"c",slug:"study",name:"Finished study",status:"completed",ended_at:"2026-11-28",pot_count:3}];
+  let empty=false,reads=0;
+  await page.route("**/rest/v1/portal_experiment_lifecycle?*",async r=>{
+    if(new URL(r.request().url()).searchParams.has("watering_paused_at"))return r.fulfill({json:[]});
+    if(r.request().method()==="HEAD")return r.fulfill({status:200,headers:{"access-control-expose-headers":"Content-Range","content-range":empty?"*/0":"0-1/2"}});
+    reads++;return r.fulfill({json:empty?[]:sample});
+  });
+  await page.goto("/portal?project="+bench.project);
+  const card=page.getByRole("group",{name:bench.name,exact:true});
+  const archive=card.locator(".px-machine-archive");
+  await expect(archive.locator("summary")).toHaveText("Archive · 2");
+  expect(reads).toBe(0);
+  await archive.locator("summary").click();
+  await expect(archive.locator("a strong")).toHaveText(["Finished study","QA archived"]);
+  empty=true;await page.reload();await expect(card).toBeVisible();
+  await expect(archive).toHaveCount(0);
 });

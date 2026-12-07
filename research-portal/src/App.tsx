@@ -1,4 +1,5 @@
 import { ExperimentGraphToolbar } from "./product/ExperimentGraphToolbar";
+import { gasMixerProjectId } from "./chamberControl";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { DiscoveryStatus, DiscoveryTile } from "./RheeDiscovery";
 import { AlertTriangle,ArrowRight,Loader2,Mail,ShieldCheck } from "lucide-react";
@@ -411,7 +412,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     (item) => visibleNames.has(item.name) && item.rawPointCount > 0,
   ).length;
   const isAdmin = portalAccess?.role === "admin";
-  const showChamberTile = portalAccess?.email?.trim().toLowerCase() === "alamriek@msu.edu";
+  const chamberAllowed = portalAccess?.gasMixerAllowed === true && portalAccess.email?.trim().toLowerCase() === "alamriek@msu.edu";
   const canUseSalesSupport = !accessLoading && hasSalesSupportAccess(portalAccess?.role, portalAccess?.salesSupportAllowed);
   const projectAccess = portalAccess?.accessScope === "project";
   const canReadProjectData = projectAccess && hasProjectDataReadAccess(portalAccess?.role);
@@ -977,26 +978,29 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     );
   }
 
+  if (!chamberAllowed && (route.view === "chamber" || route.view === "chamber-health" || new URLSearchParams(location.search).get("project") === gasMixerProjectId)) {
+    return <main className="px-shell">{portalHeader}<p role="alert">You do not have access to this system.</p><PortalLink to={{view:"home"}} extra={{project:null}}>Home</PortalLink></main>;
+  }
   const walkerAllowed = isAdmin || portalAccess.walkerResearcher;
   const walkerPage = walkerAllowed && route.view === "walker-traces"
-    ? <FeatureBoundary name="Walker probe traces"><WalkerProbeView key={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
+    ? <FeatureBoundary name="Walker probe traces"><WalkerProbeView key={portalAccess.userId} userId={portalAccess.userId} /></FeatureBoundary>
     : walkerAllowed && route.view === "walker-health"
     ? <WalkerHealthView onBack={() => setPortalView("home")} />
     : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment")
       ? <FeatureBoundary name="Walker observation"><WalkerExperimentView userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
       : null;
 
-  if (!isAdmin && portalView === "chamber" && portalAccess.gasMixerAllowed) {
+  if (!isAdmin && chamberAllowed && portalView === "chamber" && chamberAllowed) {
     return <GasMixerResearcherView onBack={() => setPortalView("home")} />;
   }
-  if (!isAdmin && route.view === "chamber-health" && portalAccess.gasMixerAllowed) {
+  if (!isAdmin && route.view === "chamber-health" && chamberAllowed) {
     return <main className="px-shell">{portalHeader}<ChamberHealthView onBack={() => setPortalView("home")} /></main>;
   }
 
   if (!projectAccess && portalAccess.walkerResearcher) {
     return <main className="px-shell">{portalHeader}{walkerPage ?? <MachineHome>
       <WalkerMachineTile userId={portalAccess.userId} />
-      {showChamberTile && portalAccess.gasMixerAllowed && <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} />}
+      {chamberAllowed && <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} />}
     </MachineHome>}</main>;
   }
   if (!projectAccess) {
@@ -1004,7 +1008,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       <main className="dashboard-shell portal-admin-shell">
         {portalHeader}
         <GasMixerResearcherHome
-          allowed={showChamberTile && portalAccess.gasMixerAllowed}
+          allowed={chamberAllowed}
           onOpen={() => setPortalView("chamber")}
         />
       </main>
@@ -1327,14 +1331,15 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (walkerPage) return productShell(walkerPage);
   if (route.view === "machine-traces" && projectAccess) return productShell(<FeatureBoundary name="Machine probe traces">
     <StandardProbeView project={activeProjectId} device={activeDeviceId} key={activeProjectId+":"+activeDeviceId} name={portalSystemName(activeProjectId, portalAccess.projectName)}
-      data={data} loading={loading} error={error} studies={availableExperiments}
+      scope={JSON.stringify([portalAccess.userId, activeProjectId, activeDeviceId])}
+      data={data} loading={loading} error={error} studies={availableExperiments} valveEvents={valveEvents}
       config={configState?.project_id===activeProjectId && configState.device_id===activeDeviceId ? configState : null}
-      onBack={() => setPortalView("home")} /></FeatureBoundary>);
-  if ((isAdmin || portalAccess.gasMixerAllowed) && route.view === "chamber-health") {
+      onExperimentChange={openExperiment} /></FeatureBoundary>);
+  if (chamberAllowed && route.view === "chamber-health") {
     return productShell(<ChamberHealthView onBack={() => setPortalView("home")} />);
   }
 
-  if (isAdmin && portalView === "chamber") {
+  if (isAdmin && chamberAllowed && portalView === "chamber") {
     return productShell(<ChamberControlView onBack={() => setPortalView("home")} />);
   }
 
@@ -1538,13 +1543,13 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (isAdmin && homeGraph) {
     return productShell(<MachineHome tools={adminTools} switcher={homeSwitcher} wide>
       <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
-        <AccessGraph machines={[...homeProjects, ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
+        <AccessGraph machines={[...homeProjects.filter(p=>p.id!==gasMixerProjectId || chamberAllowed), ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
       </FeatureBoundary>
     </MachineHome>);
   }
   return productShell(
     <MachineHome tools={adminTools} switcher={homeSwitcher}>
-      {homeProjects.filter(project=>project.id!=="44444444-4444-4444-8444-444444444441").map(project => project.id===walkerProjectId && walkerAllowed ?
+      {homeProjects.filter(project=>project.id!==gasMixerProjectId).map(project => project.id===walkerProjectId && walkerAllowed ?
         <WalkerMachineTile key={project.id} userId={portalAccess.userId} controller /> : project.id === activeProjectId ? (
         <MachineTile key={project.id} name={project.name} experiments={liveHomeExperiments}
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
@@ -1556,7 +1561,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />
       ))}
       {walkerAllowed && !walkerShared ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
-      {(isAdmin || (showChamberTile && portalAccess.gasMixerAllowed)) ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
+      {chamberAllowed ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
     </MachineHome>,
   );
 }

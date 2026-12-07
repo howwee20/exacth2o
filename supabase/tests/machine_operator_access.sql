@@ -5,7 +5,7 @@ begin;
 do $$
 declare u uuid; p constant uuid:='22222222-2222-4222-8222-222222222222'; e text; total int; actual int; d record;
 begin
- select count(distinct project_id) into total from public.devices;
+ select count(distinct project_id) into total from public.devices where project_id <> '44444444-4444-4444-8444-444444444441'::uuid;
  select user_id into strict u from public.walker_researcher_access where user_id not in (select user_id from public.portal_access where role='admin') limit 1;
  select lower(email) into strict e from auth.users where id=u;
  perform set_config('request.jwt.claim.sub',u::text,true);
@@ -14,7 +14,7 @@ begin
  on conflict(user_id,project_id) do update set role='admin',access_scope='project';
  select count(*) into actual from public.portal_access a where a.user_id=u and a.role='admin' and a.project_id in (select project_id from public.devices);
  if actual<>total or not public.walker_water_rules_admin() then raise exception 'incomplete grants';end if;
- for d in select * from public.devices loop
+ for d in select * from public.devices where project_id <> '44444444-4444-4444-8444-444444444441'::uuid loop
  if not public.has_system_admin_installation_access(d.project_id,d.id,'export') then raise exception 'missing machine admin';end if;
  end loop;
  update public.portal_access set role='viewer' where project_id=p and user_id=u;

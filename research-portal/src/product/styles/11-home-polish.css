@@ -269,6 +269,10 @@
 .px-system-create { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 32px; padding: 5px 13px 5px 10px; border: 1px solid rgba(16, 31, 26, .14); border-bottom-color: rgba(16, 31, 26, .22); border-radius: 8px;
   background: linear-gradient(180deg, #fff, #f6f7f6); box-shadow: inset 0 1px 0 #fff, 0 1px 1px rgba(16, 31, 26, .05); color: var(--px-text); font: 500 13px/1.4 var(--px-sans); text-decoration: none; white-space: nowrap; transition: border-color 140ms ease; }
 .px-system-create svg { color: var(--px-muted); }
+/* The key without an icon: every sensor on the machine. */
+.px-system-sensors { padding-inline: 12px; }
+.px-system-cap:has(.px-system-sensors) { gap: 8px; }
+.px-system-cap:has(.px-system-sensors) .px-system-tile { margin-right: 4px; }
 .px-system-create:hover { border-color: rgba(16, 31, 26, .24); border-bottom-color: rgba(16, 31, 26, .32); color: var(--px-text); text-decoration: none; }
 .px-system-create:active { background: #eef0ef; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .14); }
 .px-system-create:focus-visible { outline: 2px solid var(--px-water); outline-offset: 2px; }
@@ -322,6 +326,10 @@ button.px-study-row:first-child { border-top:0; }
   .px-system-cap { padding-right: 12px; }
   .px-system-tile { flex-direction: column; align-items: flex-start; justify-content: center; min-height: 62px; padding-left: 16px; }
   .px-system-create { min-height: 36px; }
+  /* Two keys do not fit beside a long machine name on a phone, so they take the line under it. */
+  .px-system-cap:has(.px-system-sensors + .px-system-create) { flex-wrap: wrap; padding-bottom: 12px; }
+  .px-system-cap:has(.px-system-sensors + .px-system-create) .px-system-tile { flex: 1 1 100%; min-height: 50px; margin-right: 0; }
+  .px-system-cap:has(.px-system-sensors + .px-system-create) .px-system-sensors { margin-left: 16px; }
   .px-study-row { min-height: 52px; padding-inline: 16px 12px; }
   .px-home-administration .px-admin-tools-body { grid-template-columns: minmax(0, 1fr); }
 }

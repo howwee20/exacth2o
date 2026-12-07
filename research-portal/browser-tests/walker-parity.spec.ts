@@ -280,19 +280,24 @@ test('Create experiment from More opens the editor over the study, as on Rhee', 
 test('whole machine stays visible with an active study and shows silent probes', async ({page}) => {
   await open(page, {study:{sensor_ids:[1,2]}});
   await page.goto('/portal');
-  const link=page.getByRole('link',{name:'All probe traces on Walker Pi'});
+  const link=page.getByRole('link',{name:'All sensors on Walker Pi'});
   await expect(link).toBeVisible();await link.click();
   await expect(page).toHaveURL(/view=walker-traces/);
-  const inventory=page.getByRole('table',{name:'Probe status and latest measurements'});
+  // The page is the standard experiment page; the sensor list sits closed under the graph.
+  await expect(page.getByRole('button',{name:'Pots',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'By group'})).toBeVisible();
+  const probes=page.getByText(/^4 sensors/);
+  await probes.click();
+  const inventory=page.getByRole('table',{name:'Sensor status and latest measurements'});
   await expect(inventory.getByRole('row')).toHaveCount(5);
   await expect(inventory.getByRole('row',{name:/Pot 53/})).toContainText('No recent reading');
   await expect(inventory.getByRole('row',{name:/Pot 54/})).toContainText('Reporting');
   await expect(inventory.getByRole('row',{name:/Pot 51/})).toContainText('Test');
-  await page.getByLabel('Probe status filter',{exact:true}).selectOption('quiet');
+  await page.getByLabel('Sensor status filter',{exact:true}).selectOption('quiet');
   await expect(inventory.getByRole('row')).toHaveCount(2);
-  await page.reload();await expect(inventory.getByRole('row')).toHaveCount(5);
+  await page.reload();await probes.click();await expect(inventory.getByRole('row')).toHaveCount(5);
   await page.setViewportSize({width:390,height:844});
-  await expect(page.getByRole('heading',{name:'All probe traces'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'All sensors'})).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth)).toBeLessThanOrEqual(2);
 });
 test('study lists a physical pot without claiming an unidentified reading',async({page})=>{

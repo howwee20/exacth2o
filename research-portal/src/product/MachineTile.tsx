@@ -51,14 +51,13 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
         {healthTo ? <PortalLink className="px-system-tile px-system-health-link" to={healthTo} extra={extra} reloadDocument={reload}
           aria-label={typeof status === "string" ? `${name} system health, ${status}` : `${name} system health`} title="System health">{title}</PortalLink>
           : <div className="px-system-tile">{title}</div>}
+        {tracesTo ? <PortalLink className="px-system-create px-system-sensors" to={tracesTo} extra={extra} reloadDocument={reload}
+          aria-label={`All sensors on ${name}`}>All sensors</PortalLink> : null}
         {creation ? <PortalLink className="px-system-create" to={creation.to} extra={extra} reloadDocument={reload} aria-label={`New experiment on ${name}`}>
           <Plus size={14} aria-hidden="true" /> New experiment
         </PortalLink> : null}
       </div>
       <div className="px-study-list">
-        {tracesTo && <PortalLink className="px-study-row" to={tracesTo} extra={extra} reloadDocument={reload}
-          aria-label={`All probe traces on ${name}`}><span className="px-study-text"><strong>All probe traces</strong></span>
-          <span className="px-study-meta">Whole machine</span><ArrowRight size={15} aria-hidden="true"/></PortalLink>}
         {experiments?.map(study => {
           const meta = study.meta ?? (study.pairingNames?.length ? `${study.pairingNames.length} ${study.pairingNames.length === 1 ? "pot" : "pots"}` : null);
           return <PortalLink key={study.id} className="px-study-row"

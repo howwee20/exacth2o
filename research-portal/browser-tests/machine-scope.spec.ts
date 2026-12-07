@@ -175,11 +175,14 @@ test('an offline machine keeps its pots readable and disables every valve contro
   expect(controllerWrites).toEqual([]);
 });
 
-test('standard machine opens all probe traces without issuing a command',async({page})=>{
+test('standard machine opens all sensors without issuing a command',async({page})=>{
  const {controllerWrites}=await open(page,rhee,{online:true,path:'/portal'});
- const link=page.getByRole('link',{name:/All probe traces on .*Rhee|All probe traces on .*Matt/}).first();
+ const link=page.getByRole('link',{name:/All sensors on .*Rhee|All sensors on .*Matt/}).first();
  await expect(link).toBeVisible();await link.click();await expect(page).toHaveURL(/view=machine-traces/);
- await expect(page.getByRole('heading',{name:'All probe traces'})).toBeVisible();
- await expect(page.getByRole('table',{name:'Probe status and latest measurements'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'All sensors'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Pots',exact:true})).toBeVisible();
+ await expect(page.getByLabel('All sensors chart')).toBeVisible();
+ await page.getByText(/^\d+ sensors/).click();
+ await expect(page.getByRole('table',{name:'Sensor status and latest measurements'})).toBeVisible();
  expect(controllerWrites).toEqual([]);
 });

@@ -1,6 +1,6 @@
 ExactH2O machine-wide probe readings
 
-Opening All probe traces reads stored measurements. It does not start a hardware scan. A recurring database job collects measurements even when everyone signs out.
+Opening All sensors reads stored measurements. It does not start a hardware scan. A recurring database job collects measurements even when everyone signs out.
 
 Acquisition
 • The Pi's irrigation scheduler reads the probes in its pairing table at their configured intervals. Keep those measurements and their existing study ownership.
@@ -9,10 +9,10 @@ Acquisition
 • One request per machine reads one probe at a time. It uses the authenticated bench-sensor-read endpoint and checks the returned key and capture time. A stored result requires positive finite raw counts. A missing response is never a zero. The active pairing worker gets priority on the same reader.
 • The collector reads its own machine's credentials. It has no code path to a valve API. No controller or study needs to restart.
 • machine_probe_poll_state records the latest attempt. machine_probe_samples records each real measurement, its physical identity, capture time, raw counts and the selected machine curve, if any. Direct checks and recurring measurements have distinct source labels. A configured default curve must exist on that machine to show VWC. Negative calibrated values are retained. Raw counts remain available.
-• The chart refreshes independent measurements once a minute while open. It merges these and scheduled readings by case-sensitive board and address. Selecting Unpaired filters the table and chart. Changing Measurement switches the chart units. Previously recorded independent samples remain available after a probe acquires a pot. Nothing in this stream assigns a pot or writes to a study.
+• The chart refreshes independent measurements once a minute while open. It merges these and scheduled readings by case-sensitive board and address. Selecting Unpaired sensors filters the table and chart. Changing Measurement switches the chart units. Previously recorded independent samples remain available after a probe acquires a pot. Nothing in this stream assigns a pot or writes to a study.
 
 Permissions
-• A full portal admin has project-level admin access to every registered machine project. A researcher operates machines where they have project access. Viewers cannot water. The Watering rules summary and internal reference require administrator access.
+• A full portal admin has access to every irrigation project. Chamber is private to its scoped operator, including mixer, lighting, schedules, and direct links. A researcher operates machines where they have project access. Viewers cannot water. The Watering rules summary and internal reference require administrator access.
 • New experiment → Calibration → select unused pots and an installed soil curve → Review Autopair. Start Autopair requests a live run. A role grant alone cannot supply a missing outlet or reader. Play simulation, on Walker setup, sends no such request.
 • Admin access is derived from explicit project admin grants. Removing the last independent grant withdraws inherited admin access. The separate Walker researcher grant is enough to open Walker's native calibration setup. Controller setup permission is checked independently of physical readiness.
 
