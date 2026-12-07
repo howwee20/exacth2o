@@ -49,8 +49,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
             .select("project_id, role, email, created_at, access_scope")
             .eq("user_id", userId)
             .order("created_at", { ascending: true })
-            .order("project_id", { ascending: true })
-            .limit(20),
+            .order("project_id", { ascending: true }),
           portalAccessTimeoutMs,
           "Portal access",
         ), withSupabaseTimeout(
@@ -59,7 +58,8 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         ).catch(error => ({ data: null, error }))]);
         if (accessResponse.error) throw accessResponse.error;
         const requestedProjectId = new URLSearchParams(window.location.search).get("project");
-        const walkerResearcher = walkerResponse.data?.some(row => row.user_id === userId) === true;
+        const walkerResearcher = walkerResponse.data?.some(row => row.user_id === userId) === true ||
+          accessResponse.data?.some(row => row.project_id === walkerProjectId && row.access_scope === "project" && row.role === "researcher") === true;
         if (walkerResponse.error && !accessResponse.data?.length) throw walkerResponse.error;
         const walkerRow = walkerResearcher ? [{
           project_id: walkerProjectId, role: "researcher", email: userResponse.data.user?.email ?? null, access_scope: "walker",
@@ -68,7 +68,8 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
           [...(accessResponse.data ?? []), ...walkerRow],
           requestedProjectId,
         );
-        if (!accessRow) return { data: null };
+        if (!accessRow || (requestedProjectId && accessRow.project_id !== requestedProjectId &&
+          new URLSearchParams(window.location.search).get("view")==="new-experiment")) return { data: null };
         const signedInUserId = userId;
         const directoryIds = projectDirectoryIds(accessResponse.data ?? []);
         const directoryResponse = needsProjectDirectory(directoryIds) ? await withSupabaseTimeout(

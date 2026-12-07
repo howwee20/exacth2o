@@ -10,7 +10,7 @@ type Machine={projectId:string;deviceId:string;label:string;calibration:boolean;
 const benchMachine:Machine={projectId:bench.project,deviceId:bench.device,label:bench.name,calibration:true,reason:null,pulseSeconds:3,singlePulseSeconds:5,singleProbe:true,defaultCurve:null,
   map:[1,2,3,4].map(pot=>({pot,output:pot,relayAddress:32,channel:pot,status:'verified'}))};
 
-async function open(page:Page,machine:Machine|null) {
+async function open(page:Page,machine:Machine|null,role="researcher") {
   const exp=Math.floor(Date.now()/1000)+3600;
   const token=`eyJhbGciOiJIUzI1NiJ9.${Buffer.from(JSON.stringify({sub:user.id,role:'authenticated',aud:'authenticated',exp})).toString('base64url')}.test`;
   await page.addInitScript(({token,user,exp})=>localStorage.setItem('sb-zmhdclcjrkntrpynozvo-auth-token',JSON.stringify({access_token:token,refresh_token:'test',token_type:'bearer',expires_in:3600,expires_at:exp,user})),{token,user,exp});
@@ -22,12 +22,13 @@ async function open(page:Page,machine:Machine|null) {
     const req=route.request(),url=new URL(req.url()),endpoint=url.pathname.split('/').pop();let data:unknown=[];
     switch(endpoint){
       case 'user':data=user;break;
-      case 'portal_access':data=[{project_id:bench.project,role:'researcher',access_scope:'project',email:user.email,created_at:now}];break;
+      case 'portal_access':data=[{project_id:bench.project,role,access_scope:'project',email:user.email,created_at:now}];break;
       case 'projects':data=[{id:bench.project,name:bench.name}];break;
       case 'devices':data=[{id:bench.device}];break;
       case 'device_config_state':data=url.searchParams.has('device_id')?config:[config];break;
       case 'rhee-discovery':{
         const body=req.postDataJSON();seen.push({action:body.action,projectId:body.projectId,deviceId:body.deviceId});
+        if(body.action==='readiness'){data={readiness:{ready:machine?.singleProbe===true,reasons:machine?.singleProbe?[]:['No reader connected.']}};break;}
         if(body.action==='machine'){data={machine};break;}
         if(body.action==='trace'){data={trace:null};break;}
         // The Traces chart asks for its own system's history.
@@ -44,8 +45,8 @@ async function open(page:Page,machine:Machine|null) {
   return {seen,run:()=>saved};
 }
 
-test('a second system runs Autopair from its own record at 390 px', async ({ page }) => {
-  const {seen,run}=await open(page,benchMachine);
+for(const role of ['researcher','admin'])test(role+' runs Autopair from New experiment at 390 px', async ({ page }) => {
+  const {seen,run}=await open(page,benchMachine,role);
   const tile=page.getByRole('group',{name:bench.name,exact:true});
   await tile.getByRole('link',{name:`New experiment on ${bench.name}`}).click();
   await page.getByLabel('Experiment name',{exact:true}).fill('Bench pots');

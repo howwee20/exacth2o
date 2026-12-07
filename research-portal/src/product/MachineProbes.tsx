@@ -16,21 +16,21 @@ import { probeStatus, standardProbeData, type ProbeRow } from "./machineProbeDat
 import "./machine-probes.css";
 
 export function MachineProbePanel({name,series,rows,loading,error,history=false,missing=[],onBack}:{name:string;series:ChartSeries[];rows:ProbeRow[];loading:boolean;error:string|null;history?:boolean;missing?:number[];onBack:()=>void}){
- const now=usePageClock(),[filter,setFilter]=useState("all"),[search,setSearch]=useState(""),[hours,setHours]=useState(6),[selected,select]=useState<string|null>(null);
+ const now=usePageClock(),[filter,setFilter]=useState(()=>new URLSearchParams(location.search).get("show")==="unpaired"?"unpaired":"all"),[search,setSearch]=useState(""),[hours,setHours]=useState(6),[selected,select]=useState<string|null>(null);
  const ordered=useMemo(()=>[...rows].sort((a,b)=>(a.pot??Infinity)-(b.pot??Infinity)||a.key.localeCompare(b.key)),[rows]);
  const current=ordered.filter(r=>probeStatus(r,now,history)==="Reporting").length;
- const visible=ordered.filter(r=>(filter==="all"||(filter==="up")===(probeStatus(r,now,history)==="Reporting")) && (r.label+" "+r.key+" "+r.studies.join(" ")).toLowerCase().includes(search.toLowerCase().trim()));
+ const visible=ordered.filter(r=>(filter==="all"||(filter==="unpaired"?r.paired===false:filter==="paired"?r.paired===true:(filter==="up")===(probeStatus(r,now,history)==="Reporting"))) && (r.label+" "+r.key+" "+r.studies.join(" ")).toLowerCase().includes(search.toLowerCase().trim()));
  const names=new Set(visible.map(r=>r.seriesName));
  const asOf=history ? Math.max(0,...rows.map(r=>Date.parse(r.at??"")).filter(Number.isFinite)) || now : now;
  return <section className="px-page machine-probes"><PortalHomeButton onClick={onBack}/>
-   <header><div className="mp-machine">{name}</div><h1>All probe traces</h1><p>Every known probe on this machine, including probes outside an experiment.</p></header>
+   <header><div className="mp-machine">{name}</div><h1>All probe traces</h1><p>Includes unassigned probes and probes in active experiments.</p></header>
    {error&&<p className="banner error" role="alert">{error}</p>}
    {loading&&!rows.length?<p role="status">Loading probe readings…</p>:null}
    {history&&<p role="status">Showing saved measurements. Current reporting status is unavailable.</p>}
-   {rows.length>0&&<div className="mp-totals" aria-label="Probe counts"><strong>{history?"—":current}<span>Reporting</span></strong><strong>{history?"—":rows.length-current}<span>Without a current reading</span></strong><strong>{rows.length}<span>Known probes</span></strong></div>}
+   {rows.length>0&&<div className="mp-totals" aria-label="Probe counts"><strong>{rows.length}<span>Known probes</span></strong>{rows.some(r=>r.paired!==undefined)&&<><strong>{rows.filter(r=>r.paired).length}<span>Paired</span></strong><strong>{rows.filter(r=>r.paired===false).length}<span>Unpaired</span></strong></>}<strong>{history?"—":current}<span>Reporting</span></strong><strong>{history?"—":rows.length-current}<span>Without a current reading</span></strong></div>}
    {!loading&&!error&&!rows.length&&<p>No probe inventory or readings have been received for this machine.</p>}
    {rows.length>0&&<><div className="mp-controls">
-     <label>Show<select aria-label="Probe status filter" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All probes</option><option disabled={history} value="up">Reporting</option><option disabled={history} value="quiet">Without a current reading</option></select></label>
+     <label>Show<select aria-label="Probe status filter" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All probes</option>{rows.some(r=>r.paired!==undefined)&&<><option value="paired">Paired</option><option value="unpaired">Unpaired</option></>}<option disabled={history} value="up">Reporting</option><option disabled={history} value="quiet">Without a current reading</option></select></label>
      <label>Find a probe<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pot, sensor ID or study"/></label>
      <label>Chart window<select value={hours} onChange={e=>setHours(Number(e.target.value))}>{[1,6,24,72].map(h=><option key={h} value={h}>{h} hours</option>)}</select></label>
    </div>

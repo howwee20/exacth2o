@@ -5,6 +5,7 @@ import { AlertTriangle,ArrowRight,Loader2,Mail,ShieldCheck } from "lucide-react"
 import { type ReactNode,useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { ChamberControlView,ChamberHealthView,GasMixerResearcherHome,GasMixerResearcherView } from "./ChamberControlView";
 import { WalkerHealthView,WalkerMachineTile } from "./WalkerObservationView";
+import { WalkerControllerSetupLinks } from "./walker/WalkerControllerSetupLinks";
 import { walkerProjectId } from "./walkerObservation";
 import { WebsiteAnalyticsTile } from "./WebsiteAnalyticsTile";
 import exactH2OLogo from "./assets/exacth2o-logo.jpeg";
@@ -1260,6 +1261,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (newExperimentPage) {
     return productShell(<section className="px-page px-new-experiment-page">
       <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
+      {activeProjectId===walkerProjectId && canCreateExperiment && <WalkerControllerSetupLinks/>}
       {!canCreateExperiment && canReadProjectData && discoveryId ? <DiscoveryStatus id={discoveryId} projectId={activeProjectId} deviceId={activeDeviceId}/>
         : !canCreateExperiment ? <p role="alert">Researcher or administrator access needed</p>
         : experimentBuilder}
@@ -1542,7 +1544,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   }
   return productShell(
     <MachineHome tools={adminTools} switcher={homeSwitcher}>
-      {homeProjects.map(project => project.id === activeProjectId ? (
+      {homeProjects.filter(project=>project.id!=="44444444-4444-4444-8444-444444444441").map(project => project.id===walkerProjectId && walkerAllowed ?
+        <WalkerMachineTile key={project.id} userId={portalAccess.userId} controller /> : project.id === activeProjectId ? (
         <MachineTile key={project.id} name={project.name} experiments={liveHomeExperiments}
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
           detail={experimentCatalogError ? "Experiment unavailable" : catalogReady ? "No active experiment" : "Loading experiments…"}
@@ -1553,7 +1556,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />
       ))}
       {walkerAllowed && !walkerShared ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
-      {showChamberTile && (isAdmin || portalAccess.gasMixerAllowed) ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
+      {(isAdmin || (showChamberTile && portalAccess.gasMixerAllowed)) ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}
     </MachineHome>,
   );
 }

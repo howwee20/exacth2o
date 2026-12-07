@@ -91,7 +91,7 @@ type ExperimentBuilderProps = {
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
-  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairHref?: string };
+  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairHref?: string; readinessReason?: string | null };
   /** The autocalibration of the draft's pots. It reports when its session ends and whether the test ran to the end. */
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
   renderCalibration?: (draft: ExperimentDraft, options: { onClosed: (outcome: { status: string; completed: boolean }) => void }) => ReactNode;
@@ -1009,7 +1009,7 @@ function ExperimentBuilderContent({
                   range={potRange} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
                   ready={occupancyChecked && !experimentsUnavailable} />
                 {recording?.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open controller AutoPair setup</a>}
-                {recording && !recording.autoPairHref && <p className="settings-muted">Walker records sensor assignments. Valve-based AutoPair requires a commissioned controller.</p>}
+                {recording?.autoPairHref && recording.readinessReason && <p role="status" className="settings-muted">{recording.readinessReason}</p>}
                 {!recordingOnly && !editing && deviceId && fieldMap && <SavedPairingReviews project={projectId} device={deviceId} run={discovery}
                   refresh={async () => setDiscovery(await discoveryRequest("status",{},scope))} open={openRun} />}
                 {renderCalibration && !unpairedPots.size && machine?.calibration !== false && !editing ? <label className="xb-check xb-autocal">

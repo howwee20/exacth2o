@@ -243,7 +243,7 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await page.getByLabel('Pot numbers to match').fill('51-52');
   await page.getByRole('button',{name:'Add matches to Control'}).click();
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 51 · D30GQN2S:1');
-  await expect(page.getByText(/Valve-based AutoPair requires a commissioned controller/)).toBeVisible();
+  await expect(page.getByRole("link",{name:"Open controller AutoPair setup"})).toHaveCount(0);
   await expect(page.getByText(/controller service on this Pi/)).toHaveCount(0);
   // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
   await page.getByLabel('Pot numbers or range').fill('51-52');
@@ -385,6 +385,9 @@ test("rule review saves an individual decision and never sends a watering comman
     await r.fulfill({json:method==="GET"&&row?[row]:[]});
   });
   await page.goto("/portal?view=walker-new-experiment&setup=rules");
+  await expect(page.locator(".wr-review ol > li")).toHaveCount(10);
+  await expect(page.getByText("Manual watering",{exact:true})).toHaveCount(0);
+  await page.getByRole("link",{name:"Internal reference"}).click();
   await page.getByText("Manual watering",{exact:true}).click();
   const line=page.getByRole("group",{name:"1–60 seconds per outlet."});
   await line.getByRole("button",{name:"Approve",exact:true}).click();await expect(line.getByText("Approved")).toBeVisible();
@@ -404,3 +407,32 @@ test("a Walker researcher can play the simulation but cannot open the rules page
  await expect(page.getByRole("button",{name:"Approve"})).toHaveCount(0);
  expect(calls.some(p=>p.endsWith("/walker_water_rule_reviews"))).toBe(false);
 });
+
+for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose"],["missing","Missing reading"]] as const){
+  test("simulated hold and operator decisions · "+scenario,async({page})=>{
+    const fs=await import("node:fs/promises"),file=process.env.WALKER_AUTOPAIR_FIXTURE;
+    test.skip(!file,"Private archive required");
+    const rows=JSON.parse(await fs.readFile(file!,"utf8"));
+    const {calls}=await open(page);
+    await page.route("**/rest/v1/walker_study_autopair_trials?*",r=>{
+      expect(r.request().method()).toBe("GET");
+      return r.fulfill({json:new URL(r.request().url()).searchParams.get("select")==="study_id"?{study_id:studyId}:rows.map((evidence:unknown)=>({evidence}))});
+    });
+    await page.setViewportSize({width:390,height:844});
+    await page.goto("/portal?view=walker-new-experiment&setup=replay&case="+scenario+"&at=hold");
+    const hold=page.getByRole("alert").filter({hasText:reason});
+    await expect(hold).toBeVisible();
+    if(scenario==="two")await expect(hold).toContainText(/W and X|X and W/);
+    await expect(page.getByRole("button",{name:"Pot 51, needs review"})).toBeVisible();
+    await expect(page.getByRole("button",{name:"Continue simulation"})).toHaveCount(0);
+    await expect(page.locator(".trace-time-mark.is-opening")).toHaveCount(1);
+    await hold.getByRole("button",{name:"Water pot 51 again"}).click();
+    await expect(hold.getByRole("button",{name:"Confirm 7 s on pot 51"})).toBeVisible();
+    await hold.getByRole("button",{name:"Cancel"}).click();
+    await hold.getByRole("button",{name:"Skip to pot 52"}).click();
+    await hold.getByRole("button",{name:"Confirm 7 s on pot 52"}).click();
+    await expect(page.getByRole("combobox",{name:"Pot",exact:true})).toHaveValue("1");
+    await expect(page.getByRole("button",{name:"Pot 51, needs review"})).toBeVisible();
+    expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
+  });
+}

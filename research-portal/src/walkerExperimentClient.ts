@@ -63,7 +63,7 @@ export async function saveWalkerPlan(id: string, version: number, name: string, 
 export async function loadWalkerSetupAccess() {
   const { data, error } = await supabase.rpc("walker_study_setup_access");
   if (error) throw error;
-  return data as { can_edit_any: boolean; autopair_ready: boolean; reason: string | null };
+  return data as { can_edit_any: boolean; can_open_autopair: boolean; autopair_ready: boolean; reason: string | null };
 }
 
 export async function loadWalkerHistory(id: string) {

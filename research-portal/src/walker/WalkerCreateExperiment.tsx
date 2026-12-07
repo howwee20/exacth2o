@@ -19,12 +19,12 @@ type Props = {
   duplicate?: boolean;
   /** "inline" is the New experiment page; the default is the editor opened over a study. */
   presentation?: "modal" | "inline";
-  autoPairReady: boolean;
+  canOpenAutoPair: boolean; readinessReason: string | null;
   onClose: () => void;
   onSaved: (study: WalkerPortalExperiment) => void;
 };
 
-export function WalkerCreateExperiment({study, duplicate, presentation = "modal", autoPairReady, onClose, onSaved}: Props) {
+export function WalkerCreateExperiment({study, duplicate, presentation = "modal", canOpenAutoPair, readinessReason, onClose, onSaved}: Props) {
   const [pairings, setPairings] = useState<PairingRow[] | null>(null);
   const [error, setError] = useState("");
   const [requestId] = useState(() => crypto.randomUUID());
@@ -49,7 +49,7 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
       projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings}
       targets={draft.assignments.map(row => row.pairing_name)} config={null} loggedReading={latestLoggedProbe}
       controllerState={null} commandBusy={false} commandError={null} progress={null} />}
-    recording={{autoPairHref: autoPairReady ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
+    recording={{readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
       save: async draft => {
         const editing = study && !duplicate;
         saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,

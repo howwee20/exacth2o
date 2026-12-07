@@ -8,7 +8,7 @@ import { prepareSeries } from "../seriesStatistics";
 import type { PortalExperiment } from "../experimentRegistry";
 import type { SensorReading } from "../types";
 
-export type ProbeRow = { key:string; seriesName:string; label:string; pot:number|null; at:string|null; value:number|null; interval:number|null; studies:string[] };
+export type ProbeRow = { paired?:boolean; key:string; seriesName:string; label:string; pot:number|null; at:string|null; value:number|null; interval:number|null; studies:string[] };
 export function probeStatus(row:ProbeRow,now:number,history=false) {
   if (!row.at) return "No recent reading";
   if(history) return "Historical";
@@ -39,13 +39,13 @@ export function standardProbeData(data:LoadState, config:DeviceConfigState|null,
   const lookup=new Map(pairs.map(p=>[p.name,p]));
   const rows:ProbeRow[]=series.map(s=>{
     const p=lookup.get(s.name)!; const last=s.points.at(-1);
-    return {key:p.sensor_key,seriesName:p.name,label:p.name,pot:p.pot_number||null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:p.measurement_interval_ms,studies:studies.filter(e=>e.status!=="archived" && e.status!=="completed" && e.pairingNames.includes(p.name)).map(e=>e.name)};
+    return {paired:true,key:p.sensor_key,seriesName:p.name,label:p.name,pot:p.pot_number||null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:p.measurement_interval_ms,studies:studies.filter(e=>e.status!=="archived" && e.status!=="completed" && e.pairingNames.includes(p.name)).map(e=>e.name)};
   });
   for(const key of extras){
     const pts=prepareSeries((other.get(key)??[]).flatMap(r=>{const value=metricValue(r),timestampMs=Date.parse(r.device_recorded_at);return value!=null&&Number.isFinite(timestampMs)?[{reading:r,timestampMs,value}]:[]}));
     const name="Probe "+key, last=pts.points.at(-1);
     const s:ChartSeries={kind:"sensor",name,potNumber:0,zone:0,treatment:"unknown",plantGroup:"unknown",color:colorForPotNumber(series.length+1),points:pts.points,rawPointCount:pts.points.length,expectedIntervalMs:null,invalidCount:pts.invalidCount,duplicateCount:pts.duplicateCount,conflictingDuplicateCount:pts.conflictingDuplicateCount};
-    series.push(s); rows.push({key,seriesName:name,label:name,pot:null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:null,studies:[]});
+    series.push(s); rows.push({paired:false,key,seriesName:name,label:"Unpaired probe",pot:null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:null,studies:[]});
   }
   return {series,rows};
 }

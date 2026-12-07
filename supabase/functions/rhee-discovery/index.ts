@@ -483,7 +483,11 @@ async function inventory(machine: Machine) {
 async function calibrationGraph(r: Run, m: Machine) {
   const project = m.projectId, device = m.deviceId;
   const inventoryNow = await sensorInventory(m);
-  const keys = probes(inventoryNow).map(p => p.key);
+  // Reading saved history is independent of eligibility to test or match a probe.
+  const keys = [...new Set<string>(inventoryNow.config.sensors.flatMap(
+    (s: {boardSerialId?:string;address?:string}) =>
+      s.boardSerialId && s.address ? [s.boardSerialId+":"+s.address] : [],
+  ))];
   const paired = new Set(inventoryNow.pairs.map(sensorId));
   const routes = new Map<string, number>();
   for (const {pot} of [...r.setup.pots, ...(r.setup.existing ?? [])]) {

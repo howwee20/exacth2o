@@ -711,7 +711,7 @@ Deno.test("calibration graph scopes historical samples to current inventory and 
   commands=[{id:"cmd", status:"succeeded",result:{dryRun:false,pulses:[{ok:true,pulseId:"cmd:0x24:4",startedAt:at}]}},
     {id:"dry",status:"succeeded",result:{dryRun:true,pulses:[{ok:true,pulseId:"dry:0x24:4",startedAt:at}]}}];
   const graph=await act({action:"graph"});
-  check(!graph.error && graph.keys.length===twoBoards.length-1 && !graphHistoryKeys.includes("B1:A"),"reserved sensors excluded before history read");
+  check(!graph.error && graph.keys.length===twoBoards.length && graphHistoryKeys.includes("B1:A"),"the chart includes stored measurements for study-held sensors");
   check(graph.events.map((e:any)=>e.id).sort().join() === "cmd:0x24:4,h0","only confirmed watering in this setup");
   check(rpcCalls===0 && commands.length===2,"reading the graph sent no valve commands");
 });

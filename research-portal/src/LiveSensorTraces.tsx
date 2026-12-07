@@ -51,7 +51,7 @@ const boardOf = (key:string) => key.slice(0, key.lastIndexOf(":"));
 const describeNothing = () => null;
 
 /** Calibration traces on the experiment page layout: the same header, toolbar, pot list, chart and time bar. */
-export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playbackControls}:{replayGraph?:Graph;playbackControls?:ReactNode;run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
+export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playbackControls,replayDecision}:{replayDecision?:(action:string,extra?:Record<string,unknown>)=>void;replayGraph?:Graph;playbackControls?:ReactNode;run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
   const [remoteGraph,setGraph] = useState<Graph|null>(null);
   const graph=replayGraph??remoteGraph;
   const replaying=!!replayGraph;
@@ -220,7 +220,7 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playb
     <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
       <section ref={dashboardMainRef} className={`dashboard-main has-top-pots ${graphExpanded ? "is-expanded" : ""}`}>
         <section className={`chart-card ${view==="watering" ? "is-watering" : ""}`}>
-          <ExperimentGraphToolbar mode={view} onMode={setMode} potsOpen={potsOpen} potCount={shown}
+          <ExperimentGraphToolbar mode={view} onMode={setMode} potsOpen={potsOpen} potCount={visible.size}
             onPots={() => setPotsOpen(!potsOpen)} groupCount={panels.length} split={split} onSplit={() => setSplit(!split)}
             expanded={graphExpanded} onExpand={toggleExpandedGraph} />
           <aside id="experiment-pots" aria-label="Pots" hidden={!potsOpen} className={`control-panel px-pots-panel ${potsOpen ? "is-open" : ""}`}>
@@ -251,7 +251,7 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playb
               })}
             </div>
           </aside>
-          <AutoPairProgress run={run} sensors={reporting.length} busy={busy} onAction={onAction} onPot={showPot} onUse={onUse} />
+          <AutoPairProgress run={run} sensors={series.length} sampled={reporting.length} busy={busy} onAction={replaying?replayDecision:onAction} onPot={showPot} onUse={onUse} />
           <section className="chart-panel-main" aria-label={view==="watering" ? "Watering activity" : "Sensor chart"}>
             {view==="watering" ? <>
               {bounds && <div className="chart-bottom-controls watering-time-controls"><TimeRangeControl bounds={bounds} value={window} onChange={setWindow} initialHours={6}/></div>}

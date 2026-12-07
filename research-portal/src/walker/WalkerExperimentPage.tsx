@@ -14,6 +14,7 @@ import { loadWalkerSetupAccess, setWalkerStudyState, type WalkerStudyAction } fr
 import { supabase } from "../supabase";
 import { WalkerWateringRules } from "./WalkerWateringRules";
 import { WalkerAutoPairReplay } from "./WalkerAutoPairReplay";
+import {walkerProjectId} from "../walkerObservation";
 import { WalkerCreateExperiment } from "./WalkerCreateExperiment";
 
 export function WalkerExperimentPage({ onBack, userId }: { onBack: () => void; userId?: string }) {
@@ -51,12 +52,13 @@ function WalkerStudyPage({onBack,userId}:{onBack:()=>void;userId?:string}) {
   }, [id, userId]);
   const [rulesAdmin,setRulesAdmin]=useState<string|null>(null);
   useEffect(()=>{let live=true;if(creating&&userId)void supabase.rpc("walker_water_rules_admin").then(({data})=>{if(live)setRulesAdmin(data===true?userId:null)});return()=>{live=false}},[creating,userId]);
-  const setupAccess = { autoPairReady: access?.autopair_ready ?? false };
+  const setupAccess = { canOpenAutoPair: access?.can_open_autopair ?? false, readinessReason: access?.reason ?? null };
   // New experiment opens as its own page, as it does on every system.
   if (creating) return <section className="px-page px-new-experiment-page">
     <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
     <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"replay",play:"1"}}>Play simulation</PortalLink>
     {userId&&rulesAdmin===userId&&<PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>}
+    {setupAccess.canOpenAutoPair && <PortalLink className="px-button" to={{view:"new-experiment"}} extra={{project:walkerProjectId}} reloadDocument>Set up calibration and AutoPair</PortalLink>}
     <WalkerCreateExperiment key="new" study={null} presentation="inline" {...setupAccess}
       onClose={() => navigatePortal({ view: "home" })} onSaved={study => { rememberWalkerStudy(userId, study); navigatePortal({ view: "walker" }, { extra: { study: study.id } }); }} />
   </section>;

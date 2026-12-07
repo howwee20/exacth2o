@@ -13,8 +13,8 @@ function potState(run: DiscoveryRun, pot: number): PotState {
 }
 
 /** One line of status, one chip per pot, and the next decision when the run pauses. */
-export function AutoPairProgress({ run, sensors, busy, onAction, onPot, onUse }: {
-  run: DiscoveryRun; sensors: number; busy: boolean;
+export function AutoPairProgress({ run, sensors, sampled, busy, onAction, onPot, onUse }: {
+  run: DiscoveryRun; sensors: number; sampled?: number; busy: boolean;
   onAction?: (action: string, extra?: Record<string, unknown>) => void; onPot: (pot: number) => void; onUse?: () => void;
 }) {
   const [confirm, setConfirm] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export function AutoPairProgress({ run, sensors, busy, onAction, onPot, onUse }:
   const status = active ? `Pot ${run.pot} · ${stateLabel(run)}` : paused ? `Paused at pot ${stopped}` : stateLabel(run);
   return <section className="ap-progress" aria-label="AutoPair progress">
     <div className="ap-line">
-      <p role="status"><b>{status}</b><span>{count}</span><span>{sensors} sensors</span>{run.leftOut?.length ? <span title={run.leftOut.join(", ")}>{run.leftOut.length} left out</span> : null}<span>{seconds} s per pot</span></p>
+      <p role="status"><b>{status}</b><span>{count}</span><span>{sensors} sensors{sampled!=null && sampled<sensors ? ` · ${sampled} with readings` : ""}</span>{run.leftOut?.length ? <span title={run.leftOut.join(", ")}>{run.leftOut.length} left out</span> : null}<span>{seconds} s per pot</span></p>
       {active && onAction && (run.owner || run.canClose) &&
         <button type="button" className="px-button is-small" disabled={busy} aria-label="Stop Autopair" onClick={() => onAction("stop")}>Stop</button>}
     </div>

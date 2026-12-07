@@ -14,14 +14,15 @@ export function fieldComparison(t,asOf=Infinity) {
    if(k!==wet&&firsts[k].d!==null){const row={key:k,...firsts[k]};all.push(row);if(keys.includes(k))peers.push(row)}
  }
  const result=twoSweep(keys,before,after,open,due),greatest=rows=>rows.sort((a,b)=>b.d-a.d)[0]??null;
- return {pot:t.target.pot,key:wet,windowAfterClose:(end-due)/1000+60,...firsts[wet],peer:greatest(peers),allPeer:greatest(all),peers:peers.length,allPeers:all.length,peerTotal:keys.length-1,complete:keys.length-result.missing.length,n:keys.length,verdict:result.winner??'Hold',reason:result.reason};
+ return {pot:t.target.pot,key:wet,windowAfterClose:(end-due)/1000+60,...firsts[wet],peer:greatest(peers),allPeer:greatest(all),peers:peers.length,allPeers:all.length,peerTotal:keys.length-1,complete:keys.length-result.missing.length,n:keys.length,verdict:result.winner??'Hold',reason:result.reason,missing:result.missing,risers:result.risers,comparisons:result.comparisons};
 }
 // Explicit timing assumption: 120 seconds to scan the starting candidate set. Later
 // passes shrink as probes are assigned. These generated samples never enter a study.
-export function modeledTrial(t,initialCount){
+export function modeledTrial(t,initialCount,scenario="match",peerKey){
  const open=Date.parse(t.receipt.startedAt),iso=t=>new Date(open+t).toISOString(), wet=t.accepted_match.probe;
  const keys=t.reporting_before_first_pulse.filter(k=>!t.reserved_before.includes(k)), ms=120000*keys.length/initialCount;
  const wetRow=t.observations.find(r=>r.key===wet&&r.at===t.accepted_match.first_observed_at);
+ const peer=keys.includes(peerKey)&&peerKey!==wet?peerKey:keys.find(k=>k!==wet);
  const baseline=[],observations=[];
  for(const [idx,key] of keys.entries()){
    const b=t.baseline.filter(r=>r.key===key&&Date.parse(r.at)<open).sort((a,b)=>Date.parse(b.at)-Date.parse(a.at))[0];
@@ -30,8 +31,14 @@ export function modeledTrial(t,initialCount){
    const offset=ms*(idx+1)/keys.length;
    baseline.push(row(-2*ms+offset-1,b),row(-ms+offset-1,b));
    const rise=Date.parse(wetRow.at)-open;
-   if(key===wet)observations.push(row(rise,wetRow));
-   for(const n of [0,1]){const ts=67000+n*ms+offset;observations.push(row(ts,key===wet&&ts>=rise?wetRow:b));}
+   const rising=(key===wet&&scenario!=="none") || (key===peer&&scenario==="two");
+   // Give the independent simulated peer a response relative to its own baseline.
+   const up=key===wet?wetRow:{raw:b.raw+60,vwc:b.vwc+1};
+   if(rising)observations.push(row(rise,up));
+   for(const n of [0,1]){
+     if(n===1&&key===wet&&scenario==="missing")continue;
+     const ts=67000+n*ms+offset;observations.push(row(ts,rising&&ts>=rise?up:b));
+   }
  }
  return {...t,receipt:{...t.receipt,startedAt:iso(0),closedAt:iso(7000)},window_end:iso(Math.ceil(67000+2*ms)+1),baseline,observations};
 }

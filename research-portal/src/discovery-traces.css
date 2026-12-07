@@ -97,3 +97,6 @@
 @media(max-width:600px){.px-page:has(.ap-replay-controls) .ap-pots {flex-wrap:wrap}.px-page:has(.ap-replay-controls) .px-exp-head-row {flex-wrap:wrap}}
 @media(max-width:700px){.px-shell:has(.ap-replay-controls)>.dashboard-header{width:100%;max-width:100%;margin-inline:0;box-sizing:border-box}}
 .wr-review details {border-bottom:1px solid var(--px-rule);padding:.7rem 0}.wr-review summary {cursor:pointer;font-weight:600}.wr-review ul{padding:0;list-style:none}.wr-review li {display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1rem;margin:.85rem 0}.wr-review li>span{flex:1 1 280px}.wr-review li div{display:flex;gap:.35rem}.wr-review [aria-pressed=true]{background:var(--px-ink);color:white}
+
+.wr-review ol {max-width:50rem;padding-inline-start:1.75rem}
+.wr-review ol>li {display:list-item;padding-inline-start:.35rem}

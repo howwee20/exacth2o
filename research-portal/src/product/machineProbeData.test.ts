@@ -13,3 +13,12 @@ describe("whole-machine inventory",()=>{
  const {rows,series}=standardProbeData(data,null,[]);expect(rows.map(r=>r.key)).toEqual(["F:X","F:W","F:q"]);expect(rows[1].at).toBeNull();expect(series.map(s=>s.points.length)).toEqual([1,0,1]);
  });
 });
+
+it("lists the complete machine when only 57 of 100 probes have pairings",()=>{
+ const addresses=[..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmn"];
+ const sensors=["D","E"].flatMap(boardSerialId=>addresses.map(address=>({boardSerialId,address})));
+ const pairings=sensors.slice(0,57).map((s,i)=>({name:"Pot "+(i+1),sensor_key:s.boardSerialId+":"+s.address,pot_number:i+1,zone:1} as PairingRow));
+ const {rows}=standardProbeData({pairings,readings:[]} as unknown as LoadState,{sensors} as import("../portalTypes").DeviceConfigState,[]);
+ expect(rows).toHaveLength(100);expect(new Set(rows.map(r=>r.key)).size).toBe(100);
+ expect(rows.filter(r=>r.paired===false)).toHaveLength(43);expect(rows.every(r=>r.at===null&&r.value===null)).toBe(true);
+});
