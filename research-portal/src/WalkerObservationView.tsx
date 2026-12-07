@@ -84,7 +84,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     name={machineName} extra={controller?{project:walkerProjectId}:undefined}
     setup={controller?<DiscoveryTile projectId={walkerProjectId} deviceId={walkerDeviceId}/>:undefined}
     experiments={[...experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker" as const},
-      extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` })),...controllerStudies]}
+      extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` })),...controllerStudies.filter(study => !experiments.some(record => record.id === study.id))]}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
     status={failed ? "Status unavailable" : !status ? "Checking connection…" : connection.label}
     statusTone={failed || !status ? "unknown" : connection.tone}

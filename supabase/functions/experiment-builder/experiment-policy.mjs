@@ -100,7 +100,7 @@ function finiteNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-export function inventoryFromDeviceConfig(configRow) {
+export function inventoryFromDeviceConfig(configRow, physicalPositions = new Map()) {
   const row = record(configRow);
   const configPairings = Array.isArray(row.pairings) ? row.pairings : [];
   const configGroups = Array.isArray(row.groups) ? row.groups : [];
@@ -116,6 +116,7 @@ export function inventoryFromDeviceConfig(configRow) {
   return configPairings.flatMap((rawPairing) => {
     const pairing = record(rawPairing);
     const name = text(pairing.name, 120);
+    const physical = physicalPositions.get(name);
     const label = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i.exec(name);
     const sensor = record(pairing.Sensor);
     const valve = record(pairing.Valve);
@@ -130,15 +131,15 @@ export function inventoryFromDeviceConfig(configRow) {
     const interval = finiteNumber(pairing.MeasurementInterval);
 
     if (
-      !name || !label || !sensorBoard || !sensorAddress ||
+      !name || (!label && !physical) || !sensorBoard || !sensorAddress ||
       !relayAddress || !valveAddress || target === null ||
       openTime === null || interval === null
     ) return [];
 
     return [{
       name,
-      zone: Number(label[1]),
-      pot_number: Number(label[2]),
+      zone: physical?.zone ?? Number(label[1]),
+      pot_number: physical?.pot_number ?? Number(label[2]),
       group_name: groupId === null ? null : groupNames.get(groupId) ?? null,
       sensor_key: `${sensorBoard}:${sensorAddress}`,
       valve_key: `${relayAddress}:${valveAddress}`,

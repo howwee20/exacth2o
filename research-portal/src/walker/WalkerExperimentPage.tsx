@@ -10,7 +10,9 @@ import { PortalLink } from "../product/PortalLink";
 import { useWalkerOverview } from "../WalkerObservationView";
 import { ExperimentPage } from "../product/ExperimentPage";
 import { WalkerStudyHistory } from "./WalkerStudyHistory";
-import { loadWalkerSetupAccess, setWalkerStudyState, type WalkerStudyAction } from "../walkerExperimentClient";
+import { loadWalkerSetupAccess, loadWalkerWateringStatus, setWalkerStudyState, type WalkerStudyAction, type WalkerWateringStatus } from "../walkerExperimentClient";
+import { WateringReviewDialog } from "../product/WateringReviewDialog";
+import { scheduleVisiblePolling } from "../visiblePolling";
 import { supabase } from "../supabase";
 import { WalkerWateringRules } from "./WalkerWateringRules";
 import { WalkerAutoPairReplay } from "./WalkerAutoPairReplay";
@@ -36,6 +38,24 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
     return () => { active = false; };
   }, [userId]);
   const [record, setRecord] = useState<WalkerPortalExperiment | null>(() => id ? cachedWalkerExperiment(userId, id) : null);
+  const [control, setControl] = useState<{ id: string; status: WalkerWateringStatus } | null>(null);
+  const [wateringDialog, setWateringDialog] = useState<{ id: string; action: "start_watering" | "stop_watering" } | null>(null);
+  const watering = control?.id === id ? control?.status : undefined;
+  useEffect(() => {
+    if (!id || creating) return;
+    let current = true;
+    let request = 0;
+    const refresh = async () => {
+      const sequence = ++request;
+      try {
+        const status = await loadWalkerWateringStatus(id);
+        if (current && request === sequence) setControl({ id, status });
+      } catch { /* Retain the last confirmed controller state during a brief reconnect. */ }
+    };
+    void refresh();
+    const stop = scheduleVisiblePolling(refresh, 10_000);
+    return () => { current = false; stop(); };
+  }, [id, creating, userId]);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(false);
   const [asking, setAsking] = useState<WalkerStudyAction | null>(null);
@@ -74,9 +94,13 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
   const status = record?.status ?? "active";
   // A completed or archived study is a record: it can be read, exported and copied, not changed.
   const canEdit = owns && status === "active";
-  // Walker has no valves. Its state is the study's recording and record-keeping, read by the same rules as every system.
   const state = studyState({ status, wateringState: "off", recordingState: record?.recording_state, recordingPauses: record?.recording_pauses,
     recordingStoppedAt: record?.recording_stopped_at ?? undefined, endedAt: record?.ended_at ?? undefined }, { valves: false, unavailableReason: "Unavailable in portal" });
+  const wateringState = studyState({
+    status: watering?.status === "activating" && status === "active" ? "activating" : status,
+    wateringState: watering?.watering_state ?? "off", recordingState: record?.recording_state,
+    endedAt: record?.ended_at ?? undefined,
+  }, { valves: Boolean(watering?.experiment_id), unavailableReason: "Unavailable in portal" });
   const open = (study: string | null, setup?:string) => navigatePortal({view:"walker"}, {extra:{study,setup:setup ?? null}});
   const remember = (study: WalkerPortalExperiment) => { rememberWalkerStudy(userId,study); setRecord(study); };
   // Pausing and resuming recording take effect at once, with a line that says it is saving and one that says it failed.
@@ -94,7 +118,7 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
     else if (choice === "complete" || choice === "archive" || choice === "restore") setAsking(choice);
   };
   const confirmations: Partial<Record<WalkerStudyAction, { title: string; button: string; facts: string[] }>> = {
-    stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed", "Automatic watering is unavailable in this portal"] },
+    stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed"] },
     complete: { title: "Complete experiment", button: "Complete", facts: ["Recording ends", "Record kept, read only", "No more edits"] },
     archive: { title: "Archive experiment", button: "Archive", facts: ["Leaves Home", "Record kept, read only", "Found in the system's Archive"] },
     restore: { title: "Restore experiment", button: "Restore", facts: ["Returns to completed history", "Completion time kept", "Read only"] },
@@ -111,7 +135,9 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
       exceptions={[]} recordAvailable={Boolean(id)} shareRoute={{route:{view:"walker"},extra:{study:id,tab:history ? "record" : null}}}
       onExperimentChange={value => open(value === all.id ? null : value)}
       onExport={id ? () => setExporting(true) : undefined}
-      actions={id ? <>{owns ? <WateringButton state={state} onChoose={() => {}} /> : null}
+      actions={id ? <>{watering?.can_operate || (owns && !watering) ? <WateringButton state={wateringState} onChoose={action => {
+        if (watering?.experiment_id) setWateringDialog({ id, action });
+      }} /> : null}
         <button className="px-button is-small" onClick={() => setExporting(true)}>Export</button></> : undefined}
       secondaryActions={<>
         {record?.continues_study_id && <PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Open original experiment</PortalLink>}
@@ -119,20 +145,25 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
         <button onClick={() => open(id,"create")}>Create experiment</button>
         {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
         {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}
-        {/* The same lifecycle menu as every system. Walker has no valves, so nothing here reaches a controller. */}
         {id && owns && <LifecycleMenuItems state={state} onChoose={choose} />}
       </>}>
       {history && record && id ? <WalkerStudyHistory key={[record.id, record.plan_version, record.status, record.recording_state, record.recording_pauses?.length].join(":")}
         study={record} userId={userId} exporting={exporting} closeExport={() => setExporting(false)} /> :
         <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
           <WalkerExperimentView key={String(userId) + ":" + (id ?? all.id)} userId={userId} experiment={id ? record : null}
-            canEdit={canEdit} onEdit={() => open(id,"edit")} onSaved={remember} exporting={exporting} closeExport={() => setExporting(false)} />
+            watering={watering} canEdit={canEdit && !watering?.experiment_id} onEdit={() => open(id,"edit")} onSaved={remember} exporting={exporting} closeExport={() => setExporting(false)} />
         </div></div>}
     </ExperimentPage>
     {(action === "create" || (record && ((action === "edit" && canEdit) || action === "duplicate"))) &&
       <WalkerCreateExperiment key={action === "create" ? "new" : id + String(action)} study={action === "create" ? null : record} duplicate={action === "duplicate"}
         {...setupAccess}
         onClose={() => open(id)} onSaved={study => { remember(study); open(study.id); }} />}
+    {id && watering?.experiment_id && wateringDialog?.id === id &&
+      <WateringReviewDialog projectId={walkerProjectId} experimentId={watering.experiment_id} action={wateringDialog.action}
+        onClose={() => setWateringDialog(null)} onApplied={async () => {
+          const status = await loadWalkerWateringStatus(id);
+          setControl({ id, status });
+        }} />}
     {record && asking && confirmation ? <ConfirmDialog title={confirmation.title} name={`${record.name} · ${stateLabels(state).join(" · ")}`}
       facts={confirmation.facts} confirmLabel={confirmation.button} onClose={() => setAsking(null)}
       onConfirm={async () => { remember(await setWalkerStudyState(record.id, asking)); }} /> : null}

@@ -33,6 +33,7 @@ export type WateringContext = {
   userId: string;
   configState: { device_id: string; updated_at: string; config_hash: string };
   inventory: Loose[];
+  verifyWalkerStart?: boolean;
   /** Queues one command of the reviewed plan through create-control-command. */
   enqueue: (command: PlanCommand, link: {
     experimentId: string;
@@ -114,14 +115,31 @@ export async function handleWateringAction(context: WateringContext): Promise<An
   });
   const compiled = compileControlPlan(next, inventory);
   const plan = compiled.plan;
+  const { data: fieldTrials, error: fieldError } = context.verifyWalkerStart
+    ? await admin.from("walker_study_autopair_trials").select("pot_number,match:evidence->accepted_match")
+      .eq("project_id", projectId).eq("device_id", configState.device_id).eq("study_id", experimentId)
+    : { data: [], error: null };
+  const fieldMatches = (fieldTrials ?? []).flatMap((item: { pot_number: number; match?: { field_confirmed?: boolean; probe?: string } }) =>
+    item.match?.field_confirmed && item.match.probe ? [{ pot: item.pot_number, key: item.match.probe }] : []);
+  const savedRuns = runs.error ? [] : (runs.data ?? []).map((run: Loose) => ({ ...run, progress: { matches: run.matches } }));
+  if (fieldMatches.length) savedRuns.push({ field_continuation: { field: fieldMatches } });
   const provenance = sensorProvenance(
     assignments.data.map((row: Loose) => ({
       pairing_name: row.pairing_name,
       pot_number: row.pot_number,
       sensor_key: row.sensor_key_snapshot,
     })),
-    runs.error ? [] : (runs.data ?? []).map((run: Loose) => ({ ...run, progress: { matches: run.matches } })),
+    savedRuns,
   );
+  let startBlocker: string | undefined;
+  if (context.verifyWalkerStart && (action === "start_watering" || action === "resume")) {
+    const { data, error } = await admin.rpc("walker_watering_start_blocker", { study_id: experimentId });
+    if (error) return { status: 503, body: { error: "Walker watering readiness is unavailable." } };
+    startBlocker = typeof data === "string" ? data : undefined;
+    if (!startBlocker && next.assignments.some((assignment: { watering_enabled: boolean; target_vwc_percent: number | null }) =>
+      assignment.watering_enabled && (!Number.isInteger(assignment.target_vwc_percent) || Number(assignment.target_vwc_percent) < 1)
+    )) startBlocker = "Enter a whole-number VWC target from 1% to 80%.";
+  }
   const code = plan?.commands.length ? await channelCode(admin, projectId, configState.device_id) : null;
   const review = wateringReview({
     action,
@@ -132,7 +150,7 @@ export async function handleWateringAction(context: WateringContext): Promise<An
     inventory,
     provenance,
     channelCode: code,
-    messages: compiled.messages,
+    messages: startBlocker ? [startBlocker, ...compiled.messages] : compiled.messages,
   });
   const reviewToken = await sha256(reviewedState({
     action,
@@ -155,7 +173,7 @@ export async function handleWateringAction(context: WateringContext): Promise<An
         watering_state: experiment.watering_state,
         recording_state: experiment.recording_state,
         watering_paused_at: experiment.watering_paused_at ?? null,
-        sensor_provenance_recorded: !runs.error,
+        sensor_provenance_recorded: !runs.error || (!fieldError && fieldMatches.length > 0),
         ...review,
         review_token: reviewToken,
       },

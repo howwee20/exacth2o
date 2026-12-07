@@ -453,3 +453,51 @@ for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose
     expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
   });
 }
+
+test('a Walker researcher can use the existing watering dialog on a study they do not own', async ({ page }) => {
+  await open(page, { study: { created_by: '00000000-1111-4000-8000-000000000001' } });
+  let watering = false;
+  const applied: string[] = [];
+  await page.route('**/rest/v1/rpc/walker_experiment_watering_status', route =>
+    route.fulfill({ json: {
+      can_operate: true, experiment_id: studyId, status: 'active',
+      watering_state: watering ? 'controller_managed' : 'off',
+      targets: watering ? { '51-X': { vwc: 24, open_ms: 7000 } } : {},
+    } })
+  );
+  await page.route('**/functions/v1/experiment-builder', async route => {
+    const body = route.request().postDataJSON();
+    expect(body.project_id).toBe(project);
+    expect(body.experiment_id).toBe(studyId);
+    if (body.action === 'watering_apply') {
+      expect(body.confirm).toBe(true);
+      expect(body.review_token).toBe('reviewed');
+      applied.push(body.watering_action);
+      watering = body.watering_action === 'start_watering';
+      if (watering) expect(body.targets['51-X']).toBe(24);
+      return route.fulfill({ json: { experiment_id: studyId, status: 'applied', command_count: 3 } });
+    }
+    expect(body.action).toBe('watering_preflight');
+    const starting = body.watering_action === 'start_watering';
+    return route.fulfill({ json: {
+      experiment_id: studyId, experiment_name: 'Test', watering_action: body.watering_action, can_apply: true,
+      reason: '', command_count: 3, controller_pauses: true, watering_changes: true, recording_stops: false,
+      watering_after: starting ? 'on' : 'off', review_token: 'reviewed',
+      pots: [{ pairing_name:'51-X',pot_number:51, watering_before:watering, watering_after:starting,
+        target_before: watering ? 24 : null, target_after: starting ? body.targets?.['51-X'] ?? 25 : null,
+        planned_target:25, valve_open_seconds:7, changes:true, sensor:'matched' }],
+    } });
+  });
+  await page.goto(`/portal?view=walker&study=${studyId}`);
+  await page.getByRole('button', { name:'Start automatic watering', exact:true }).click();
+  const dialog=page.getByRole('dialog',{name:'Start automatic watering'});
+  await expect(dialog.getByLabel('Target for pot 51')).toHaveValue('25');
+  await dialog.getByLabel('Target for pot 51').fill('24');
+  await dialog.getByLabel('Target for pot 51').press('Tab');
+  await dialog.getByRole('button',{name:'Start automatic watering',exact:true}).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button',{name:'Stop automatic watering',exact:true}).click();
+  await page.getByRole('dialog',{name:'Stop automatic watering'}).getByRole('button',{name:'Stop automatic watering'}).click();
+  await expect(page.getByRole('button',{name:'Start automatic watering',exact:true})).toBeVisible();
+  expect(applied).toEqual(['start_watering','stop_watering']);
+});

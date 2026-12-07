@@ -1,3 +1,4 @@
+import type { WalkerWateringStatus } from "../walkerExperimentClient";
 import { AlertTriangle } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SensorCanvasChart } from "../charts/SensorCanvasChart";
@@ -91,7 +92,7 @@ const noTargets: DirectChartState = { affected:new Set(), lines:[], freezeScale:
 const sensorIdOf = (name: string) => Number(name.slice("walker-sensor-".length));
 const hasPoints = (snapshot: WalkerLiveSnapshot) => snapshot.series.some(item => item.points.length > 0);
 
-export function WalkerExperimentView({ userId, experiment, exporting, closeExport, canEdit, onEdit, onSaved }: { canEdit:boolean; onEdit:()=>void; onSaved:(study:WalkerPortalExperiment)=>void; userId?: string; experiment?: WalkerPortalExperiment | null; exporting: boolean; closeExport: () => void }) {
+export function WalkerExperimentView({ userId, experiment, exporting, closeExport, watering, canEdit, onEdit, onSaved }: { watering?: WalkerWateringStatus; canEdit:boolean; onEdit:()=>void; onSaved:(study:WalkerPortalExperiment)=>void; userId?: string; experiment?: WalkerPortalExperiment | null; exporting: boolean; closeExport: () => void }) {
   const [liveSnapshot, setSnapshot] = useState<WalkerLiveSnapshot | null>(null);
   // With the system silent and no study open, the page falls back to the last window it recorded.
   const [recordedSnapshot, setRecorded] = useState<WalkerLiveSnapshot | null>(null);
@@ -182,13 +183,28 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   }, [liveEmpty, userId]);
 
   const sensors = useMemo(() => snapshot?.sensors ?? [], [snapshot]);
-  const inventory = useMemo(() => walkerPairings(sensors), [sensors]);
+  const wateringActive = watering?.watering_state === "controller_managed";
+  const inventory = useMemo(() => walkerPairings(sensors).map(pairing => {
+    const active = wateringActive ? watering?.targets[pairing.name] : undefined;
+    return active ? { ...pairing, wtc_percent_limit: active.vwc, valve_open_time_ms: active.open_ms } : pairing;
+  }), [sensors, watering, wateringActive]);
   const [detail,setDetail]=useState<HealthSelectedDetail|null>(null);
   const wateringEvents=useMemo<HealthWateringEvent[]>(()=>(experiment?.walker_study_probe_matches??[]).flatMap(m=>{
     const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
     return p ? [{t:m.opened_at,physicalPot:m.pot_number,pairingName:p.name,sensor:p.sensor_key,valveOpenTimeMs:Date.parse(m.closed_at)-Date.parse(m.opened_at)}] : [];
   }),[experiment,inventory]);
-  const report = useMemo(() => experiment ? walkerStudyModel(experiment, inventory) : null, [experiment, inventory]);
+  const report = useMemo(() => {
+    if (!experiment) return null;
+    const model = walkerStudyModel(experiment, inventory);
+    if (!watering?.experiment_id) return model;
+    return {
+      ...model, wateringState: watering.watering_state, referenceTargets: !wateringActive,
+      assignments: model.assignments?.map(assignment => ({
+        ...assignment,
+        target_vwc_percent: watering.planned_targets?.[assignment.pairing_name] ?? assignment.target_vwc_percent,
+      })),
+    };
+  }, [experiment, inventory, watering, wateringActive]);
   // The standard pot list reads an experiment; with no study open the whole system stands in for one.
   const shownExperiment = useMemo<PortalExperiment>(() => report ?? { id: "all-readings", name: walkerSystemName, shortDescription: "", mode: "observation",
     groupNames: [], pairingNames: inventory.map(pairing => pairing.name) }, [report, inventory]);
@@ -269,10 +285,12 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
     if (!planned.length) return experimentSidebarGroups(inventory, report);
     return planned.map(group => ({ id: group.id, label: group.label, pairings: inventory.filter(pairing => group.pairingNames.includes(pairing.name)).sort(byPot) }));
   }, [sensors, inventory, report]);
-  const targets = new Map(report?.assignments?.map(a => [a.pairing_name,a.target_vwc_percent]));
+  const targets = wateringActive
+    ? new Map(Object.entries(watering?.targets ?? {}).map(([name, target]) => [name, target.vwc]))
+    : new Map(report?.assignments?.map(a => [a.pairing_name,a.target_vwc_percent]));
   const describeTarget = (series:ChartSeries) => {
     const value = targets.get(byTrace.get(series.name)?.name ?? "");
-    return value == null ? null : value + "% VWC reference";
+    return value == null ? null : value + (wateringActive ? "% VWC target" : "% VWC reference");
   };
 
   // Three separate states: the machine, this study's pots, and (on each pot) whether its value is plausible.
@@ -285,7 +303,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
   const panelOpen = potsOpen ?? (sensors.length > 0 && sensors.length <= 24 && window.matchMedia("(min-width: 761px)").matches);
   const domain = overlayTimeBounds(timeBounds, timeWindow);
   const panels = groups.map(group => ({id: group.id, label: group.label,
-    targetLines: [...new Set(group.pairings.filter(p => selectedSensorIds.has(p.source_sensor_id)).map(p => targets.get(p.name)).filter((v):v is number => v != null))].map(value => ({value,label:value+"% reference",tone:"neutral" as const})),
+    targetLines: [...new Set(group.pairings.filter(p => selectedSensorIds.has(p.source_sensor_id)).map(p => targets.get(p.name)).filter((v):v is number => v != null))].map(value => ({value,label:value+(wateringActive ? "% target" : "% reference"),tone:"neutral" as const})),
     names: new Set(group.pairings.filter(p => selectedSensorIds.has(p.source_sensor_id)).map(p => walkerTraceName(p.source_sensor_id)))}));
   const sensorOfPot = (name: string) => inventory.find(pairing => pairing.name === name)?.source_sensor_id;
   function togglePot(name: string) {

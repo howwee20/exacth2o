@@ -238,7 +238,22 @@ Deno.serve(async (request) => {
   if (configError || !configState) {
     return response({ error: "Current pot inventory is unavailable." }, 503, origin);
   }
-  const inventory = inventoryFromDeviceConfig(configState);
+  const walkerWatering = projectId === "33333333-3333-4333-8333-333333333331" &&
+    configState.device_id === "balena:a1c4ace2b367fbee8521f1aff6a6329b" &&
+    (action === "watering_preflight" || action === "watering_apply");
+  const physicalPositions = new Map();
+  if (walkerWatering && isUuid(body.experiment_id)) {
+    const { data: linked, error: linkedError } = await admin.from("experiments").select("current_revision_id")
+      .eq("project_id", projectId).eq("id", body.experiment_id).maybeSingle();
+    if (linkedError) return response({ error: "Walker watering plan unavailable." }, 503, origin);
+    if (linked) {
+      const { data: assigned, error: assignmentError } = await admin.from("experiment_assignments")
+        .select("pairing_name,zone,pot_number").eq("revision_id", linked.current_revision_id);
+      if (assignmentError) return response({ error: "Walker pot assignments unavailable." }, 503, origin);
+      for (const pot of assigned ?? []) physicalPositions.set(pot.pairing_name, pot);
+    }
+  }
+  const inventory = inventoryFromDeviceConfig(configState, physicalPositions);
   if (!inventory.length) {
     return response({ error: "Current pot inventory is empty." }, 503, origin);
   }
@@ -628,6 +643,7 @@ Deno.serve(async (request) => {
       userId: userData.user.id,
       configState,
       inventory,
+      verifyWalkerStart: walkerWatering,
       ledger: { ensureApprovedOperation, linkOperationResource, markOperationCompleted, markOperationFailed },
       // One reviewed step, queued the way an experiment edit queues it.
       enqueue: async (command, link) => {

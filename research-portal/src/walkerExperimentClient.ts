@@ -66,6 +66,21 @@ export async function loadWalkerSetupAccess() {
   return data as { can_edit_any: boolean; can_open_autopair: boolean; autopair_ready: boolean; reason: string | null };
 }
 
+export type WalkerWateringStatus = {
+  can_operate: boolean;
+  experiment_id: string | null;
+  status: "published_sensing" | "activating" | "active" | "activation_failed" | null;
+  watering_state: "off" | "controller_managed";
+  planned_targets?: Record<string, number | null>;
+  targets: Record<string, { vwc: number; open_ms: number }>;
+};
+
+export async function loadWalkerWateringStatus(id: string) {
+  const { data, error } = await supabase.rpc("walker_experiment_watering_status", { study_id: id });
+  if (error) throw new Error(error.message);
+  return data as WalkerWateringStatus;
+}
+
 export async function loadWalkerHistory(id: string) {
   const { data, error } = await supabase.from("walker_experiment_revisions").select("version,name,sensor_ids,plan,recorded_at").eq("study_id", id).order("version", {ascending:false});
   if (error) throw error;
