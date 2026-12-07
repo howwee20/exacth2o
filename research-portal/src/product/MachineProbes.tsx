@@ -17,6 +17,8 @@ import "./machine-probes.css";
 import {mergeProbeHistory,useMachineProbeHistory} from "./machineProbeHistory";
 import {walkerProjectId,walkerDeviceId} from "../walkerObservation";
 
+// Machine charts must include the full range of the installation's calibration.
+const machineAxes={raw:{axis:"Raw counts",unit:"counts"},vwc:{axis:"VWC (%)",unit:"%"}};
 export function MachineProbePanel({name,series:original,rows:roster,project,device,loading,error,history=false,missing=[],onBack}:{name:string;project:string;device:string;series:ChartSeries[];rows:ProbeRow[];loading:boolean;error:string|null;history?:boolean;missing?:number[];onBack:()=>void}){
  const now=usePageClock(),[filter,setFilter]=useState(()=>new URLSearchParams(location.search).get("show")==="unpaired"?"unpaired":"all"),[search,setSearch]=useState(""),[hours,setHours]=useState(6),[selected,select]=useState<string|null>(null);
  const [raw,setRaw]=useState(false), independent=useMachineProbeHistory(project,device,hours);
@@ -37,9 +39,9 @@ export function MachineProbePanel({name,series:original,rows:roster,project,devi
      <label>Show<select aria-label="Probe status filter" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All probes</option>{rows.some(r=>r.paired!==undefined)&&<><option value="paired">Paired</option><option value="unpaired">Unpaired</option></>}<option disabled={history} value="up">Reporting</option><option disabled={history} value="quiet">Without a current reading</option></select></label>
      <label>Find a probe<input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pot, sensor ID or study"/></label>
      {rows.some(r=>r.raw!=null)&&<label>Measurement<select aria-label="Measurement" value={raw?"raw":"vwc"} onChange={e=>setRaw(e.target.value==="raw")}><option value="vwc">VWC (%)</option><option value="raw">Raw counts</option></select></label>}
-     <label>Chart window<select value={hours} onChange={e=>setHours(Number(e.target.value))}>{[1,6,24,72].map(h=><option key={h} value={h}>{h} hours</option>)}</select></label>
+     <label>Chart window<select value={hours} onChange={e=>setHours(Number(e.target.value))}>{[1,6,24,72].map(h=><option key={h} value={h}>{h} {h===1?"hour":"hours"}</option>)}</select></label>
    </div>
-   <div className="mp-graph" aria-label="Moisture traces"><SensorCanvasChart measurement={raw?{axis:"Raw counts",unit:"counts"}:undefined} series={series} visibleNames={names} selectedName={selected&&names.has(selected)?selected:null} onSelectSeries={select} viewMode="traces" loading={loading&&!rows.length} xDomain={{startMs:asOf-hours*3600000,endMs:asOf}} /></div>
+   <div className="mp-graph" aria-label="Moisture traces"><SensorCanvasChart measurement={raw?machineAxes.raw:machineAxes.vwc} series={series} visibleNames={names} selectedName={selected&&names.has(selected)?selected:null} onSelectSeries={select} viewMode="traces" loading={loading&&!rows.length} xDomain={{startMs:asOf-hours*3600000,endMs:asOf}} /></div>
    <p>{visible.length} of {rows.length} probes shown. Status uses the time the probe was measured. VWC is the recorded moisture percentage.</p>
    {missing.length>0&&<p><strong>No probe assigned to position{missing.length===1?"":"s"} </strong>{missing.join(", ")}.</p>}
    <div className="mp-scroll"><table><caption>Probe status and latest measurements</caption><thead><tr>{["Pot / probe","Sensor ID","Status","Last measured",raw?"Raw counts":"VWC","Active study"].map(x=><th key={x} scope="col">{x}</th>)}</tr></thead>

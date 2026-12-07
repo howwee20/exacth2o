@@ -128,6 +128,13 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  const file=process.env.RHEE_PROBE_FIXTURE;
  test.skip(!file,"Private read-only Rhee snapshot required");
  const fs=await import("node:fs/promises"), snapshot=JSON.parse(await fs.readFile(file!,"utf8"));
+ await page.addInitScript(()=>{
+   const draw=CanvasRenderingContext2D.prototype.fillText;
+   CanvasRenderingContext2D.prototype.fillText=function(...args:Parameters<typeof draw>){
+     if(this.canvas.closest(".mp-graph")&&/^-\d/.test(args[0]))this.canvas.dataset.hasNegativeTick="true";
+     return draw.apply(this,args);
+   };
+ });
  await open(page,null);
  const config=snapshot.config;
  await page.route("**/rest/v1/portal_access?*",r=>r.fulfill({json:[{project_id:config.project_id,role:"researcher",email:user.email,access_scope:"project"}]}));
@@ -144,6 +151,9 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  await expect(counts.locator("strong").filter({hasText:/Paired$/})).toHaveText("57Paired");
  await expect(counts.locator("strong").filter({hasText:"Unpaired"})).toHaveText("43Unpaired");
  await expect(table.locator("tbody tr")).toHaveCount(100);
+ if(snapshot.independent.some((p:{points:[number,number,number|null][]})=>p.points.some((v)=>v[2]!==null&&v[2]<0))) {
+   await expect(page.locator(".mp-graph canvas")).toHaveAttribute("data-has-negative-tick","true");
+ }
  await page.getByLabel("Probe status filter").selectOption("unpaired");
  await expect(table.locator("tbody tr")).toHaveCount(43);
  const first=snapshot.independent.find((s:{latest:unknown})=>s.latest);
