@@ -26,6 +26,7 @@ test('Walker invite opens only the observation workspace after signup and on ref
     else if (path.endsWith('/walker_live_observation_status')) data = status;
     else if (path === '/rest/v1/walker_portal_experiments') data = new URL(route.request().url()).searchParams.has('id') ? study : study ? [study] : [];
     else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_experiment_pot_reservations')) data = [];
     else if (path.endsWith('/walker_study_setup_access')) data = {can_edit_any:false,autopair_ready:false,reason:'Walker needs confirmed valve routes.'};
     else if (path.endsWith('/save_walker_observation_plan')) {
       const body = route.request().postDataJSON();

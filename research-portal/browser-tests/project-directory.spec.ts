@@ -146,6 +146,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         ] : []), ...(createdExperiment && project === `eq.${createdExperiment.project_id}` ? [createdExperiment] : [])];
       } else if (url.pathname === '/rest/v1/walker_observation_sensor_metadata') {
         data = [{ source_sensor_id: 1, display_label: 'Sensor 1', position_number: 1 }];
+      } else if (url.pathname === '/rest/v1/rpc/walker_experiment_pot_reservations') {
+        data = [];
       } else if (url.pathname === '/rest/v1/walker_portal_experiments') {
         const id = url.searchParams.get('id')?.replace(/^eq\./, '');
         data = id ? walkerExperiments.find(experiment => experiment.id === id) : walkerExperiments;

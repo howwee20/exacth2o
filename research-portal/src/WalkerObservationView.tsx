@@ -14,7 +14,7 @@ import { countFinishedExperiments, loadFinishedExperiments, loadPortalExperiment
 import { experimentIsCompleted } from "./experimentMeasurement";
 import { DiscoveryTile } from "./RheeDiscovery";
 import { walkerProjectId, walkerDeviceId } from "./walkerObservation";
-import type { MachineExperiment } from "./product/MachineTile";
+import type { PortalExperiment } from "./experimentRegistry";
 import type { ArchivedStudy } from "./product/MachineArchive";
 import { MachineArchive } from "./product/MachineArchive";
 import { PortalHomeButton } from "./product/PortalHomeButton";
@@ -56,7 +56,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
   const machineName = "Walker Pi";
   const { status, experiments, loading, visible, failed, catalogFailed } = useWalkerOverview();
   const connection = walkerConnection(status, usePageClock());
-  const [controllerStudies,setControllerStudies]=useState<MachineExperiment[]>([]);
+  const [controllerStudies,setControllerStudies]=useState<PortalExperiment[]>([]);
   useEffect(()=>{if(!controller)return;let active=true;
     const refresh=async()=>{try{const studies=await loadPortalExperimentCatalog(walkerProjectId);
       if(active)setControllerStudies(studies.filter(s=>!experimentIsCompleted(s)&&s.status!=="archived"));
@@ -73,18 +73,21 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     void import("./walker/WalkerExperimentPage").catch(() => {});
   }, [experiments, loading, userId, visible]);
   if (!visible) return null;
+  const recordingIds = new Set(experiments.map(study => study.id));
   const finishedRecordings=experiments.filter(s=>s.status==="completed"||s.status==="archived").length;
   const archive=async():Promise<ArchivedStudy[]>=>{
-    const observed:ArchivedStudy[]=(await loadWalkerExperiments()).filter(s=>s.status==="completed"||s.status==="archived")
+    const recordings = await loadWalkerExperiments();
+    const observed:ArchivedStudy[]=recordings.filter(s=>s.status==="completed"||s.status==="archived")
       .map(s=>({id:s.id,name:s.name,status:s.status as "completed"|"archived",endedAt:s.ended_at??null,potCount:s.sensor_ids.length,to:{view:"walker"},extra:{study:s.id}}));
     const standard:ArchivedStudy[]=controller?(await loadFinishedExperiments(walkerProjectId)).map(s=>({...s,to:{view:"experiment",experiment:s.slug,tab:"pots",pot:null},extra:{project:walkerProjectId}})):[];
-    return [...observed,...standard].sort((a,b)=>(b.endedAt??"").localeCompare(a.endedAt??""));
+    const recordingIds = new Set(recordings.map(study => study.id));
+    return [...observed,...standard.filter(study => !recordingIds.has(study.id))].sort((a,b)=>(b.endedAt??"").localeCompare(a.endedAt??""));
   };
   return <MachineTile
     name={machineName} extra={controller?{project:walkerProjectId}:undefined}
     setup={controller?<DiscoveryTile projectId={walkerProjectId} deviceId={walkerDeviceId}/>:undefined}
     experiments={[...experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker" as const},
-      extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` })),...controllerStudies.filter(study => !experiments.some(record => record.id === study.id))]}
+      extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` })),...controllerStudies.filter(study => !recordingIds.has(study.databaseId ?? study.id))]}
     detail={loading ? "Loading experiment…" : catalogFailed ? "Experiment unavailable" : "No active experiment"}
     status={failed ? "Status unavailable" : !status ? "Checking connection…" : connection.label}
     statusTone={failed || !status ? "unknown" : connection.tone}
@@ -93,7 +96,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
     creation={{to:{view:"walker-new-experiment"}}}
-    archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId):0)} name={machineName} reload={controller} load={archive}/>}
+    archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings,[...recordingIds]])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId,[...recordingIds]):0)} name={machineName} reload={controller} load={archive}/>}
   />;
 }
 

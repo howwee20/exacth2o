@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExperimentBuilder } from "../ExperimentBuilder";
-import { loadWalkerSensorOptions, saveWalkerPlan } from "../walkerExperimentClient";
-import { walkerSetupPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment } from "../walkerExperiments";
+import { loadWalkerPotReservations, loadWalkerSensorOptions, saveWalkerPlan } from "../walkerExperimentClient";
+import { walkerSetupPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment, type WalkerPotReservation } from "../walkerExperiments";
 import { walkerProjectId, walkerDeviceId } from "../walkerObservation";
 import type { PairingRow } from "../types";
 import { BenchCalibration } from "../benchCalibration/BenchCalibration";
@@ -26,13 +26,19 @@ type Props = {
 
 export function WalkerCreateExperiment({study, duplicate, presentation = "modal", canOpenAutoPair, readinessReason, onClose, onSaved}: Props) {
   const [pairings, setPairings] = useState<PairingRow[] | null>(null);
+  const [reservations, setReservations] = useState<WalkerPotReservation[]>([]);
   const [error, setError] = useState("");
   const [requestId] = useState(() => crypto.randomUUID());
   const saved = useRef<WalkerPortalExperiment | null>(null);
   useEffect(() => {
     let active = true;
-    void loadWalkerSensorOptions().then(rows => { if (active) setPairings(walkerSetupPairings(rows, study)); })
-      .catch(() => { if (active) setError("Could not load the Walker sensor inventory."); });
+    void Promise.all([loadWalkerSensorOptions(), loadWalkerPotReservations()]).then(([rows, holds]) => {
+      if (!active) return;
+      setReservations(holds);
+      setPairings(walkerSetupPairings(rows, study, holds));
+    }).catch(problem => {
+      if (active) setError(problem instanceof Error ? problem.message : "Could not load the Walker sensor inventory.");
+    });
     return () => { active = false; };
   }, [study]);
   const complete = !study || (pairings && study.sensor_ids.every(id => pairings.some(p => p.source_sensor_id === id)));
@@ -49,11 +55,17 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
       projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings.filter(pairing => pairing.sensor_key)}
       targets={draft.assignments.map(row => row.pairing_name)} config={null} loggedReading={latestLoggedProbe}
       controllerState={null} commandBusy={false} commandError={null} progress={null} />}
-    recording={{readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller"}) : undefined,
+    recording={{reservations, readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller"}) : undefined,
       save: async draft => {
         const editing = study && !duplicate;
-        saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,
-          draft.name, walkerStudyPlan(draft, pairings, true));
-        return saved.current.id;
+        try {
+          saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,
+            draft.name, walkerStudyPlan(draft, pairings, true));
+          return saved.current.id;
+        } catch (problem) {
+          const refreshed = await loadWalkerPotReservations().catch(() => null);
+          if (refreshed) setReservations(refreshed);
+          throw problem;
+        }
       }}} onCreated={() => { if (saved.current) onSaved(saved.current); }} onClose={onClose} />;
 }

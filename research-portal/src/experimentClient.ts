@@ -115,9 +115,10 @@ async function readExperiments(view: "portal_experiment_catalog" | "portal_exper
 
 export type FinishedExperiment = { id: string; slug: string; name: string; status: "completed" | "archived"; endedAt: string | null; potCount: number };
 /** A system's completed and archived experiments, newest first, for its archive on Home. */
-export async function countFinishedExperiments(projectId:string):Promise<number> {
-  const {count,error}=await supabase.from("portal_experiment_lifecycle").select("id",{count:"exact",head:true})
+export async function countFinishedExperiments(projectId:string, excludeIds: readonly string[] = []):Promise<number> {
+  const query = supabase.from("portal_experiment_lifecycle").select("id",{count:"exact",head:true})
     .eq("project_id",projectId).or(`status.in.(completed,archived),ended_at.lte.${new Date().toISOString()}`);
+  const {count,error}=await (excludeIds.length ? query.not("id", "in", `(${excludeIds.join(",")})`) : query);
   if(error || count==null) throw new Error("Archive count unavailable");
   return count;
 }

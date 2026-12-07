@@ -357,6 +357,7 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
     else if (path.endsWith('/walker_live_observation_status')) data = status;
     else if (path === '/rest/v1/walker_portal_experiments') { const id = url.searchParams.get('id')?.replace('eq.', ''); data = [first, second].filter(item => !id || item.id === id); }
     else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_experiment_pot_reservations')) data = [];
     else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker needs confirmed valve routes.' };
     else if (path.endsWith('/walker_live_observation_snapshot')) data = { ...status, sensors, series: sensors.map(s => ({ source_sensor_id: s.source_sensor_id, points: [{ at: iso(-60_000), average: 18 }] })),
       range_start: iso(-3_600_000), range_end: iso(0), bucket_seconds: 900 };

@@ -8,7 +8,7 @@ const user = { id, email: 'walker-researcher@example.invalid', aud: 'authenticat
 const hour = 3_600_000, day = 24 * hour;
 const shortDay = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Detroit', month: 'short', day: 'numeric' }).format(ms);
 
-type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown>; rulesAdmin?: boolean };
+type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown>; rulesAdmin?: boolean; potReservations?: unknown[]; linkedControlPlan?: boolean };
 async function open(page: Page, options: Options = {}) {
   const now = Date.now();
   const started = now - 29 * day;
@@ -43,8 +43,14 @@ async function open(page: Page, options: Options = {}) {
     let data: unknown = [];
     if (path === '/auth/v1/user') data = user;
     else if (path === '/rest/v1/walker_researcher_access') data = [{ user_id: id }];
+    else if (path === '/rest/v1/portal_access' && options.linkedControlPlan) data = [{project_id:project,email:user.email,role:'researcher',access_scope:'project'}];
     else if (path.endsWith('/walker_live_observation_status')) data = status;
     else if (path === '/rest/v1/walker_portal_experiments') data = [study];
+    else if (path.endsWith('/walker_experiment_pot_reservations')) data = options.potReservations ?? [];
+    else if (path === '/rest/v1/portal_experiment_catalog' && options.linkedControlPlan) data = [
+      {id:studyId,slug:'test-control-plan',name:study.name,mode:'calibration',status:'published_sensing',watering_state:'off',pairing_names:['51-X']},
+    ];
+    else if (path === '/functions/v1/rhee-discovery' && options.linkedControlPlan) data = {machine:null,run:null};
     else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
     else if (path.endsWith('/walker_water_rules_admin')) data = Boolean(options.rulesAdmin);
     else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
@@ -273,6 +279,33 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await expect(page.getByRole('region', {name:'Soil calibration worksheet'}).getByLabel('Add calibration probe')).toBeEnabled();
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 51 · D30GQN2S:1');
   await page.screenshot({ path: test.info().outputPath('walker-new-experiment.png'), fullPage: true });
+});
+
+test('Walker shows one linked study and excludes its matched and pending pots in New experiment', async ({ page }) => {
+  const { calls } = await open(page, {
+    linkedControlPlan: true,
+    potReservations: [
+      {study_id:studyId,study_name:'Test',pot_number:51,sensor_key:'D30GQN2S:1'},
+      {study_id:studyId,study_name:'Test',pot_number:61,sensor_key:null},
+    ],
+  });
+  await page.goto('/portal?project=' + project);
+  const tile = page.getByRole('group', {name:'Walker Pi',exact:true});
+  await expect.poll(() => calls.includes('/rest/v1/portal_experiment_catalog')).toBe(true);
+  const studyLink = tile.getByRole('link', {name:'Test',exact:true});
+  await expect(studyLink).toHaveCount(1);
+  await expect(studyLink).toHaveAttribute('href', new RegExp(`study=${studyId}`));
+  await tile.getByRole('link',{name:'New experiment on Walker Pi'}).click();
+  await expect(page.getByText('0 selected · 49 available')).toBeVisible();
+  await expect(page.getByRole('button',{name:/^Pot (51|61)(,|$)/})).toHaveCount(0);
+  await page.getByRole('checkbox',{name:'Show pots in use (2)'}).check();
+  await expect(page.getByRole('button',{name:'Pot 51, In use by Test'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Pot 61, In use by Test'})).toBeDisabled();
+  await page.getByLabel('Pot numbers or range').fill('50-52');
+  await page.getByRole('button',{name:'Add to group',exact:true}).click();
+  await expect(page.getByRole('alert')).toHaveText('Unavailable pots: 51. Edit the range to continue.');
+  await page.getByRole('button',{name:'Select all',exact:true}).click();
+  await expect(page.getByText('49 selected · 49 available')).toBeVisible();
 });
 
 test('Create experiment from More opens the editor over the study, as on Rhee', async ({ page }) => {

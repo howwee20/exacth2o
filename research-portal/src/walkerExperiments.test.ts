@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { scopeWalkerSnapshot, walkerSetupPairings, walkerStudyPlan, type WalkerPortalExperiment } from "./walkerExperiments";
+import { scopeWalkerSnapshot, walkerReservationStudies, walkerSetupPairings, walkerStudyPlan, type WalkerPortalExperiment } from "./walkerExperiments";
 import { emptyExperimentDraft } from "./experimentSpec";
+import { experimentPotHolds } from "./experimentRegistry";
+import { listedPots } from "../../supabase/functions/_shared/pot-availability.mjs";
 import { walkerConnection, walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
 
 const experiment: WalkerPortalExperiment = { id: "study", name: "New study", project_id: walkerProjectId, device_id: walkerDeviceId, sensor_ids: [65], started_at: "2026-11-04T04:00:00Z", created_at: "2026-11-04T04:00:00Z" };
@@ -68,14 +70,23 @@ it("offers Walker's planned pots under their physical numbers and saves pending 
     source_sensor_id: id, board_serial_id: board, sensor_key: `${board}:${address}`, position_number: pot,
     source_pairing_name: `${pot}-${address}`, display_label: `${pot}-${address}`,
   });
+  const reservations = [
+    { study_id: "existing", study_name: "Existing study", pot_number: 51, sensor_key: "D30GQN2F:X" },
+    { study_id: "existing", study_name: "Existing study", pot_number: 52, sensor_key: "D30GQN2F:W" },
+    { study_id: "existing", study_name: "Existing study", pot_number: 61, sensor_key: null },
+  ];
   const inventory = walkerSetupPairings([
     sensor(8, "D30GQN2S", "a", 1),
     sensor(65, "D30GQN2F", "X", 52),
     sensor(66, "D30GQN2F", "W", 53),
-  ]);
+  ], null, reservations);
   expect(inventory.map(pairing => pairing.pot_number)).toEqual(Array.from({length:51}, (_, index) => index + 50));
   expect(inventory[1]).toMatchObject({source_sensor_id:65, name:"52-X", pot_number:51});
   expect(inventory[2]).toMatchObject({source_sensor_id:66, name:"53-W", pot_number:52});
+  const holders = walkerReservationStudies(reservations, inventory);
+  expect(listedPots(inventory, experimentPotHolds([], null, holders)).filter(pot => !pot.free).map(pot => pot.pairing.pot_number))
+    .toEqual([51, 52, 61]);
+  expect(listedPots(inventory, experimentPotHolds([], "existing", holders)).every(pot => pot.free)).toBe(true);
   const assignments = [inventory[1], inventory[50]].map(pairing => ({
     pairing_name: pairing.name, crop: null, treatment: "Control", block: null, substrate: null,
     watering_enabled: false, target_vwc_percent: 30, valve_open_seconds: null, measurement_interval_minutes: null, notes: null,

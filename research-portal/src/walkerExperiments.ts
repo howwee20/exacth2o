@@ -4,8 +4,10 @@ import type { PairingRow, SensorReading } from "./types";
 import type { WalkerLiveSensor } from "./walkerObservation";
 import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
 import { isRecordedAt, type Recording } from "./recording";
+import type { HeldAssignment } from "../../supabase/functions/_shared/pot-availability.mjs";
 
 export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id">;
+export type WalkerPotReservation = { study_id: string; study_name: string; pot_number: number | null; sensor_key: string | null };
 type PotDesign = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent">;
 type StudyAssignment = PotDesign & { sensor_id: number; pot_number?: number };
 type PendingAssignment = PotDesign & { pot_number: number };
@@ -166,11 +168,9 @@ export function walkerPairings(sensors: readonly WalkerSensorOption[], study?: W
   }));
 }
 
-// The 1–49 bank is still being repaired. Keep all positions on the lab's active side
-// available for planning and use only the six physically verified label corrections.
+// The 1–49 bank is still being repaired. Keep every position on the active side in the roster.
 const firstAvailablePot = 50;
 const lastAvailablePot = 100;
-const fieldPositions = new Map(["X", "W", "V", "U", "T", "S"].map((address, index) => [`D30GQN2F:${address}`, 51 + index]));
 
 function pendingWalkerPot(pot: number): PairingRow {
   return {
@@ -180,8 +180,9 @@ function pendingWalkerPot(pot: number): PairingRow {
   };
 }
 
-export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], study?: WalkerPortalExperiment | null): PairingRow[] {
+export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], study?: WalkerPortalExperiment | null, reservations: readonly WalkerPotReservation[] = []): PairingRow[] {
   const inventory = walkerPairings(sensors, study ?? undefined);
+  const savedPositions = new Map(reservations.flatMap(row => row.sensor_key && row.pot_number != null ? [[row.sensor_key, row.pot_number] as const] : []));
   const selected = new Set(study?.sensor_ids);
   const roster = new Map<number, PairingRow>();
   for (const pairing of inventory) {
@@ -190,9 +191,10 @@ export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], stud
   for (const pot of study?.pending_pot_numbers ?? []) {
     if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
   }
-  for (const pairing of inventory) {
+  // Put the saved physical assignments on the roster before names inferred from sensor metadata.
+  for (const pairing of [...inventory.filter(p => savedPositions.has(p.sensor_key)), ...inventory.filter(p => !savedPositions.has(p.sensor_key))]) {
     if (selected.has(pairing.source_sensor_id)) continue;
-    const pot = fieldPositions.get(pairing.sensor_key) ?? pairing.pot_number;
+    const pot = savedPositions.get(pairing.sensor_key) ?? pairing.pot_number;
     if (pot >= firstAvailablePot && pot <= lastAvailablePot && !roster.has(pot)) {
       roster.set(pot, {...pairing, pot_number: pot});
     }
@@ -201,6 +203,23 @@ export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], stud
     if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
   }
   return [...roster.values()].sort((left, right) => left.pot_number - right.pot_number);
+}
+
+export function walkerReservationStudies(reservations: readonly WalkerPotReservation[], roster: readonly PairingRow[] = []) {
+  const byPot = new Map(roster.map(pairing => [pairing.pot_number, pairing.name]));
+  const studies = new Map<string, { id: string; name: string; status: "active"; assignments: HeldAssignment[] }>();
+  for (const reservation of reservations) {
+    const study = studies.get(reservation.study_id) ?? {
+      id: reservation.study_id, name: reservation.study_name, status: "active", assignments: [],
+    };
+    study.assignments.push({
+      pot_number: reservation.pot_number,
+      sensor_key_snapshot: reservation.sensor_key,
+      pairing_name: reservation.pot_number == null ? undefined : byPot.get(reservation.pot_number),
+    });
+    studies.set(study.id, study);
+  }
+  return [...studies.values()];
 }
 
 export function walkerStudyModel(study: WalkerPortalExperiment, inventory: PairingRow[]): PortalExperiment {

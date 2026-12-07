@@ -94,11 +94,11 @@ export function holdingStudies(experiments: readonly PortalExperiment[]): Holdin
  * AutoPair screens read pot availability from this one answer; the server applies the same rule
  * again on submit. `exceptExperimentId` (a slug or a database id) is the study being edited.
  */
-export function experimentPotHolds(experiments: readonly PortalExperiment[], exceptExperimentId?: string | null): StudyHolds {
+export function experimentPotHolds(experiments: readonly PortalExperiment[], exceptExperimentId?: string | null, additional: readonly HoldingStudy[] = []): StudyHolds {
   const others = exceptExperimentId
     ? experiments.filter((experiment) => experiment.id !== exceptExperimentId && experiment.databaseId !== exceptExperimentId)
     : experiments;
-  return studyHolds(holdingStudies(others));
+  return studyHolds([...holdingStudies(others), ...additional], { exceptStudyId: exceptExperimentId ?? undefined });
 }
 
 /**
@@ -109,8 +109,8 @@ export function activeExperimentPotOccupancy(
   experiments: readonly PortalExperiment[],
   excludedExperimentId?: string,
   pairings: readonly Pick<PairingRow, "name" | "sensor_key" | "valve_key">[] = [],
+  holds = experimentPotHolds(experiments, excludedExperimentId),
 ) {
-  const holds = experimentPotHolds(experiments, excludedExperimentId);
   const occupied = new Map<string, ExperimentPotOccupancy[]>();
   const record = (name: string, holders: readonly { id: string; name: string }[]) => {
     if (holders.length) occupied.set(name, holders.map((holder) => ({ experimentId: holder.id, experimentName: holder.name })));

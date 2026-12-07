@@ -1,6 +1,12 @@
 import { supabase } from "./supabase";
 import { walkerDeviceId, walkerProjectId } from "./walkerObservation";
-import type { WalkerPlan, WalkerPortalExperiment, WalkerSensorOption } from "./walkerExperiments";
+import type { WalkerPlan, WalkerPortalExperiment, WalkerPotReservation, WalkerSensorOption } from "./walkerExperiments";
+
+export async function loadWalkerPotReservations(): Promise<WalkerPotReservation[]> {
+  const { data, error } = await supabase.rpc("walker_experiment_pot_reservations");
+  if (error || !Array.isArray(data)) throw new Error("Could not load the Walker pots in use.");
+  return data as WalkerPotReservation[];
+}
 
 export async function loadWalkerObservationTeam() {
   const { data, error } = await supabase.rpc("walker_observation_team");

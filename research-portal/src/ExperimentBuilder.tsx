@@ -59,6 +59,9 @@ import { potCount } from "./autocalibrate/fieldMap";
 import { MoistureAlerts, type AlertEditor } from "./phoneAlerts/MoistureAlerts";
 import { ExperimentPotPicker, useExperimentFieldPots } from "./ExperimentPotPicker";
 import { listedPots } from "../../supabase/functions/_shared/pot-availability.mjs";
+import { walkerProjectId } from "./walkerObservation";
+import { loadWalkerPotReservations } from "./walkerExperimentClient";
+import { walkerReservationStudies, type WalkerPotReservation } from "./walkerExperiments";
 import {
   assignmentInGroup,
   groupTones,
@@ -95,7 +98,8 @@ type ExperimentBuilderProps = {
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
-  recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairHref?: string; readinessReason?: string | null };
+  recording?: { save: (draft: ExperimentDraft) => Promise<string>; reservations?: WalkerPotReservation[];
+    autoPairHref?: string; readinessReason?: string | null };
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
   refreshInventory?: () => Promise<void>;
   onClose: () => void;
@@ -236,14 +240,20 @@ function ExperimentBuilderContent({
     : discoveryChoice || installedCurves.find(name => name.toLowerCase() === usualCurve) || installedCurves[0] || "";
   const [attemptedReview, setAttemptedReview] = useState(false);
   // Which pots are in use is read again when this screen opens, and again after the server refuses a pot.
-  const [occupancyChecked, setOccupancyChecked] = useState(!refreshExperiments);
+  const checkWalkerControllerHolds = projectId === walkerProjectId && !recordingOnly;
+  const [controllerReservations, setControllerReservations] = useState<WalkerPotReservation[] | null>(null);
+  const [occupancyChecked, setOccupancyChecked] = useState(!refreshExperiments && !checkWalkerControllerHolds);
   const readExperiments = useRef(refreshExperiments);
   readExperiments.current = refreshExperiments;
   const recheckOccupancy = useCallback(async () => {
-    try { await readExperiments.current?.(); } finally { setOccupancyChecked(true); }
-  }, []);
+    try {
+      await Promise.all([readExperiments.current?.(), checkWalkerControllerHolds
+        ? loadWalkerPotReservations().then(setControllerReservations, () => setControllerReservations(null))
+        : undefined]);
+    } finally { setOccupancyChecked(true); }
+  }, [checkWalkerControllerHolds]);
   useEffect(() => { void recheckOccupancy(); }, [recheckOccupancy]);
-  const occupancyKnown = occupancyChecked && !experimentsUnavailable;
+  const occupancyKnown = occupancyChecked && !experimentsUnavailable && (!checkWalkerControllerHolds || controllerReservations !== null);
 
   useEffect(() => {
     if (presentation !== "modal") return;
@@ -280,12 +290,16 @@ function ExperimentBuilderContent({
   );
   // One availability rule for both pickers: the pot map of a new study and the pot list of an edited one.
   const editedExperimentId = experiment?.databaseId ?? experiment?.id;
-  const holds = useMemo(() => experimentPotHolds(experiments, editedExperimentId), [editedExperimentId, experiments]);
-  const occupiedByName = useMemo(
-    () => activeExperimentPotOccupancy(experiments, editedExperimentId, pairings),
-    [editedExperimentId, experiments, pairings],
-  );
   const fieldMap = editing || recordingOnly ? null : (machine?.calibration ? machine.map : null);
+  const walkerHolds = useMemo(
+    () => walkerReservationStudies(recording?.reservations ?? controllerReservations ?? [], fieldMap ? [] : pairings),
+    [recording?.reservations, controllerReservations, fieldMap, pairings],
+  );
+  const holds = useMemo(() => experimentPotHolds(experiments, editedExperimentId, walkerHolds), [editedExperimentId, experiments, walkerHolds]);
+  const occupiedByName = useMemo(
+    () => activeExperimentPotOccupancy(experiments, editedExperimentId, pairings, holds),
+    [editedExperimentId, experiments, pairings, holds],
+  );
   const fieldPots = useExperimentFieldPots(fieldMap, pairings, holds);
   useEffect(()=>{
     if(!fieldMap)return;
@@ -511,6 +525,7 @@ function ExperimentBuilderContent({
     ? `${firstListPot}–${lastListPot} or ${firstListPot}, ${firstListPot + 1}, ${firstListPot + 2}`
     : "1–12 or 1, 4, 7";
   const addListRange = (inventoryOnly = false) => {
+    if (!occupancyKnown) return;
     const highest = fieldPots ? potCount(fieldPots.fieldMap) : lastListPot;
     const requested = new Set<number>();
     for (const token of potRange.trim().split(/\s*,\s*/)) {
@@ -557,7 +572,7 @@ function ExperimentBuilderContent({
   // First press: the server checks the setup against the live inventory and works out what the controller would
   // change. Nothing is created yet; the screen shows those changes and asks for confirmation.
   const reviewExperiment = async () => {
-    if (busy || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
+    if (busy || !occupancyKnown || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
     setAttemptedReview(true);
     const alertIssue = alerts.current?.validate();
     if (alertIssue) { setError(alertIssue); return; }
@@ -601,7 +616,7 @@ function ExperimentBuilderContent({
 
   // Second press: create the experiment exactly as it was checked, then open it.
   const startExperiment = async () => {
-    if (busy || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
+    if (busy || !occupancyKnown || fieldSelectionBlocked || (!recordingOnly && autocalRunStore.running)) return;
     if (!controlPlan || (!recording && (!reviewedConfigHash || !draftInventoryUpdatedAt))) {
       setError("Check the experiment first.");
       return;
@@ -943,8 +958,8 @@ function ExperimentBuilderContent({
                   </div>
                 </section>
 
-                {fieldPots && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addPotRange}>Add to group</button></div>}
-                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder={listRangeExample} value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={() => addListRange()}>Add to group</button></div>}
+                {fieldPots && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!occupancyKnown||!potRange.trim()} onClick={addPotRange}>Add to group</button></div>}
+                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder={listRangeExample} value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!occupancyKnown||!potRange.trim()} onClick={() => addListRange()}>Add to group</button></div>}
                 {!occupancyKnown ? <section className="xb-section">
                   <div className="xb-heading"><h3>Pots</h3></div>
                   {occupancyChecked
@@ -1076,7 +1091,7 @@ function ExperimentBuilderContent({
 
                 <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers}
                   range={potRange} rangeExample={recordingOnly ? listRangeExample : undefined} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
-                  ready={occupancyChecked && !experimentsUnavailable} />
+                  ready={occupancyKnown} />
                 {recording?.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open controller AutoPair setup</a>}
                 {recording?.autoPairHref && recording.readinessReason && <p role="status" className="settings-muted">{recording.readinessReason}</p>}
                 {!recordingOnly && !editing && deviceId && fieldMap && <SavedPairingReviews project={projectId} device={deviceId} run={discovery}
@@ -1145,7 +1160,7 @@ function ExperimentBuilderContent({
                     type="button"
                     className="is-primary"
                     onClick={() => void startExperiment()}
-                    disabled={busy || fieldSelectionBlocked || calibrationRunning || validationIssues.length > 0}
+                    disabled={busy || !occupancyKnown || fieldSelectionBlocked || calibrationRunning || validationIssues.length > 0}
                   >
                     {busy
                       ? <Loader2 className="chart-loading-spinner" size={16} />
@@ -1163,7 +1178,7 @@ function ExperimentBuilderContent({
                   type="button"
                   className="is-primary"
                   onClick={() => void reviewExperiment()}
-                  disabled={busy || fieldSelectionBlocked || calibrationRunning || !draft.name.trim() || !draft.assignments.length}
+                  disabled={busy || !occupancyKnown || fieldSelectionBlocked || calibrationRunning || !draft.name.trim() || !draft.assignments.length}
                 >
                   {busy ? <Loader2 className="chart-loading-spinner" size={16} /> : null}
                   {editing ? "Save changes" : "Create experiment"}
