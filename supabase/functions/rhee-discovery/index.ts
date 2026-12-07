@@ -261,6 +261,19 @@ function shownCoverage(r: Run): Coverage | null {
   if (r.status === "running") {
     return covered(g, g.phase === "observe" ? (g.series ? 2 : postPasses(g)) : 0);
   }
+  // A two-sweep run may hold after its first pass. Only probes missing on the
+  // completed pass can be omitted. A responding probe is not missing a future sweep.
+  if (g.rule === 2 && r.status === "review" && /^Missing reading(?: from |\. Held pot )/.test(g.message)) {
+    const baseline = g.message.includes("during this baseline.");
+    const points = baseline ? g.baseline : g.after;
+    const omitted = new Set(g.leftOut?.map(p => p.key));
+    const required = Math.min(2, g.pass + 1);
+    const short = g.candidates.filter(key => !omitted.has(key) && (points[key]?.length ?? 0) < required);
+    return {...covered(g, baseline ? 0 : required), short};
+  }
+  if (g.rule === 2 && r.status === "review" && g.leftOut?.length && g.message.startsWith("Continuing without ")) {
+    return {...covered(g), short:[]};
+  }
   if (g.coverage) return g.coverage;
   if (!Object.keys(g.baseline ?? {}).length && !g.reads) return null;
   return covered(g, Object.keys(g.after ?? {}).length ? postPasses(g) : 0);

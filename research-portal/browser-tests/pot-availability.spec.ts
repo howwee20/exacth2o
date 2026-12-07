@@ -257,7 +257,7 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
     if(b.action==='graph')return route.fulfill({json:{asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]}});
     if(b.action==='start'){
       events.push('start');expect(b).toMatchObject({projectId:project,deviceId:device,setup:{name,retest:true,pots:[{pot}],existing:[]}});
-      run={id:'native-run',projectId:project,deviceId:device,owner:true,system:'Test lab',sequence:true,workerVersion:2,status:'running',phase:'baseline',pot,finished:0,message:'Reading baseline',setup:b.setup,matches:[],missing:[]};
+      run={id:'native-run',projectId:project,deviceId:device,owner:true,system:'Test lab',sequence:true,workerVersion:2,status:'running',phase:'baseline',pot,finished:0,message:'Baseline 1/2 · 11/41',setup:b.setup,matches:[],missing:[]};
     }else if(b.action==='status'&&run?.status==='running'&&allowResult){
       run={...run,status:'review',phase:'review',finished:1,matches:result==='held'?[]:[match],missing:result==='held'?[pot]:[],message:result==='held'?'No sensor rose.':'Review the results.'};
     }else if(b.action==='apply'){events.push('apply');run={...run,status:'ready',message:'Saved pairings confirmed.'};}
@@ -278,7 +278,8 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
   await page.getByRole('button',{name:'Start AutoPair and create'}).click();
   if(result==='reloaded'){
     await expect(page).toHaveURL(/discovery=native-run/);await page.reload();
-    await expect(page.getByRole('region',{name:'AutoPair progress'})).toBeVisible();allowResult=true;
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('Before watering · Baseline 1/2 · 11/41 sensors checked');
+    await expect(page.locator('.trace-time-mark.is-opening')).toHaveCount(0);allowResult=true;
   }
   if(result==='held'){
     await expect(page.getByText('Paused at pot 13')).toBeVisible();
@@ -287,6 +288,7 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
   }
   await expect(page).toHaveURL(/experiment=pair-from-setup/);
   await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'VWC',exact:true})).toHaveAttribute('aria-pressed','true');
   expect(events).toEqual(['start','apply','preflight','launch','close']);
 });
 

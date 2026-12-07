@@ -37,7 +37,11 @@ export function AutoPairProgress({ run, sensors, sampled, busy, onAction, onPot,
   const blocked = complete && !!run.message && !/Review the results/.test(run.message);
   const choose = (key: string, act: () => void) => { if (confirm === key) { setConfirm(null); act(); } else setConfirm(key); };
   const count = `${run.matches.length}/${total} matched`;
-  const status = active ? `Pot ${run.pot} · ${stateLabel(run)}` : paused ? `Paused at pot ${stopped}` : stateLabel(run);
+  const sweep = run.message?.match(/^(Baseline|Confirmation) ([12])\/2 · (\d+)\/(\d+)$/);
+  const stage = sweep && ((run.phase==="baseline" && sweep[1]==="Baseline") || (run.phase==="observe" && sweep[1]==="Confirmation"))
+    ? `${run.phase==="baseline" ? "Before watering" : "Checking rise"} · ${sweep[1]} ${sweep[2]}/2 · ${sweep[3]}/${sweep[4]} sensors checked`
+    : stateLabel(run);
+  const status = active ? `Pot ${run.pot} · ${stage}` : paused ? `Paused at pot ${stopped}` : stateLabel(run);
   return <section className="ap-progress" aria-label="AutoPair progress">
     <div className="ap-line">
       <p role="status"><b>{status}</b><span>{count}</span><span>{sensors} sensors{sampled!=null && sampled<sensors ? ` · ${sampled} with readings` : ""}</span>{run.leftOut?.length ? <span title={run.leftOut.join(", ")}>{run.leftOut.length} left out</span> : null}<span>{seconds} s per pot</span></p>

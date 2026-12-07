@@ -1500,7 +1500,7 @@ Deno.test("local sweeps run the two-pass rule, remove the matched key and hold o
 
 Deno.test("both reader protocols score blinded addresses from two baselines and two confirmations identically",options,async()=>{
   const original=[...curve];
-  const scenarios=["threshold","below","double","different","missing","early","retest","wrong-pair"];
+  const scenarios=["threshold","below","double","different","missing","early","retest","wrong-pair","baseline-missing","second-baseline-missing"];
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   console.log("Blinded fleet test seed",seed);
   try {
@@ -1528,7 +1528,8 @@ Deno.test("both reader protocols score blinded addresses from two baselines and 
         return 20000;
       };
       const bad=()=>t.progress.phase==="observe"&&Date.now()>=(t.progress.openingWatch?.due??Infinity);
-      const missing=(k:string)=>scenario==="missing"&&bad()&&k===other;
+      const missing=(k:string)=>k===other && ((scenario==="missing" && bad()) ||
+        (t.progress.phase==="baseline" && (scenario==="baseline-missing" || (scenario==="second-baseline-missing" && t.progress.pass===1))));
       const at=()=>scenario==="early"&&bad()?t.progress.openingWatch.due-1:Date.now();
       reader=k=>{skew+=2;return missing(k)?json({error:"The probe returned no valid reading."},503):json({sensorKey:k,rawValue:raw(k),capturedAt:new Date(at()).toISOString()})};
       const jobs=new Map();
@@ -1538,11 +1539,23 @@ Deno.test("both reader protocols score blinded addresses from two baselines and 
         jobs.set(id,{id,keys:ks,start,end:Date.now(),missing:ks.filter(missing),rows:ks.filter((k:string)=>!missing(k)).map((k:string)=>({key:k,began:start,c:at(),raw:raw(k)}))});
         return json({id,keys:ks,start,end:null,missing:[],rows:[]});
       };
+      if(scenario.endsWith("baseline-missing")){
+        await until(()=>t.status==="review",70,t);
+        const view=await call({action:"status",id:t.id});
+        check(view.run?.coverage.short.join()===other,"only the actual missed baseline probe is offered for exclusion");
+        check((await call({action:"leave_out",id:t.id,keys:[winner]})).error,"cannot exclude the good sensor");
+        const left=await call({action:"leave_out",id:t.id,keys:[other]});
+        check(left.run?.leftOut.join()===other && left.run?.coverage.short.length===0 && commands.length===0,"exclusion does not water or offer the healthy probes");
+        continue;
+      }
       await until(()=>t.progress.phase==="receipt",70,t);check(commands.length===1,"one pulse requested");
       confirmTimed(7);await tick(t);const due=t.progress.openingWatch.due;
       check(due-Date.parse(commands[0].result.pulses[0].closedAt)===60000,"wait from confirmed closure");
       await until(()=>t.status==="review",80,t);
       check((scenario==="threshold"||scenario==="retest") ? t.progress.matches.length===1&&t.progress.matches[0].sensorKey===winner : t.progress.matches.length===0&&t.progress.missing.includes(pot),scenario+" protocol "+transport+" "+t.progress.message);
+      if(scenario==="missing"){
+        check((await call({action:"status",id:t.id})).run?.coverage.short.join()===other, "only the genuinely missing confirmation probe");
+      }
       check(commands.length===1, "no re-pulse");
     }
   }finally{curve.splice(0,curve.length,...original);}
