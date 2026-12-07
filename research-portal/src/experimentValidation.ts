@@ -96,10 +96,12 @@ export function validateExperimentDraft(
     }
     selectedNames.add(pairing.name);
 
-    if (selectedSensorKeys.has(pairing.sensor_key)) {
-      issues.push({ path, message: `${pairing.name} shares a sensor with another selected pot.` });
+    if (!recordingOnly || pairing.sensor_key) {
+      if (selectedSensorKeys.has(pairing.sensor_key)) {
+        issues.push({ path, message: `${pairing.name} shares a sensor with another selected pot.` });
+      }
+      selectedSensorKeys.add(pairing.sensor_key);
     }
-    selectedSensorKeys.add(pairing.sensor_key);
 
     if (!recordingOnly && selectedValveKeys.has(pairing.valve_key)) {
       issues.push({ path, message: `${pairing.name} shares a valve with another selected pot.` });

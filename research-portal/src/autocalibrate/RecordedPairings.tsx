@@ -25,7 +25,7 @@ export function RecordedPairings({ pairings, names, unpaired, potNumbers, range,
       <ul>{selected.map(pair => {
         const matches = pairings.filter(row => row.sensor_key === pair.sensor_key || numberOf(row) === numberOf(pair));
         const unique = pair.sensor_key && matches.every(row => row.sensor_key === pair.sensor_key && numberOf(row) === numberOf(pair));
-        return <li key={pair.name}>Pot {numberOf(pair)} · {unique ? pair.sensor_key : "Needs verification"}</li>;
+        return <li key={pair.name}>Pot {numberOf(pair)} · {unique ? pair.sensor_key : pair.sensor_key ? "Needs verification" : "Awaiting probe ID"}</li>;
       })}
       {missing.map(name => <li key={name}>{name} · Assignment unavailable</li>)}
       {[...unpaired].sort((a,b)=>a-b).map(pot => <li key={pot}>Pot {pot} · No recorded sensor</li>)}</ul>

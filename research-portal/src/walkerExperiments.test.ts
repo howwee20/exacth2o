@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { scopeWalkerSnapshot, type WalkerPortalExperiment } from "./walkerExperiments";
+import { scopeWalkerSnapshot, walkerSetupPairings, walkerStudyPlan, type WalkerPortalExperiment } from "./walkerExperiments";
+import { emptyExperimentDraft } from "./experimentSpec";
 import { walkerConnection, walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walkerObservation";
 
 const experiment: WalkerPortalExperiment = { id: "study", name: "New study", project_id: walkerProjectId, device_id: walkerDeviceId, sensor_ids: [65], started_at: "2026-11-04T04:00:00Z", created_at: "2026-11-04T04:00:00Z" };
@@ -60,4 +61,27 @@ it("shows a fresh field measurement immediately while a native scan is between p
  expect(s.sensors[0]).toMatchObject({position_number:51,latest_reading_at:at,latest_calibrated_value:9.016});
  expect(s.series[0].points).toEqual([{at,raw:2163.09,minimum:9.016,maximum:9.016,average:9.016,sample_count:1}]);
  expect(source.series[0].points).toHaveLength(2);
+});
+
+it("offers Walker's planned pots under their physical numbers and saves pending positions without sensor IDs", () => {
+  const sensor = (id: number, board: string, address: string, pot: number) => ({
+    source_sensor_id: id, board_serial_id: board, sensor_key: `${board}:${address}`, position_number: pot,
+    source_pairing_name: `${pot}-${address}`, display_label: `${pot}-${address}`,
+  });
+  const inventory = walkerSetupPairings([
+    sensor(8, "D30GQN2S", "a", 1),
+    sensor(65, "D30GQN2F", "X", 52),
+    sensor(66, "D30GQN2F", "W", 53),
+  ]);
+  expect(inventory.map(pairing => pairing.pot_number)).toEqual(Array.from({length:51}, (_, index) => index + 50));
+  expect(inventory[1]).toMatchObject({source_sensor_id:65, name:"52-X", pot_number:51});
+  expect(inventory[2]).toMatchObject({source_sensor_id:66, name:"53-W", pot_number:52});
+  const assignments = [inventory[1], inventory[50]].map(pairing => ({
+    pairing_name: pairing.name, crop: null, treatment: "Control", block: null, substrate: null,
+    watering_enabled: false, target_vwc_percent: 30, valve_open_seconds: null, measurement_interval_minutes: null, notes: null,
+  }));
+  const plan = walkerStudyPlan({...emptyExperimentDraft(), mode:"observation", assignments}, inventory, true);
+  expect(plan.assignments).toEqual([expect.objectContaining({sensor_id:65,pot_number:51})]);
+  expect(plan.pending_assignments).toEqual([expect.objectContaining({pot_number:100,treatment:"Control"})]);
+  expect(plan.pending_assignments?.[0]).not.toHaveProperty("sensor_id");
 });

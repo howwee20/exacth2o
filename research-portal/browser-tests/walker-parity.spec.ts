@@ -8,7 +8,7 @@ const user = { id, email: 'walker-researcher@example.invalid', aud: 'authenticat
 const hour = 3_600_000, day = 24 * hour;
 const shortDay = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Detroit', month: 'short', day: 'numeric' }).format(ms);
 
-type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown> };
+type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown>; rulesAdmin?: boolean };
 async function open(page: Page, options: Options = {}) {
   const now = Date.now();
   const started = now - 29 * day;
@@ -46,6 +46,7 @@ async function open(page: Page, options: Options = {}) {
     else if (path.endsWith('/walker_live_observation_status')) data = status;
     else if (path === '/rest/v1/walker_portal_experiments') data = [study];
     else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_water_rules_admin')) data = Boolean(options.rulesAdmin);
     else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
     else if (path.endsWith('/walker_live_observation_snapshot')) data = live(request.postDataJSON()?.requested_window_hours ?? 72);
     else if (path.endsWith('/walker_latest_recorded_snapshot')) data = live(72);
@@ -223,10 +224,15 @@ test('an offline Walker still opens its study from saved data', async ({ page })
 
 test('New experiment on Walker opens as a page with the standard sections', async ({ page }) => {
   await open(page);
-  await page.goto('/portal?view=walker-new-experiment');
+  await page.goto('/portal?view=new-experiment&project=' + project);
   // A page, not a pop-up.
   await expect(page.getByRole('region', { name: 'New experiment' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  const potButtons = page.locator('.xb-pots button');
+  await expect(potButtons).toHaveCount(51);
+  await expect(potButtons.first()).toHaveAccessibleName('Pot 50, awaiting probe ID');
+  await expect(potButtons.last()).toHaveAccessibleName('Pot 100, awaiting probe ID');
+  await expect(page.getByRole('link', { name: 'Play simulation' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '← Home' })).toBeVisible();
   // Control stays in its place, off: this system has no valves.
   const types = page.getByRole('group', { name: 'Experiment type' });
@@ -248,16 +254,19 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
   await page.getByLabel('Pot numbers or range').fill('51-52');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByText('2 selected · 4 available')).toBeVisible();
+  await expect(page.getByText('2 selected · 51 available')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pot 51, Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('radio', { name: 'Drought', exact: true }).check();
   await page.getByLabel('Pot numbers or range').fill('52, 54');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pot 52, Drought', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('3 selected · 4 available')).toBeVisible();
-  await page.getByLabel('Pot numbers or range').fill('60');
+  await expect(page.getByText('3 selected · 51 available')).toBeVisible();
+  await page.getByLabel('Pot numbers or range').fill('100');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Enter pots from 1 to 54');
+  await expect(potButtons.last()).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Pot numbers or range').fill('101');
+  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Enter pots from 1 to 100');
   // Calibration is its own form: the soil calibration section appears, with its reason.
   await expect(page.getByRole('region', { name: 'Soil calibration worksheet' })).toHaveCount(0);
   await types.getByRole('button', { name: 'Calibration' }).click();
@@ -320,7 +329,7 @@ test('physical match feeds its new study pot and leaves the old slot pending',as
 });
 
 test("the water-free AutoPair replay runs to the next pot without any control or study writes", async ({page})=>{
-  const {calls}=await open(page);
+  const {calls}=await open(page, {rulesAdmin:true});
   const base=1800000000000,iso=(s:number)=>new Date(base+s*1000).toISOString();
   const archived=(pot:number,wet:string)=>{const row=(key:string,s:number,vwc:number)=>({key,at:iso(s),began:iso(s),vwc,raw:1800+vwc}); return {
     target:{pot},receipt:{status:"closed",startedAt:iso(0),closedAt:iso(7)},window_end:iso(100),
@@ -355,7 +364,7 @@ test("private six-pot replay preserves the experiment chart and one marker per w
   test.skip(!fixture,"Supply the private field archive to replay the real six trials");
   const fs=await import("node:fs/promises");
   const archive=JSON.parse(await fs.readFile(fixture!,"utf8"));
-  const {calls}=await open(page);
+  const {calls}=await open(page, {rulesAdmin:true});
   await page.route("**/rest/v1/walker_study_autopair_trials?*",r=>r.fulfill({json:new URL(r.request().url()).searchParams.get("select")==="study_id"?{study_id:studyId}:archive.map((evidence:unknown)=>({evidence}))}));
   await page.setViewportSize({width:1320,height:860});await page.goto("/portal?view=walker-new-experiment&setup=replay");
   const screen=page.getByRole("region",{name:"Calibration traces"});
@@ -402,10 +411,13 @@ test("rule review saves an individual decision and never sends a watering comman
   expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
 });
 
-test("a Walker researcher can play the simulation but cannot open the rules page directly",async({page})=>{
+test("a Walker researcher cannot open simulation or watering rules",async({page})=>{
  const {calls}=await open(page);
  await page.goto("/portal?view=walker-new-experiment");
- await expect(page.getByRole("link",{name:"Play simulation"})).toBeVisible();
+ await expect(page.getByRole("link",{name:"Play simulation"})).toHaveCount(0);
+ await page.goto("/portal?view=walker-new-experiment&setup=replay");
+ await expect(page.getByRole("region",{name:"New experiment"})).toBeVisible();
+ await expect(page.getByRole("heading",{name:/AutoPair simulation/})).toHaveCount(0);
  await expect(page.getByRole("link",{name:"Watering rules"})).toHaveCount(0);
  await page.goto("/portal?view=walker-new-experiment&setup=rules");
  await expect(page.getByRole("alert")).toHaveText("Walker administrator access required.");
@@ -418,7 +430,7 @@ for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose
     const fs=await import("node:fs/promises"),file=process.env.WALKER_AUTOPAIR_FIXTURE;
     test.skip(!file,"Private archive required");
     const rows=JSON.parse(await fs.readFile(file!,"utf8"));
-    const {calls}=await open(page);
+    const {calls}=await open(page, {rulesAdmin:true});
     await page.route("**/rest/v1/walker_study_autopair_trials?*",r=>{
       expect(r.request().method()).toBe("GET");
       return r.fulfill({json:new URL(r.request().url()).searchParams.get("select")==="study_id"?{study_id:studyId}:rows.map((evidence:unknown)=>({evidence}))});

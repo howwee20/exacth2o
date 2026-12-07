@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExperimentBuilder } from "../ExperimentBuilder";
 import { loadWalkerSensorOptions, saveWalkerPlan } from "../walkerExperimentClient";
-import { walkerPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment } from "../walkerExperiments";
+import { walkerSetupPairings, walkerStudyModel, walkerStudyPlan, type WalkerPortalExperiment } from "../walkerExperiments";
 import { walkerProjectId, walkerDeviceId } from "../walkerObservation";
 import type { PairingRow } from "../types";
 import { BenchCalibration } from "../benchCalibration/BenchCalibration";
@@ -31,10 +31,10 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
   const saved = useRef<WalkerPortalExperiment | null>(null);
   useEffect(() => {
     let active = true;
-    void loadWalkerSensorOptions().then(rows => { if (active) setPairings(walkerPairings(rows)); })
+    void loadWalkerSensorOptions().then(rows => { if (active) setPairings(walkerSetupPairings(rows, study)); })
       .catch(() => { if (active) setError("Could not load the Walker sensor inventory."); });
     return () => { active = false; };
-  }, []);
+  }, [study]);
   const complete = !study || (pairings && study.sensor_ids.every(id => pairings.some(p => p.source_sensor_id === id)));
   if (!pairings || !complete) {
     const waiting = <><p role={error ? "alert" : "status"}>{error || (pairings ? "A sensor in this study is missing from the inventory." : "Loading Walker sensors…")}</p>
@@ -46,14 +46,14 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
   return <ExperimentBuilder projectId={walkerProjectId} deviceId={walkerDeviceId} systemName="Walker Pi" presentation={presentation}
     pairings={pairings} inventoryUpdatedAt={null} config={null} experiment={duplicate ? null : model} template={duplicate ? model : null}
     renderBenchCalibration={(draft, choose) => <BenchCalibration choice={draft.bench_calibration_name ?? ""} choose={choose}
-      projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings}
+      projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings.filter(pairing => pairing.sensor_key)}
       targets={draft.assignments.map(row => row.pairing_name)} config={null} loggedReading={latestLoggedProbe}
       controllerState={null} commandBusy={false} commandError={null} progress={null} />}
-    recording={{readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId}) : undefined,
+    recording={{readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller"}) : undefined,
       save: async draft => {
         const editing = study && !duplicate;
         saved.current = await saveWalkerPlan(editing ? study.id : requestId, editing ? study.plan_version ?? 0 : -1,
-          draft.name, walkerStudyPlan(draft, pairings));
+          draft.name, walkerStudyPlan(draft, pairings, true));
         return saved.current.id;
       }}} onCreated={() => { if (saved.current) onSaved(saved.current); }} onClose={onClose} />;
 }

@@ -961,6 +961,7 @@ function ExperimentBuilderContent({
                     {visiblePairings.map(({ pairing, free, reason }) => {
                       const selected = selectedNames.has(pairing.name);
                       const occupied = !free;
+                      const awaitingProbe = recordingOnly && !pairing.sensor_key;
                       const repeated = repeatedNumbers.has(pairing.pot_number);
                       const group = selected ? groups.find((item) => item.id === groupByPot[pairing.name]) : undefined;
                       const groupName = group ? group.name.trim() || "Unnamed group" : "";
@@ -980,16 +981,18 @@ function ExperimentBuilderContent({
                             ? `Pot ${pairing.pot_number}, ${reason}${selected ? ", selected" : ""}`
                             : `Pot ${pairing.pot_number}${repeated ? ` (${pairing.name})` : ""}${
                               selected ? `, ${groupName}` : ""
-                            }`}
+                            }${awaitingProbe ? ", awaiting probe ID" : ""}`}
                           title={occupied
                             ? reason ?? undefined
-                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}`}
+                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}${awaitingProbe ? " · Awaiting probe ID" : ""}`}
                         >
-                          {pairing.pot_number}
+                          {pairing.pot_number}{awaitingProbe ? " *" : ""}
                         </button>
                       );
                     })}
                   </div>
+                  {recordingOnly && visiblePairings.some(({pairing}) => !pairing.sensor_key) &&
+                    <p className="settings-muted">* Awaiting probe ID. You can include these pots in your plan.</p>}
                 </section>}
 
                 {recordingOnly && <section className="xb-section moisture-alerts" aria-label="Moisture alerts">

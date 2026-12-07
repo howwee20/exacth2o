@@ -9,7 +9,7 @@ test('Walker invite opens only the observation workspace after signup and on ref
   const session = { access_token: 'eyJhbGciOiJIUzI1NiJ9.' + claims + '.test', refresh_token: 'fixture', expires_in: 3600, expires_at: expires, token_type: 'bearer', user };
   let accepted = false;
   const status = { project_id: '33333333-3333-4333-8333-333333333331', device_id: 'balena:a1c4ace2b367fbee8521f1aff6a6329b', observation_only: true, portal_control_available: false, expected_sensor_count: 100, current_sensor_count: 1, evidenced_sensor_count: 1, freshness: 'live', overall_status: 'operational', publisher: {} };
-  const sensors = [1,2].map(n => ({source_sensor_id:n, position_number:n, source_pairing_name:"P"+n,
+  const sensors = [1,2].map(n => ({source_sensor_id:n, position_number:50 + n, source_pairing_name:"P"+n,
     display_label:"Pot "+n, sensor_key:"SIM:"+n, board_serial_id:"SIM", latest_reading_at:new Date().toISOString(),
     latest_calibrated_value:18, live_point_count:1}));
   let study: Record<string,unknown> | null = null;
@@ -34,7 +34,8 @@ test('Walker invite opens only the observation workspace after signup and on ref
       expect(body.design.mode).toBe('observation');
       expect(body.design.assignments.map((a:{sensor_id:number;treatment:string; target_vwc_percent:number}) => [a.sensor_id,a.treatment,a.target_vwc_percent]))
         .toEqual([[1,'Drought',10],[2,'Control',30]]);
-      data = study = {id:body.study_id,project_id:status.project_id,device_id:status.device_id,name:body.study_name,sensor_ids:[1,2],
+      expect(body.design.pending_assignments).toEqual([expect.objectContaining({pot_number:100,treatment:'Drought'})]);
+      data = study = {pending_pot_numbers:[100],id:body.study_id,project_id:status.project_id,device_id:status.device_id,name:body.study_name,sensor_ids:[1,2],
         started_at:new Date(Date.now()-120000).toISOString(),created_at:new Date().toISOString(),created_by:id,plan:body.design,plan_version:1};
     } else if (path.endsWith('/walker_live_observation_snapshot')) data = { ...status, sensors,
       series:sensors.map(s => ({source_sensor_id:s.source_sensor_id,points:[{at:new Date().toISOString(),average:18}]})),
@@ -64,14 +65,15 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect(page.getByText('Calibration & AutoPair', {exact:true})).toHaveCount(0);
   await page.goto('/portal?view=walker-new-experiment');
   await page.getByLabel('Experiment name',{exact:true}).fill('Walker group references');
-  await page.getByRole('button',{name:'Pot 1',exact:true}).click();
-  await page.getByRole('button',{name:'Pot 2',exact:true}).click();
-  const first = page.locator('.xb-pots button').first();
+  await page.getByRole('button',{name:'Pot 51',exact:true}).click();
+  await page.getByRole('button',{name:'Pot 52',exact:true}).click();
+  const first = page.getByRole('button', {name:/^Pot 51,/});
   const before = await first.evaluate(el => getComputedStyle(el).backgroundColor);
   await page.getByRole('radio',{name:'Drought',exact:true}).check();
   await first.click();
-  await expect(first).toHaveAccessibleName('Pot 1, Drought');
+  await expect(first).toHaveAccessibleName('Pot 51, Drought');
   await expect.poll(() => first.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(before);
+  await page.getByRole('button',{name:'Pot 100, awaiting probe ID',exact:true}).click();
   await page.getByRole('button',{name:'Match from sensor inventory'}).click();
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Recorded pot assignments');
   await page.getByRole('button',{name:'Create experiment',exact:true}).click();
@@ -79,7 +81,8 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect(page.getByRole('heading',{name:'Walker group references'})).toBeVisible();
   await expect(page.getByRole('slider',{name:/^(Control|Drought) target$/})).toHaveCount(2);
   await page.getByRole('button',{name:'Watering',exact:true}).click();
-  await expect(page.getByText('No valves on this system', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', {name:'Start automatic watering · Unavailable in portal'})).toBeDisabled();
+  await expect(page.getByText('Pot 100 · Awaiting probe ID', {exact:true})).toBeVisible();
   await expect(page.getByRole('region', { name: 'Watering activity', exact: true }).getByRole('status')).toHaveText('0 openings');
   expect(writes).toHaveLength(1);
   await page.goto('/portal?view=controller');

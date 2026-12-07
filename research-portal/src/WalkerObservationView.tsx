@@ -92,7 +92,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     tracesTo={{view:"walker-traces"}} traceExtra={{ study: null }}
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
-    creation={{to:{view:controller?"new-experiment":"walker-new-experiment"}}}
+    creation={{to:{view:"walker-new-experiment"}}}
     archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId):0)} name={machineName} reload={controller} load={archive}/>}
   />;
 }

@@ -6,8 +6,16 @@ import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walk
 import { isRecordedAt, type Recording } from "./recording";
 
 export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id">;
-type StudyAssignment = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent"> & { sensor_id: number };
-export type WalkerPlan = {mode: "observation" | "calibration"; description: string; bench_calibration_name?: string; assignments: StudyAssignment[]};
+type PotDesign = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent">;
+type StudyAssignment = PotDesign & { sensor_id: number; pot_number?: number };
+type PendingAssignment = PotDesign & { pot_number: number };
+export type WalkerPlan = {
+  mode: "observation" | "calibration";
+  description: string;
+  bench_calibration_name?: string;
+  assignments: StudyAssignment[];
+  pending_assignments?: PendingAssignment[];
+};
 
 export type WalkerFieldSample = {at:string; raw:number; vwc:number; temperature:number|null; ec:number|null};
 export type WalkerPortalExperiment = {
@@ -86,6 +94,8 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   if (!Number.isFinite(start)) throw new Error("The experiment start time is unavailable.");
   const selected = new Set(experiment.sensor_ids);
   const matched = new Map(experiment.walker_study_probe_matches?.map(m => [m.source_sensor_id,m]));
+  const planned = new Map(experiment.plan?.assignments.map(item => [item.sensor_id, item.pot_number]));
+  const position = (id: number) => matched.get(id)?.pot_number ?? planned.get(id);
   const afterMatch = (sensorId: number, at: string) => {
     const m = matched.get(sensorId);
     return !m || Date.parse(at) >= Date.parse(m.opened_at);
@@ -95,7 +105,7 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   const recording = walkerRecording(experiment);
   const kept = (at: string) => { const ms = Date.parse(at); return ms >= start && (!Number.isFinite(end) || ms <= end) && isRecordedAt(ms, recording); };
   const series = snapshot.series.filter(item => selected.has(item.source_sensor_id)).map(item => ({
-    ...item, position_number: matched.get(item.source_sensor_id)?.pot_number ?? item.position_number,
+    ...item, position_number: position(item.source_sensor_id) ?? item.position_number,
     points: item.points.filter(point => kept(point.at) && afterMatch(item.source_sensor_id, point.at)),
   }));
   const recorded = new Map(series.map(item => [item.source_sensor_id, item.points]));
@@ -110,7 +120,8 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
   }
   const sensors = snapshot.sensors.filter(sensor => selected.has(sensor.source_sensor_id)).map(source => {
     const m = matched.get(source.source_sensor_id);
-    const sensor = m ? {...source, position_number: m.pot_number, display_label: "Pot " + m.pot_number} : source;
+    const pot = position(source.source_sensor_id);
+    const sensor = pot == null ? source : {...source, position_number: pot, display_label: "Pot " + pot};
     if (sensor.latest_reading_at && kept(sensor.latest_reading_at) && afterMatch(sensor.source_sensor_id,sensor.latest_reading_at)) {
       if (m && Number.isFinite(sensor.latest_calibrated_value)) {
         const points = recorded.get(sensor.source_sensor_id);
@@ -145,21 +156,61 @@ export function scopeWalkerSnapshot(snapshot: WalkerLiveSnapshot, experiment: Wa
 
 export function walkerPairings(sensors: readonly WalkerSensorOption[], study?: WalkerPortalExperiment): PairingRow[] {
   const matched = new Map(study?.walker_study_probe_matches?.map(m => [m.source_sensor_id,m.pot_number]));
+  const planned = new Map(study?.plan?.assignments.map(item => [item.sensor_id, item.pot_number]));
   const boards = [...new Set(sensors.map(sensor => sensor.board_serial_id))].sort();
   return sensors.map(sensor => ({
     id: sensor.source_sensor_id, source_sensor_id: sensor.source_sensor_id, name: sensor.source_pairing_name,
-    zone: boards.indexOf(sensor.board_serial_id) + 1, pot_number: matched.get(sensor.source_sensor_id) ?? sensor.position_number ?? sensor.source_sensor_id,
+    zone: boards.indexOf(sensor.board_serial_id) + 1, pot_number: matched.get(sensor.source_sensor_id) ?? planned.get(sensor.source_sensor_id) ?? sensor.position_number ?? sensor.source_sensor_id,
     sensor_key: sensor.sensor_key, valve_key: "", source_valve_id: null, wtc_percent_limit: -999999,
     valve_open_time_ms: 0, measurement_interval_ms: 0,
   }));
 }
 
+// The 1–49 bank is still being repaired. Keep all positions on the lab's active side
+// available for planning and use only the six physically verified label corrections.
+const firstAvailablePot = 50;
+const lastAvailablePot = 100;
+const fieldPositions = new Map(["X", "W", "V", "U", "T", "S"].map((address, index) => [`D30GQN2F:${address}`, 51 + index]));
+
+function pendingWalkerPot(pot: number): PairingRow {
+  return {
+    id: -pot, source_sensor_id: -pot, name: `Walker pot ${pot} awaiting probe`, pot_number: pot, zone: 0,
+    sensor_key: "", valve_key: "", source_valve_id: null, wtc_percent_limit: -999999,
+    valve_open_time_ms: 0, measurement_interval_ms: 0,
+  };
+}
+
+export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], study?: WalkerPortalExperiment | null): PairingRow[] {
+  const inventory = walkerPairings(sensors, study ?? undefined);
+  const selected = new Set(study?.sensor_ids);
+  const roster = new Map<number, PairingRow>();
+  for (const pairing of inventory) {
+    if (selected.has(pairing.source_sensor_id)) roster.set(pairing.pot_number, pairing);
+  }
+  for (const pot of study?.pending_pot_numbers ?? []) {
+    if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
+  }
+  for (const pairing of inventory) {
+    if (selected.has(pairing.source_sensor_id)) continue;
+    const pot = fieldPositions.get(pairing.sensor_key) ?? pairing.pot_number;
+    if (pot >= firstAvailablePot && pot <= lastAvailablePot && !roster.has(pot)) {
+      roster.set(pot, {...pairing, pot_number: pot});
+    }
+  }
+  for (let pot = firstAvailablePot; pot <= lastAvailablePot; pot++) {
+    if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
+  }
+  return [...roster.values()].sort((left, right) => left.pot_number - right.pot_number);
+}
+
 export function walkerStudyModel(study: WalkerPortalExperiment, inventory: PairingRow[]): PortalExperiment {
   const selected = new Set(study.sensor_ids);
   const design = new Map(study.plan?.assignments.map(a => [a.sensor_id, a]));
-  const rows = inventory.filter(p => selected.has(p.source_sensor_id));
+  const pendingDesign = new Map(study.plan?.pending_assignments?.map(a => [a.pot_number, a]));
+  const pending = new Set(study.pending_pot_numbers);
+  const rows = inventory.filter(p => selected.has(p.source_sensor_id) || (!p.sensor_key && pending.has(p.pot_number)));
   const assignments = rows.map(p => {
-    const item = design.get(p.source_sensor_id);
+    const item = p.sensor_key ? design.get(p.source_sensor_id) : pendingDesign.get(p.pot_number);
     return { pairing_name: p.name, zone: p.zone, pot_number: p.pot_number, sensor_key_snapshot: p.sensor_key,
       crop: item?.crop ?? null, treatment: item?.treatment ?? null, block: item?.block ?? null,
       substrate: item?.substrate ?? null, notes: item?.notes ?? null, target_vwc_percent: item?.target_vwc_percent ?? null,
@@ -175,15 +226,21 @@ export function walkerStudyModel(study: WalkerPortalExperiment, inventory: Pairi
     assignments, currentSpec: { ...emptyExperimentDraft(), mode, description, bench_calibration_name: study.plan?.bench_calibration_name, name: study.name, start_date: study.started_at, assignments } };
 }
 
-export function walkerStudyPlan(draft: ExperimentDraft, inventory: PairingRow[]): WalkerPlan {
+export function walkerStudyPlan(draft: ExperimentDraft, inventory: PairingRow[], includePending = false): WalkerPlan {
   if (draft.mode === "controlled" || draft.controller_changes_requested) throw new Error("Walker studies record observations only.");
-  const byName = new Map(inventory.map(p => [p.name, p.source_sensor_id]));
-  const assignments = draft.assignments.map(a => {
-    const sensor_id = byName.get(a.pairing_name);
-    if (sensor_id == null || a.watering_enabled || a.valve_open_seconds != null || a.measurement_interval_minutes != null)
-      throw new Error("Choose a Walker sensor with recording-only settings.");
-    return { sensor_id, crop: a.crop, treatment: a.treatment, block: a.block, substrate: a.substrate, notes: a.notes, target_vwc_percent: a.target_vwc_percent };
-  });
-  return {mode: draft.mode, description: draft.description, assignments,
+  const byName = new Map(inventory.map(p => [p.name, p]));
+  const assignments: StudyAssignment[] = [];
+  const pending_assignments: PendingAssignment[] = [];
+  for (const assignment of draft.assignments) {
+    const pairing = byName.get(assignment.pairing_name);
+    if (!pairing || assignment.watering_enabled || assignment.valve_open_seconds != null || assignment.measurement_interval_minutes != null) {
+      throw new Error("Choose a Walker pot with recording-only settings.");
+    }
+    const { crop, treatment, block, substrate, notes, target_vwc_percent } = assignment;
+    const design = { pot_number: pairing.pot_number, crop, treatment, block, substrate, notes, target_vwc_percent };
+    if (pairing.sensor_key) assignments.push({ sensor_id: pairing.source_sensor_id, ...design });
+    else pending_assignments.push(design);
+  }
+  return {mode: draft.mode, description: draft.description, assignments, ...(includePending ? { pending_assignments } : {}),
     ...(draft.mode === "calibration" && draft.bench_calibration_name ? {bench_calibration_name: draft.bench_calibration_name} : {})};
 }

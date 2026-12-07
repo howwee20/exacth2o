@@ -12,7 +12,6 @@ export function WalkerControllerSetupLinks() {
     return ()=>{active=false};
   },[]);
   return <>
-    <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"replay",play:"1"}}>Play simulation</PortalLink>
     {admin&&<PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>}
     {reason&&<p className="settings-muted" role="status">{reason}</p>}
   </>;

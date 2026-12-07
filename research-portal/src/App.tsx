@@ -964,12 +964,16 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return <main className="px-shell">{portalHeader}<p role="alert">You do not have access to this system.</p><PortalLink to={{view:"home"}} extra={{project:null}}>Home</PortalLink></main>;
   }
   const walkerAllowed = isAdmin || portalAccess.walkerResearcher;
+  const walkerNewExperiment = route.view === "new-experiment"
+    && (activeProjectId === walkerProjectId || new URLSearchParams(location.search).get("project") === walkerProjectId)
+    && new URLSearchParams(location.search).get("setup") !== "controller"
+    && !discoveryId;
   const walkerPage = walkerAllowed && route.view === "walker-traces"
     ? <FeatureBoundary name="Walker probe traces"><WalkerProbeView key={portalAccess.userId} userId={portalAccess.userId} /></FeatureBoundary>
     : walkerAllowed && route.view === "walker-health"
     ? <WalkerHealthView onBack={() => setPortalView("home")} />
-    : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment")
-      ? <FeatureBoundary name="Walker observation"><WalkerExperimentView userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
+    : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment" || walkerNewExperiment)
+      ? <FeatureBoundary name="Walker observation"><WalkerExperimentView creating={walkerNewExperiment} userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
       : null;
 
   if (!isAdmin && chamberAllowed && portalView === "chamber" && chamberAllowed) {
@@ -1244,6 +1248,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   if (route.view === "account" && !isDemo) {
     return productShell(<FeatureBoundary name="Account"><AccountPage key={activeProjectId} access={portalAccess} /></FeatureBoundary>);
   }
+  if (walkerNewExperiment && walkerPage) return productShell(walkerPage);
   if (newExperimentPage) {
     return productShell(<section className="px-page px-new-experiment-page">
       <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
