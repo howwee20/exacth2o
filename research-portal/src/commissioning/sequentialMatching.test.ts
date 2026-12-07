@@ -104,7 +104,7 @@ describe("per-valve observation window", () => {
     expect(sent[1].at - sent[0].at).toBeLessThan(900_000);
     expect(result.proposals.map(p => p.proposedSensorKey)).toEqual(["s2", "s1"]);
     expect([...watched].sort()).toEqual(["s1", "s2"]);
-    expect(sent.every(pulse => pulse.seconds === 3)).toBe(true);
+    expect(sent.every(pulse => pulse.seconds === 7)).toBe(true);
   });
 
   it("does not advance on flat early samples, and times out unmatched without retry", async () => {
@@ -123,7 +123,7 @@ describe("per-valve observation window", () => {
 
   it("validates window limits and budgets the entire four-valve window separately from pulse time", () => {
     const config = configForSelection(4, { retryUnmatched: false, maxObserveSeconds: 900 });
-    expect(config.maxTotalValveSeconds).toBe(12);
+    expect(config.maxTotalValveSeconds).toBe(28);
     expect(config.maxPulses).toBe(4);
     expect(config.maxRunSeconds).toBeGreaterThan(config.baselineTimeoutSeconds + 4 * 900);
     expect(validateConfig({ ...config, maxObserveSeconds: 0 }, 4)).toContain("Observation window (sec) must be between 60 and 3600.");

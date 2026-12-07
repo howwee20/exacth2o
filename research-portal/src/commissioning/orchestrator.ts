@@ -1,4 +1,5 @@
 import { fixed } from "../countText";
+import { autoPairPolicy } from "../../../supabase/functions/_shared/two-sweep.mjs";
 import { findUnclaimedSensors, measureResponse, proposeTopology, summarizeBaseline } from "./analysis";
 import { ReadingStore } from "./readingStore";
 import type {
@@ -51,8 +52,8 @@ export const hardLimits = {
 } as const;
 
 export const defaultCommissioningConfig: CommissioningConfig = {
-  pulseSeconds: 3,
-  escalatedPulseSeconds: 6,
+  pulseSeconds: autoPairPolicy.pulseSeconds,
+  escalatedPulseSeconds: autoPairPolicy.pulseSeconds,
   maxTotalValveSeconds: 120,
   maxPulses: 40,
   baselineReadings: 4,

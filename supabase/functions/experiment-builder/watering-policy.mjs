@@ -2,7 +2,7 @@
 // Pause, Resume and Stop. Each one is the experiment's own plan with only its watering changed, compiled
 // into the same reviewed controller plan an experiment edit uses. Pure: nothing here reads or writes.
 
-import { wateringOn } from "../_shared/watering-rule.mjs";
+import { DEFAULT_VWC_WATERING_PULSE_SECONDS, wateringOn } from "../_shared/watering-rule.mjs";
 
 export const WATERING_ACTIONS = Object.freeze(["start_watering", "stop_watering", "pause", "resume", "stop"]);
 
@@ -106,7 +106,14 @@ export function wateringDraft(base, action, { targets = null, pausedPolicy = nul
         const target = Object.hasOwn(chosen, assignment.pairing_name)
           ? finite(chosen[assignment.pairing_name])
           : assignment.target_vwc_percent;
-        return { ...assignment, watering_enabled: target !== null, target_vwc_percent: target ?? assignment.target_vwc_percent };
+        return {
+          ...assignment,
+          watering_enabled: target !== null,
+          target_vwc_percent: target ?? assignment.target_vwc_percent,
+          valve_open_seconds: target === null
+            ? assignment.valve_open_seconds
+            : assignment.valve_open_seconds ?? DEFAULT_VWC_WATERING_PULSE_SECONDS,
+        };
       }
       if (action === "resume") {
         const policy = kept.get(assignment.pairing_name);

@@ -305,6 +305,10 @@
       {
         "id": "automatic-watering.6",
         "text": "Valve conflicts retry after 30 seconds by default. An explicit zero or disabled target takes the pot out of automatic watering."
+      },
+      {
+        "id": "automatic-watering.7",
+        "text": "Automatic VWC watering defaults to 5 seconds per pulse."
       }
     ]
   },

@@ -4,6 +4,7 @@ export type StoredPot = {
   measurement_interval_ms?: number | null;
 };
 export declare const WATERING_OFF_TARGET: -999999;
+export declare const DEFAULT_VWC_WATERING_PULSE_SECONDS: 5;
 export declare const WATERING_LIMITS: Readonly<{
   targetPercent: { min: number; max: number };
   openSeconds: { min: number; max: number };

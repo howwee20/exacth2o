@@ -90,7 +90,7 @@ describe("real commissioning through the command queue (mock controller)", () =>
 
   it("escalates a silent valve exactly once, then flags it and moves on", async () => {
     const input = setup("disconnected-hose", 44, 12);
-    const { result } = await execute(input);
+    const { result } = await execute(input, "real", { pulseSeconds: 3, escalatedPulseSeconds: 6 });
     const silent = input.world.valves.filter((valve) => valve.fault === "disconnected_hose" || valve.fault === "stuck_closed");
     expect(silent).toHaveLength(2);
     for (const valve of silent) {
@@ -261,8 +261,8 @@ describe("interlocks stop the run and never retry", () => {
     const input = setup("clean-24", 6, 8);
     const { result } = await execute(input, "real", { maxTotalValveSeconds: 10 });
     expect(result.stopReason).toMatch(/Water budget/);
-    expect(input.controller.pulseRequests).toHaveLength(3);
-    expect(result.valveSecondsRequested).toBe(9);
+    expect(input.controller.pulseRequests).toHaveLength(1);
+    expect(result.valveSecondsRequested).toBe(7);
   });
 
   it("pulse budget: stops at the configured count", async () => {

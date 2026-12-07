@@ -1,5 +1,5 @@
 import { selectionConflicts } from "../_shared/pot-availability.mjs";
-import { wateringOn } from "../_shared/watering-rule.mjs";
+import { DEFAULT_VWC_WATERING_PULSE_SECONDS, wateringOn } from "../_shared/watering-rule.mjs";
 export const experimentDraftSchema = {
   type: "object",
   additionalProperties: false,
@@ -521,7 +521,7 @@ export function systemInstructions() {
     "Use observation mode when watering must be disabled while sensing continues.",
     "For a fake, practice, demo, or test experiment, use observation mode, select only pairings that are already sensing only, and preserve their current measurement interval. If the requested pots are currently watered, ask the researcher to choose sensing-only pots instead of changing them.",
     "An experiment's name never makes it a practice experiment: \"Calibration Test\" is a real experiment unless the researcher asks for a practice run.",
-    "For controlled assignments, provide watering_enabled, target_vwc_percent from 0 to 80, valve_open_seconds from 1 to 120, and measurement_interval_minutes from 0.5 to 60.",
+    `For controlled assignments, provide watering_enabled, target_vwc_percent from 0 to 80, valve_open_seconds from 1 to 120, and measurement_interval_minutes from 0.5 to 60. Use ${DEFAULT_VWC_WATERING_PULSE_SECONDS} seconds for a new automatic watering pulse when no duration is specified or already saved.`,
     "For observation assignments, set watering_enabled false and target_vwc_percent and valve_open_seconds null.",
     "Use current inventory settings when the researcher does not specify a controller setting.",
     "Set controller_changes_requested true when any requested setting differs from current inventory.",

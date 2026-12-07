@@ -6,6 +6,8 @@
 /** The controller's "watering off" target. */
 export const WATERING_OFF_TARGET = -999999;
 
+export const DEFAULT_VWC_WATERING_PULSE_SECONDS = 5;
+
 /** Limits every editor uses, for one pot or many. */
 export const WATERING_LIMITS = Object.freeze({
   targetPercent: { min: 0, max: 80 },

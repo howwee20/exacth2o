@@ -100,6 +100,16 @@ test("Start waters the pots that have a target and leaves the rest off", () => {
   assert.deepEqual(wateringPolicy(wateringDraft(base, "start_watering", { targets: { "Zone1-Pot1": "30" } })), []);
 });
 
+test("Start uses five seconds for a missing duration and keeps existing pulse settings", () => {
+  const inventory = inventoryFor([{ ...pairing(1), ValveOpenTime: 0 }, pairing(2)]);
+  const base = studyDraft(calibrationTest, null, rows(2), inventory);
+  const targets = { "Zone1-Pot1": 25, "Zone1-Pot2": 25 };
+  const next = wateringDraft(base, "start_watering", { targets });
+  const { plan } = compileControlPlan(next, inventory);
+  assert.deepEqual(plan.commands.slice(1, -1).map(command => command.payload.open_time_seconds), [5, 1]);
+  assert.equal(wateringDraft(base, "stop_watering").assignments[0].valve_open_seconds, null);
+});
+
 test("Resume restores exactly what Pause kept", () => {
   const inventory = inventoryFor([pairing(1), pairing(2), pairing(3)]);
   const base = studyDraft(calibrationTest, { assignments: rows(3).map((row) => ({ ...row, watering_enabled: false, target_vwc_percent: 22, valve_open_seconds: 2 })) }, rows(3), inventory);
@@ -184,17 +194,16 @@ test("a name with Test in it is not a practice run", () => {
   assert.match(validatePracticeDraft(practiceContext("this is just a test of Calibration Test", ["Calibration Test"]), draft, inventory).join(" "), /sensing only/);
 });
 
-test("a pot the controller has off with a 0 s opening is described as off, with no 1 s opening invented", () => {
+test("a pot with a 0 s controller opening stays off until Start is explicitly requested", () => {
   const inventory = inventoryFor([{ ...pairing(1, 40), ValveOpenTime: 0 }]);
   const draft = studyDraft(calibrationTest, {}, rows(1), inventory);
   assert.equal(draft.assignments[0].watering_enabled, false);
   assert.equal(draft.assignments[0].valve_open_seconds, null);
   // Left alone it asks the controller for nothing.
   assert.equal(compileControlPlan(draft, inventory).plan.commands.length, 0);
-  // Starting it needs a real valve time; it is never raised to 1 s.
+  // An explicit Start uses the default, even if the live controller had no opening.
   const started = compileControlPlan(wateringDraft(draft, "start_watering", { targets: { "Zone1-Pot1": 40 } }), inventory);
-  assert.equal(started.plan, null);
-  assert.match(started.messages.join(" "), /needs a valve time/);
+  assert.equal(started.plan.commands[1].payload.open_time_seconds, 5);
   // Review screens call it off too.
   const paused = wateringDraft(draft, "pause");
   const review = wateringReview({ action: "pause", experiment: calibrationTest, base: draft, next: paused,

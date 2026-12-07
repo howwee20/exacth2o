@@ -13,7 +13,7 @@ declare
   pot integer;
   channel integer;
   selected integer[] := '{}';
-  seconds integer;
+  field_seconds integer;
   curve double precision[];
   study_uuid constant uuid := 'e9728067-5ead-44fb-b334-ae88413edf71';
 begin
@@ -39,8 +39,8 @@ begin
       and t.project_id=study.project_id and t.device_id=study.device_id order by t.pot_number loop
     pot := (trial->'target'->>'pot')::int;
     channel := (trial->'target'->>'channel')::int;
-    seconds := round((trial->'accepted_match'->>'duration_seconds')::numeric)::int;
-    if pot not between 51 and 56 or pot=any(selected) or channel<>pot-48 or seconds not between 5 and 7
+    field_seconds := round((trial->'accepted_match'->>'duration_seconds')::numeric)::int;
+    if pot not between 51 and 56 or pot=any(selected) or channel<>pot-48 or field_seconds not between 5 and 7
        or trial->'target'->>'board' is distinct from '0x20'
        or trial->'receipt'->>'status' is distinct from 'closed'
        or trial->'accepted_match'->>'field_confirmed' is distinct from 'true' then
@@ -59,7 +59,7 @@ begin
     select a into strict item from jsonb_array_elements(study.plan->'assignments') a
       where (a->>'sensor_id')::int=probe.source_sensor_id and (a->>'target_vwc_percent')::numeric between 0 and 80;
     item := item - 'sensor_id' - 'pot_number' || jsonb_build_object('pairing_name',probe.source_pairing_name,
-      'watering_enabled',false,'valve_open_seconds',seconds,'measurement_interval_minutes',(native->>'MeasurementInterval')::numeric/60000);
+      'watering_enabled',false,'valve_open_seconds',5,'measurement_interval_minutes',(native->>'MeasurementInterval')::numeric/60000);
     plan := plan || jsonb_build_array(item);
     insert into public.manual_valve_routes (project_id,device_id,pot_number,status,relay_address,channel,source,evidence,requires_binding)
       values(study.project_id,study.device_id,pot,'confirmed',32,channel,'walker_field_trial',

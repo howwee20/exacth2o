@@ -2,6 +2,8 @@ import {useEffect,useState} from "react";
 import {PortalLink} from "../product/PortalLink";
 import {usePortalQueryValue} from "../portalRoute";
 import {supabase} from "../supabase";
+import {autoPairPolicy} from "../../../supabase/functions/_shared/two-sweep.mjs";
+import {DEFAULT_VWC_WATERING_PULSE_SECONDS} from "../../../supabase/functions/_shared/watering-rule.mjs";
 type Group={group:string;rules:{id:string;text:string}[]};
 type Decision="approve"|"remove";
 type Review={rule_id:string;revision:string;decision:Decision};
@@ -29,10 +31,10 @@ export function WalkerWateringRules(){
       "Manual commands have a 60-second cooldown.",
       "The Pi closes the valve itself, even if the network drops.",
       "Live experiments reserve their pots, probes and valves.",
-      "AutoPair defaults to 7 seconds of water. After the valve closes, wait 60 seconds, then run two sweeps.",
+      `AutoPair defaults to ${autoPairPolicy.pulseSeconds} seconds per pulse. After the valve closes, wait 60 seconds, then run two sweeps.`,
       "Exactly one unassigned probe must rise by at least 0.30 VWC points above its baseline on both sweeps. The baseline is the average of its two pre-pulse readings.",
       "An unclear result holds the pot. AutoPair never re-waters it on its own.",
-      "Scheduled watering defaults to a maximum of two pulses per hour per pot.",
+      `Automatic VWC watering defaults to ${DEFAULT_VWC_WATERING_PULSE_SECONDS} seconds per pulse, with a maximum of two pulses per hour per pot.`,
       "Viewers cannot water."
     ].map(line=><li key={line}>{line}</li>)}</ol>
     <PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules",reference:"1"}}>Internal reference</PortalLink>

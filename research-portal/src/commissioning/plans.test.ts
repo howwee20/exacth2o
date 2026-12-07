@@ -87,10 +87,10 @@ describe("preflight", () => {
     const config = configForSelection(100);
     const report = evaluatePreflight(facts({ pots: all, config, baselines: all.map((pot) => baseline(pot.sensorKey)) }));
     expect(report.canStart).toBe(true);
-    expect(config.maxTotalValveSeconds).toBe(900);
+    expect(config.maxTotalValveSeconds).toBe(1400);
     expect(config.maxPulses).toBe(200);
-    expect(report.worstCaseValveSeconds).toBe(900);
-    expect(report.checks.find((check) => check.id === "budget_covers")?.detail).toMatch(/900 valve-seconds/);
+    expect(report.worstCaseValveSeconds).toBe(1400);
+    expect(report.checks.find((check) => check.id === "budget_covers")?.detail).toMatch(/1400 valve-seconds/);
     expect(report.estimatedMinutes).toBeGreaterThan(300);
     expect(report.estimatedMaxMinutes).toBeGreaterThan(config.maxRunSeconds / 60);
     expect(report.checks.find((check) => check.id === "duration")?.status).toBe("warn");
@@ -108,7 +108,7 @@ describe("preflight", () => {
     expect(failed(report)).toEqual([]);
     expect(report.checks.find((check) => check.id === "executor_gate")?.status).toBe("warn");
     expect(report.estimatedMinutes).toBeGreaterThan(0);
-    expect(report.worstCaseValveSeconds).toBe(12 * (3 + 6));
+    expect(report.worstCaseValveSeconds).toBe(12 * (7 + 7));
   });
 
   it.each([

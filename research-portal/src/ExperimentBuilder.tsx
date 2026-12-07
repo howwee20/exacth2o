@@ -2,6 +2,7 @@ import { navigatePortal, usePortalQueryValue } from "./portalRoute";
 import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useAutopairReadiness, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
 import {completeMatches,readCreation,rememberCreation} from "./autoPairCreation";
 import {AutoPairSetupTraces} from "./AutoPairSetupTraces";
+import { DEFAULT_VWC_WATERING_PULSE_SECONDS } from "../../supabase/functions/_shared/watering-rule.mjs";
 import {noConfirmedOutlets} from "../../supabase/functions/_shared/machines.mjs";
 import {normalizedValveKey} from "../../supabase/functions/_shared/installation-field-map.mjs";
 import { RecordedPairings } from "./autocalibrate/RecordedPairings";
@@ -364,7 +365,10 @@ function ExperimentBuilderContent({
   };
 
   const activeGroup = groups.find((group) => group.id === activeGroupId) ?? groups[0];
-  const valveSeconds = (name: string) => Math.max(1, (pairingByName.get(name)?.valve_open_time_ms ?? 1_000) / 1_000);
+  const valveSeconds = (name: string) => {
+    const openMs = pairingByName.get(name)?.valve_open_time_ms ?? 0;
+    return openMs > 0 ? Math.max(1, openMs / 1_000) : DEFAULT_VWC_WATERING_PULSE_SECONDS;
+  };
   /** The pot's assignment once it belongs to the group: its own settings if it has any, the inventory's otherwise. */
   const inGroup = (pairing: PairingRow, group: ExperimentGroup, mode: ExperimentDraft["mode"], current?: ExperimentDraftAssignment) =>
     assignmentInGroup(current ?? assignmentForMode(pairing, mode, group.base), group, mode, valveSeconds(pairing.name), recordingOnly);
@@ -735,7 +739,7 @@ function ExperimentBuilderContent({
       const pairing=fieldPots.available.get(c.pot);
       const match=discovery.matches.find(m=>m.pot===c.pot);
       if(!pairing || (match && (pairing.name!==match.name || pairing.sensor_key!==match.sensorKey || normalizedValveKey(pairing.valve_key)!==normalizedValveKey(match.valveKey))))return false;
-      assignments.push(sourceDraft.assignments.find(a=>a.pairing_name===pairing.name) ?? assignmentInGroup(assignmentForMode(pairing,discovery.setup.mode),{id:c.group,name:c.group,target:c.target,tone:0},discovery.setup.mode,1));
+      assignments.push(sourceDraft.assignments.find(a=>a.pairing_name===pairing.name) ?? assignmentInGroup(assignmentForMode(pairing,discovery.setup.mode),{id:c.group,name:c.group,target:c.target,tone:0},discovery.setup.mode,valveSeconds(pairing.name)));
     }
     const grouped=groupsFromAssignments(assignments);
     setGroups(grouped.groups);setGroupByPot(grouped.groupByPot);setActiveGroupId(grouped.groups[0].id);setPendingGroups({});
