@@ -223,10 +223,9 @@ export function wateringReview({ action, experiment, base, next, plan, inventory
     pots: next.assignments.map((assignment, index) => {
       const current = inventoryByName.get(assignment.pairing_name);
       const on = wateringOn(current);
-      const label = /Pot(\d+)$/i.exec(assignment.pairing_name);
       return {
         pairing_name: assignment.pairing_name,
-        pot_number: label ? Number(label[1]) : index + 1,
+        pot_number: current?.pot_number ?? index + 1,
         watering_before: on,
         target_before: on ? current.wtc_percent_limit : null,
         watering_after: assignment.watering_enabled === true,

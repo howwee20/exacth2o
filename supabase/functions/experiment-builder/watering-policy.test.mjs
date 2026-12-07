@@ -37,6 +37,21 @@ test("only the five watering actions exist", () => {
   for (const action of ["water", "manual_water", "", null, undefined, "complete"]) assert.equal(wateringAction(action), null);
 });
 
+test("the watering review uses the physical pot number for a legacy pairing name", () => {
+  const pairingName = "52-X";
+  const inventory = inventoryFromDeviceConfig({
+    pairings: [{ ...pairing(1), name: pairingName }],
+  }, new Map([[pairingName, { zone: 1, pot_number: 51 }]]));
+  const base = studyDraft(calibrationTest, null, [{
+    ...rows(1)[0], pairing_name: pairingName, pot_number: 51, target_vwc_percent: 25,
+  }], inventory);
+  const { draft, plan } = compileControlPlan(wateringDraft(base, "start_watering"), inventory);
+  const review = wateringReview({ action: "start_watering", experiment: calibrationTest, base, next: draft, plan, inventory });
+  assert.equal(review.can_apply, true);
+  assert.equal(review.pots[0].pot_number, 51);
+  assert.equal(review.pots[0].target_after, 25);
+});
+
 test("the experiment's own plan is the starting point, with cadence taken from the controller", () => {
   const inventory = inventoryFor([pairing(1), pairing(2, 35)]);
   const spec = { name: "old", assignments: [
