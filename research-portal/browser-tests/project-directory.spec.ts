@@ -303,7 +303,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('region', { name: 'AutoPair live traces' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Sensor chart' })).toBeVisible();
     await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
-    await expect(page.getByText('Valves locked. Check every outlet before clearing the lock.')).toBeVisible();
+    await expect(page.getByText('Watering unavailable.',{exact:true})).toBeVisible();
+    await expect(page.getByText(/watchdog|check every outlet|clear the lock/i)).toHaveCount(0);
     expect(pairingWrites).toEqual([]);
     await page.screenshot({ path: test.info().outputPath('optional-autocalibration.png'), fullPage: true });
     expect(calibrationWrites).toEqual([]);

@@ -1,3 +1,4 @@
+import { autoPairMessage } from "./autoPairMessage";
 import { countText, fixed, plural } from "./countText";
 import { DiscoveryTraces, type DiscoveryCoverage, type DiscoveryTrace } from "./DiscoveryTraces";
 import { LiveSensorTraces, type LiveWatch, type Observation } from "./LiveSensorTraces";
@@ -23,13 +24,18 @@ export type DiscoveryScope = {projectId:string; deviceId?:string|null};
 const scoped=(scope?:DiscoveryScope)=>scope?{projectId:scope.projectId,...(scope.deviceId?{deviceId:scope.deviceId}:{})}:{};
 export async function discoveryRequest(action:string,body:Record<string,unknown>={},scope?:DiscoveryScope) {
   const {data,error}=await supabase.functions.invoke<{run:DiscoveryRun|null}>("rhee-discovery",{body:{action,...body,...scoped(scope)}});
-  if(error)throw Error(await functionErrorMessage(error));
+  if(error)throw Error(autoPairMessage(await functionErrorMessage(error)));
   const run=data?.run??null;
   // A reply that does not name the system asked about is never shown under another system.
   if (run && scope) {
     if (run.projectId !== scope.projectId || (scope.deviceId && run.deviceId !== scope.deviceId)) return null;
   }
-  return run;
+  if (!run) return null;
+  return {
+    ...run, message:autoPairMessage(run.message ?? ""),
+    evidence:run.evidence && Object.fromEntries(Object.entries(run.evidence).map(([key,e])=>[key,{...e,reason:autoPairMessage(e.reason ?? "")}])),
+    unconfirmed:run.unconfirmed?.map(u=>({...u,why:autoPairMessage(u.why ?? "")})),
+  };
 }
 export async function listSetAsideReviews(project: string, device: string): Promise<{id:string;name:string}[]> {
   const {data,error} = await supabase.rpc("parked_autopair_reviews",{project,device});
@@ -65,7 +71,8 @@ export function useSystemMachineState(projectId:string,deviceId:string|null|unde
 }
 export async function autopairReadiness(scope:DiscoveryScope):Promise<Readiness|null> {
   const {data,error}=await supabase.functions.invoke<{readiness:Readiness|null}>("rhee-discovery",{body:{action:"readiness",...scoped(scope)}});
-  return error?null:data?.readiness??null;
+  const state=data?.readiness;
+  return error || !state ? null : {...state,reasons:state.reasons.map(autoPairMessage)};
 }
 /** Whether AutoPair may pulse on this machine now, re-read every 30 s. These are the reasons the
  * server refuses with, so the portal never says ready while the server would refuse. */

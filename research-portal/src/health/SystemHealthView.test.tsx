@@ -84,3 +84,13 @@ it('shows only the temperature graph and marks a restart on it', () => {
   expect(html).toContain('Restart ');
   expect(html).not.toContain('Sensors not reporting');
 });
+
+it('shows a reported valve fault on the existing controller tile and clears it after recovery',()=>{
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(at));
+  const diagnostic='valve watchdog: cron_svc unresponsive';
+  const renderFault=(locked:boolean)=>renderToStaticMarkup(<SystemHealthView snapshot={snapshot} history={[snapshot]}
+    runtimeState={{...runtime,raw_status:{valve_lock:{checked:true,locked,reason:locked?diagnostic:null}}}} error={null} onBackHome={()=>{}}/>);
+  expect(renderFault(true)).toContain(diagnostic);
+  expect(renderFault(false)).not.toContain(diagnostic);
+});

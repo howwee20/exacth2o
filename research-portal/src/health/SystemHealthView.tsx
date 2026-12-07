@@ -53,6 +53,8 @@ export function SystemHealthView({
   const runtimeAt = healthTimestampMs(runtimeState?.state_observed_at);
   const snapshotAt = healthTimestampMs(snapshot?.captured_at);
   const useRuntimeReport = runtimeAt !== null && (snapshotAt === null || runtimeAt >= snapshotAt);
+  const valveLock = healthRecord(healthRecord(useRuntimeReport ? runtimeState?.raw_status : snapshot?.raw_status).valve_lock);
+  const valveIssue = valveLock.locked === true ? healthString(valveLock.reason) ?? "Valves locked" : null;
   const recordedAt = useRuntimeReport ? runtimeState?.state_observed_at : snapshot?.captured_at;
   const connection = controllerPresence({stateFreshUntil:runtimeState?.state_fresh_until,
     stateObservedAt:recordedAt,
@@ -134,7 +136,7 @@ export function SystemHealthView({
 
       <div className="sh-stats">
         <Stat label={runtimeFresh ? "Controller" : "Last uptime"} value={currentUptime == null ? "Not synced" : runtimeFresh ? `Up ${upText}` : upText}
-          note={restartOutageStatus.badge} tone={restartOutageStatus.badgeTone} />
+          note={valveIssue ?? restartOutageStatus.badge} tone={valveIssue ? "warning" : restartOutageStatus.badgeTone} />
         <Stat label="Sensors" value={currentSensors == null || expectedSensors == null ? "Not synced" : `${currentSensors} / ${expectedSensors}`}
           note={!runtimeFresh ? stale : !sensorEvidenceKnown ? "Not synced" : staleMissing > 0 ? `${staleMissing} not reporting` : "All reporting"}
           tone={!runtimeFresh || !sensorEvidenceKnown ? "unknown" : staleMissing > 0 ? "warning" : "ok"} />

@@ -323,8 +323,7 @@ function ExperimentBuilderContent({
   const startAllowed=Boolean(autopairReady && selectedCurve && machine?.calibration && machine.singleProbe && fieldPots && occupancyKnown && !calibrationRunning && !discovery &&
     selectedNumbers.length && selectedNumbers.length===unpairedPots.size+draft.assignments.length &&
     selectedNumbers.every(n=>fieldPots.available.has(n)));
-  const holdReason=autopairReadiness?.reasons.map(reason=>reason.startsWith("Valves are locked on ")?
-    "Valves locked. Check every outlet before clearing the lock.":reason).join(" ");
+  const holdReason=autopairReadiness?.reasons.join(" ");
   const fieldSelectionBlocked = (fieldPots !== null && (unpairedPots.size > 0 || draft.assignments.some(
     assignment => !fieldPots.assignable.has(assignment.pairing_name),
   ))) || draft.assignments.some((assignment) => occupiedByName.has(assignment.pairing_name));
