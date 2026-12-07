@@ -123,3 +123,34 @@ test("a reply about another system is never shown under this one", async ({ page
   await expect(tile.getByRole('link',{name:/Autopair setup/})).toHaveCount(0);
   await expect(page.getByText('Rhee calibration')).toHaveCount(0);
 });
+
+test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",async({page})=>{
+ const file=process.env.RHEE_PROBE_FIXTURE;
+ test.skip(!file,"Private read-only Rhee snapshot required");
+ const fs=await import("node:fs/promises"), snapshot=JSON.parse(await fs.readFile(file!,"utf8"));
+ await open(page,null);
+ const config=snapshot.config;
+ await page.route("**/rest/v1/portal_access?*",r=>r.fulfill({json:[{project_id:config.project_id,role:"researcher",email:user.email,access_scope:"project"}]}));
+ await page.route("**/rest/v1/projects?*",r=>r.fulfill({json:[{id:config.project_id,name:"Rhee Lab"}]}));
+ await page.route("**/rest/v1/device_config_state?*",r=>r.fulfill({json:config}));
+ await page.route("**/rest/v1/sensor_readings?*",r=>r.fulfill({json:snapshot.readings}));
+ await page.route("**/rest/v1/rpc/machine_probe_history",r=>{
+   expect(r.request().postDataJSON()).toMatchObject({p:config.project_id,d:config.device_id});
+   return r.fulfill({json:snapshot.independent});
+ });
+ await page.goto("/portal?view=machine-traces&project="+config.project_id);
+ const counts=page.getByLabel("Probe counts",{exact:true}),table=page.getByRole("table",{name:"Probe status and latest measurements"});
+ await expect(counts.locator("strong").filter({hasText:"Known probes"})).toHaveText("100Known probes");
+ await expect(counts.locator("strong").filter({hasText:/Paired$/})).toHaveText("57Paired");
+ await expect(counts.locator("strong").filter({hasText:"Unpaired"})).toHaveText("43Unpaired");
+ await expect(table.locator("tbody tr")).toHaveCount(100);
+ await page.getByLabel("Probe status filter").selectOption("unpaired");
+ await expect(table.locator("tbody tr")).toHaveCount(43);
+ const first=snapshot.independent.find((s:{latest:unknown})=>s.latest);
+ expect(first).toBeTruthy();
+ const row=table.locator("tbody tr").filter({has:page.getByText(first.key,{exact:true})});
+ await expect(row.locator("time")).toHaveAttribute("datetime",new Date(first.latest[0]).toISOString());
+ await page.getByLabel("Measurement",{exact:true}).selectOption("raw");await expect(row).toContainText(String(first.latest[1]));
+ const output=process.env.RHEE_TRACE_SCREENSHOT;
+ if(output){await page.setViewportSize({width:1320,height:860});await page.getByLabel("Measurement",{exact:true}).selectOption("vwc");await page.screenshot({path:output});}
+});

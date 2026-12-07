@@ -1326,7 +1326,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
   if (walkerPage) return productShell(walkerPage);
   if (route.view === "machine-traces" && projectAccess) return productShell(<FeatureBoundary name="Machine probe traces">
-    <StandardProbeView key={activeProjectId+":"+activeDeviceId} name={portalSystemName(activeProjectId, portalAccess.projectName)}
+    <StandardProbeView project={activeProjectId} device={activeDeviceId} key={activeProjectId+":"+activeDeviceId} name={portalSystemName(activeProjectId, portalAccess.projectName)}
       data={data} loading={loading} error={error} studies={availableExperiments}
       config={configState?.project_id===activeProjectId && configState.device_id===activeDeviceId ? configState : null}
       onBack={() => setPortalView("home")} /></FeatureBoundary>);

@@ -64,6 +64,8 @@ export const assumptions = Object.freeze({
     "sync-owner-health (GitHub watchdog, 30 min)": 48,
     "website-analytics (admin home tile, visible)": 56,
     "interactive control/session/manual-hold calls": 40,
+    // Only Rhee currently has unpaired probes. No due probes means no invocation.
+    "machine-probe-reader (one due installation, ceiling at 2 min dispatch)": 720,
   },
 });
 

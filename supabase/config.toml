@@ -66,3 +66,7 @@ verify_jwt = false
 [functions.rhee-discovery]
 # Browser requests validate a user JWT; scheduled requests consume a private one-time run ticket.
 verify_jwt = false
+
+[functions.machine-probe-reader]
+# Only the scheduler's one-use, installation-scoped ticket can claim a read.
+verify_jwt = false

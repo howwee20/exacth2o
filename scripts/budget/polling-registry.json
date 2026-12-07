@@ -56,9 +56,9 @@
       "edge": false
     },
     "research-portal/src/WalkerObservationView.tsx": {
-      "scheduleVisiblePolling": 1,
+      "scheduleVisiblePolling": 2,
       "setInterval": 0,
-      "cadence": "walker_live_observation_status every 60 s",
+      "cadence": "Walker status every 60 s and its controller experiment catalog every 30 s while visible",
       "edge": false
     },
     "research-portal/src/WebsiteAnalyticsTile.tsx": {
@@ -168,6 +168,12 @@
       "setInterval": 0,
       "cadence": "Calibration graph every 15 s while a setup with live traces is visible.",
       "edge": true
+    },
+    "research-portal/src/product/machineProbeHistory.ts": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "Read the machine-only probe history from Postgres every 60 s while visible",
+      "edge": false
     }
   }
 }

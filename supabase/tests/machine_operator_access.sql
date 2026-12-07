@@ -1,3 +1,5 @@
+-- Always rolls back temporary role changes, including when run directly.
+begin;
 -- Run with psql in an explicit rollback-only transaction as postgres after the migration.
 -- No commands, experiments or measurements are written.
 do $$
@@ -22,3 +24,5 @@ begin
  delete from public.walker_researcher_access where user_id=u;
  if exists(select from public.portal_access where user_id=u and project_id='33333333-3333-4333-8333-333333333331') then raise exception 'researcher access survived revocation';end if;
 end $$;
+
+rollback;

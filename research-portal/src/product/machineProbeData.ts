@@ -8,7 +8,7 @@ import { prepareSeries } from "../seriesStatistics";
 import type { PortalExperiment } from "../experimentRegistry";
 import type { SensorReading } from "../types";
 
-export type ProbeRow = { paired?:boolean; key:string; seriesName:string; label:string; pot:number|null; at:string|null; value:number|null; interval:number|null; studies:string[] };
+export type ProbeRow = { raw?:number|null;curve?:string|null;outcome?:string|null;attempted?:string|null;paired?:boolean; key:string; seriesName:string; label:string; pot:number|null; at:string|null; value:number|null; interval:number|null; studies:string[] };
 export function probeStatus(row:ProbeRow,now:number,history=false) {
   if (!row.at) return "No recent reading";
   if(history) return "Historical";
@@ -39,7 +39,7 @@ export function standardProbeData(data:LoadState, config:DeviceConfigState|null,
   const lookup=new Map(pairs.map(p=>[p.name,p]));
   const rows:ProbeRow[]=series.map(s=>{
     const p=lookup.get(s.name)!; const last=s.points.at(-1);
-    return {paired:true,key:p.sensor_key,seriesName:p.name,label:p.name,pot:p.pot_number||null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:p.measurement_interval_ms,studies:studies.filter(e=>e.status!=="archived" && e.status!=="completed" && e.pairingNames.includes(p.name)).map(e=>e.name)};
+    return {raw:last?.reading?.raw_value,paired:true,key:p.sensor_key,seriesName:p.name,label:p.name,pot:p.pot_number||null,at:last?.reading?.device_recorded_at??null,value:last?.value??null,interval:p.measurement_interval_ms,studies:studies.filter(e=>e.status!=="archived" && e.status!=="completed" && e.pairingNames.includes(p.name)).map(e=>e.name)};
   });
   for(const key of extras){
     const pts=prepareSeries((other.get(key)??[]).flatMap(r=>{const value=metricValue(r),timestampMs=Date.parse(r.device_recorded_at);return value!=null&&Number.isFinite(timestampMs)?[{reading:r,timestampMs,value}]:[]}));
