@@ -233,11 +233,77 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   await page.reload();
   await page.getByLabel('Experiment name',{exact:true}).fill('Next trial');
   await page.getByRole('button',{name:/^Pot 14,/}).click();
-  await page.getByRole('button',{name:'Review Autopair'}).click();
-  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeDisabled();
+  await page.getByRole('button',{name:'View AutoPair'}).click();
+  await expect(page.getByRole('region',{name:'AutoPair live traces'})).toBeVisible();
+  await expect(page.getByText('Another AutoPair run is open.')).toBeVisible();
+  await page.getByRole('button',{name:'Back to experiment setup'}).click();
   await page.getByRole('button',{name:'Set aside review'}).click();
   await expect(page.getByRole('button',{name:'Reopen review'})).toBeVisible();
-  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeEnabled();
+  await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeEnabled();
   await expect(page.getByLabel('Experiment name',{exact:true})).toHaveValue('Next trial');
   expect(controllerWrites).toEqual([]);
+});
+
+for(const result of ['matched','held','reloaded'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
+  await open(page,'/portal?view=new-experiment');
+  const events:string[]=[];
+  let run:Record<string,unknown>|null=null,saved=false,allowResult=result!=='reloaded';
+  const pot=13,name='Pair from setup', slug='pair-from-setup';
+  const match={pot,name:free[0].name,sensorKey:'D30GQN2D:M',valveKey:'0x24:13',delta:0.64};
+  await page.route('**/functions/v1/rhee-discovery',async route=>{
+    const b=route.request().postDataJSON();
+    if(b.action==='machine')return route.fulfill({json:{machine:rheeShownMachine}});
+    if(b.action==='readiness')return route.fulfill({json:{readiness:{ready:true,reasons:[]}}});
+    if(b.action==='graph')return route.fulfill({json:{asOf:Date.now(),keys:[],samples:{},coefficients:[0,1],events:[]}});
+    if(b.action==='start'){
+      events.push('start');expect(b).toMatchObject({projectId:project,deviceId:device,setup:{name,retest:true,pots:[{pot}],existing:[]}});
+      run={id:'native-run',projectId:project,deviceId:device,owner:true,system:'Test lab',sequence:true,workerVersion:2,status:'running',phase:'baseline',pot,finished:0,message:'Reading baseline',setup:b.setup,matches:[],missing:[]};
+    }else if(b.action==='status'&&run?.status==='running'&&allowResult){
+      run={...run,status:'review',phase:'review',finished:1,matches:result==='held'?[]:[match],missing:result==='held'?[pot]:[],message:result==='held'?'No sensor rose.':'Review the results.'};
+    }else if(b.action==='apply'){events.push('apply');run={...run,status:'ready',message:'Saved pairings confirmed.'};}
+    else if(b.action==='close'){events.push('close');run=null;}
+    await route.fulfill({json:{run}});
+  });
+  await page.route('**/functions/v1/experiment-builder',async route=>{
+    const b=route.request().postDataJSON();events.push(b.action);
+    expect(b.draft.assignments.map((a:{pairing_name:string})=>a.pairing_name)).toEqual([match.name]);
+    if(b.action==='preflight')return route.fulfill({json:{draft:b.draft,plan:{change_count:0,changes:[],commands:[],pairing_count:1,requires_controller_stop:false,final_controller_state:'running'},config_hash:'checked',inventory_updated_at:new Date().toISOString()}});
+    expect(b.action).toBe('launch');saved=true;
+    await route.fulfill({json:{experiment_id:'aaaaaaaa-0000-4000-8000-000000000001',experiment_slug:slug,status:'active',command_ids:[]}});
+  });
+  await page.route('**/rest/v1/portal_experiment_catalog*',r=>r.fulfill({json:saved?[study(slug,name,'active',[free[0]])]:[]}));
+  await page.reload();await page.getByLabel('Experiment name',{exact:true}).fill(name);
+  await page.getByRole('button',{name:'Calibration',exact:true}).click();
+  await mapPot(page,pot).click();
+  await page.getByRole('button',{name:'Start AutoPair and create'}).click();
+  if(result==='reloaded'){
+    await expect(page).toHaveURL(/discovery=native-run/);await page.reload();
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toBeVisible();allowResult=true;
+  }
+  if(result==='held'){
+    await expect(page.getByText('Paused at pot 13')).toBeVisible();
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('0/1 matched');
+    expect(events).toEqual(['start']);return;
+  }
+  await expect(page).toHaveURL(/experiment=pair-from-setup/);
+  await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
+  expect(events).toEqual(['start','apply','preflight','launch','close']);
+});
+
+test('unlocking while looking at traces never arms or starts a valve',async({page})=>{
+  await open(page,'/portal?view=new-experiment');
+  let ready=false;const writes:string[]=[];
+  await page.route('**/functions/v1/rhee-discovery',async r=>{
+    const {action}=r.request().postDataJSON();
+    if(!['machine','readiness','status','record'].includes(action))writes.push(action);
+    await r.fulfill({json:action==='machine'?{machine:rheeShownMachine}:action==='readiness'?{readiness:{ready,reasons:ready?[]:['Valves are locked on Test: watchdog.']}}:{run:null}});
+  });
+  await page.clock.install();
+  await page.reload();await page.getByLabel('Experiment name',{exact:true}).fill('View live readings');
+  await mapPot(page,13).click();await page.getByRole('button',{name:'View AutoPair'}).click();
+  await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
+  await expect(page.getByRole('button',{name:'Pot 13 · M'})).toBeVisible();
+  ready=true;await page.clock.fastForward(31000);
+  await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeEnabled();
+  expect(writes).toEqual([]);
 });

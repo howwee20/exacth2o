@@ -1,5 +1,8 @@
 import { navigatePortal, usePortalQueryValue } from "./portalRoute";
 import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useAutopairReadiness, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
+import {completeMatches,readCreation,rememberCreation} from "./autoPairCreation";
+import {AutoPairSetupTraces} from "./AutoPairSetupTraces";
+import {normalizedValveKey} from "../../supabase/functions/_shared/installation-field-map.mjs";
 import { RecordedPairings } from "./autocalibrate/RecordedPairings";
 import { SavedPairingReviews } from "./autocalibrate/SavedPairingReviews";
 import { controllerLibrary } from "./benchCalibration/model";
@@ -16,7 +19,6 @@ import {
 } from "react";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   Loader2,
   Play,
@@ -92,9 +94,7 @@ type ExperimentBuilderProps = {
   systemName?: string;
   phoneAlerts?: boolean;
   recording?: { save: (draft: ExperimentDraft) => Promise<string>; autoPairHref?: string; readinessReason?: string | null };
-  /** The autocalibration of the draft's pots. It reports when its session ends and whether the test ran to the end. */
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
-  renderCalibration?: (draft: ExperimentDraft, options: { onClosed: (outcome: { status: string; completed: boolean }) => void }) => ReactNode;
   refreshInventory?: () => Promise<void>;
   onClose: () => void;
   onCreated: (slug: string) => void;
@@ -163,7 +163,6 @@ function ExperimentBuilderContent({
   refreshExperiments,
   presentation = "modal",
   systemName,
-  renderCalibration,
   recording,
   phoneAlerts,
   renderBenchCalibration,
@@ -214,7 +213,11 @@ function ExperimentBuilderContent({
   const [discoveryBusy,setDiscoveryBusy]=useState(false);
   const [retest,setRetest]=useState(false);
   const [discoveryChoice,setDiscoveryChoice]=useState("");
-  const [reviewedSetup,setReviewedSetup]=useState<string | null>(null);
+  // Only a new experiment started in this form may automatically save and open.
+  const ownStart = useRef<string|null>(null);
+  const advancing = useRef(new Set<string>());
+  const starting = useRef(false);
+  const recovered = useRef<string|null>(null);
   const requestedRun=usePortalQueryValue("discovery");
   const [potRange,setPotRange]=useState("");
   const [usingRun,setUsingRun]=useState<string|null>(null);
@@ -222,19 +225,13 @@ function ExperimentBuilderContent({
   // Each system has its own record: whether calibration is on, its valve map and its usual curve.
   const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId) && !recordingOnly);
   // Read while AutoPair is offered: Start waits until the server would accept it.
-  const autopairReadiness = useAutopairReadiness(projectId, deviceId, Boolean(deviceId) && !recordingOnly && unpairedPots.size > 0);
+  const autopairReadiness = useAutopairReadiness(projectId, deviceId, Boolean(deviceId) && !recordingOnly && !editing && (unpairedPots.size > 0 || draft.assignments.length > 0));
   const autopairReady = autopairReadiness?.ready === true;
   const scope = useMemo<DiscoveryScope>(()=>({projectId,deviceId}),[projectId,deviceId]);
   const usualCurve=(machine?.defaultCurve??"").toLowerCase();
   const selectedCurve = draft.bench_calibration_name
     ? installedCurves.find(name => name === draft.bench_calibration_name) ?? ""
     : discoveryChoice || installedCurves.find(name => name.toLowerCase() === usualCurve) || installedCurves[0] || "";
-  const setupSignature = JSON.stringify([projectId, deviceId, draft.name, draft.mode, selectedCurve, retest, pendingGroups, groupByPot, groups, draft.assignments]);
-  const discoveryReview = reviewedSetup === setupSignature;
-  // "Autocalibrate these pots first": ticked, the button runs the valve test for the chosen pots before anything is
-  // created. `calibratedPots` remembers which selection was tested, so changing the pots asks for a new test.
-  const [autocalibrate, setAutocalibrate] = useState(false);
-  const [calibratedPots, setCalibratedPots] = useState<string | null>(null);
   const [attemptedReview, setAttemptedReview] = useState(false);
   // Which pots are in use is read again when this screen opens, and again after the server refuses a pot.
   const [occupancyChecked, setOccupancyChecked] = useState(!refreshExperiments);
@@ -315,7 +312,17 @@ function ExperimentBuilderContent({
     },4000);
     return ()=>{mounted=false;window.clearTimeout(timer)};
   },[discovery,usingRun,discoveryBusy,requestedRun,scope]);
-  const testCount = unpairedPots.size + (retest ? draft.assignments.length : 0);
+  const testPaired = retest || unpairedPots.size === 0;
+  const selectedProbes=draft.assignments.flatMap(a=>{
+    const p=pairingByName.get(a.pairing_name), pot=fieldPots?.potNumbers.get(a.pairing_name);
+    return p&&pot?[{pot,key:p.sensor_key}]:[];
+  });
+  const selectedNumbers=[...unpairedPots,...selectedProbes.map(p=>p.pot)];
+  const startAllowed=Boolean(autopairReady && machine?.singleProbe && fieldPots && occupancyKnown && !calibrationRunning && !discovery &&
+    selectedNumbers.length && selectedNumbers.length===unpairedPots.size+draft.assignments.length &&
+    selectedNumbers.every(n=>fieldPots.available.has(n)));
+  const holdReason=autopairReadiness?.reasons.map(reason=>reason.startsWith("Valves are locked on ")?
+    "Valves locked. Check every outlet before clearing the lock.":reason).join(" ");
   const fieldSelectionBlocked = (fieldPots !== null && (unpairedPots.size > 0 || draft.assignments.some(
     assignment => !fieldPots.assignable.has(assignment.pairing_name),
   ))) || draft.assignments.some((assignment) => occupiedByName.has(assignment.pairing_name));
@@ -341,13 +348,6 @@ function ExperimentBuilderContent({
   const noValves = "No valves on this system";
   const modeLabel = [...modeOptions, observationOption].find(([mode]) => mode === draft.mode)?.[1] ?? "Control";
   const confirming = Boolean(controlPlan);
-  const potsKey = JSON.stringify([...selectedNames].sort().map(name => {
-    const pairing = pairingByName.get(name);
-    return [name, pairing?.sensor_key, pairing?.valve_key];
-  }));
-  const calibrated = calibratedPots !== null && calibratedPots === potsKey;
-  const calibrateFirst = Boolean(renderCalibration) && autocalibrate && !calibrated;
-
   /** "Pots 15–20, 41" for pots the inventory knows; their names as written otherwise. */
   const potsLabel = (names: readonly string[]) => {
     const numbers = names.map((name) => fieldPots?.potNumbers.get(name) ?? pairingByName.get(name)?.pot_number);
@@ -428,7 +428,7 @@ function ExperimentBuilderContent({
     const pairing=fieldPots?.available.get(pot);
     if(pairing){togglePairing(pairing);return;}
     if(pairing!==null)return;
-    clearReview();setReviewedSetup(null);
+    clearReview();
     setPendingGroups(current=>{
       const next={...current};
       if(next[pot]===activeGroup.id)delete next[pot];else next[pot]=activeGroup.id;
@@ -613,6 +613,10 @@ function ExperimentBuilderContent({
         experimentId: experiment?.databaseId,
         expectedRevisionId: experiment?.currentRevisionId,
       });
+      if(usingRun&&deviceId){
+        const intent=readCreation(projectId,deviceId,usingRun);
+        if(intent)rememberCreation(projectId,deviceId,usingRun,{...intent,phase:"created",slug:result.experiment_slug});
+      }
       setCreatedSlug(result.experiment_slug);
       setLaunchStatus(result.status);
       const alertEditor = alerts.current;
@@ -626,7 +630,10 @@ function ExperimentBuilderContent({
         }
       }
       setStep("complete");
-      if(usingRun)await discoveryRequest("close",{id:usingRun},scope).catch(()=>{});
+      if(usingRun){
+        await discoveryRequest("close",{id:usingRun},scope).catch(()=>{});
+        if(deviceId)rememberCreation(projectId,deviceId,usingRun,null);
+      }
       onCreated(result.experiment_slug);
     } catch (nextError) {
       if (nextError instanceof ExperimentRequestError && nextError.savedExperimentSlug) {
@@ -648,7 +655,8 @@ function ExperimentBuilderContent({
   };
 
   const discoveryAction=async(action:string,extra:Record<string,unknown>={})=>{
-    if(discoveryBusy)return;
+    if(discoveryBusy || (action==="start" && (!startAllowed || starting.current)))return;
+    if(action==="start")starting.current=true;
     setDiscoveryBusy(true);setError(null);
     try {
       if(action==="start"){
@@ -659,16 +667,17 @@ function ExperimentBuilderContent({
         };
         const unpaired=[...unpairedPots].map(pot=>choice(pot,pendingGroups[pot]));
         const paired=draft.assignments.map(a=>choice(fieldPots!.potNumbers.get(a.pairing_name)!,groupByPot[a.pairing_name]));
-        const testing=retest?[...unpaired,...paired]:unpaired;
-        const pots=testing.sort((a,b)=>a.pot-b.pot), existing=retest?[]:paired;
-        const started=await discoveryRequest("start",{version:2,setup:{name:draft.name.trim(),mode:draft.mode,curve:selectedCurve,pots,existing,...(retest?{retest:true}:{})}},scope);
-        setDiscovery(started);if(started)openRun(started.id);
-        setReviewedSetup(null);
+        const testing=testPaired?[...unpaired,...paired]:unpaired;
+        const pots=testing.sort((a,b)=>a.pot-b.pot), existing=testPaired?[]:paired;
+        const started=await discoveryRequest("start",{version:2,setup:{name:draft.name.trim(),mode:draft.mode,curve:selectedCurve,pots,existing,...(testPaired?{retest:true}:{})}},scope);
+        if(!started?.id || !started.owner)throw Error("The controller did not confirm this run.");
+        rememberCreation(projectId,deviceId!,started.id,{draft,alerts:alerts.current?.snapshot(),phase:"pairing"});
+        ownStart.current=started.id;setDiscovery(started);openRun(started.id);
       }else if(discovery) {
         const next=await discoveryRequest(action,{id:discovery.id,...extra},scope);setDiscovery(next);
       }
     }catch(e){setError(e instanceof Error?e.message:"Could not update Autopair.");}
-    finally{setDiscoveryBusy(false);}
+    finally{if(action==="start")starting.current=false;setDiscoveryBusy(false);}
   };
   const restoreSetup=async()=>{
     if(!discovery || !fieldPots || discoveryBusy)return;
@@ -689,7 +698,7 @@ function ExperimentBuilderContent({
       await discoveryRequest("close",{id:discovery.id},scope);
       setDiscovery(null);openRun(null);setPendingGroups(pending);setGroupByPot(assigned);setGroups(restored);setActiveGroupId(restored[0].id);
       setDraft(d=>({...d,name:saved.name,mode:saved.mode,assignments,bench_calibration_name:saved.curve}));setDiscoveryChoice(saved.curve);
-      setBenchOpened(saved.mode==="calibration");setReviewedSetup(null);clearReview();setError(null);
+      setBenchOpened(saved.mode==="calibration");clearReview();setError(null);
     }catch(e){setError(e instanceof Error?e.message:"Could not restore setup.")}finally{setDiscoveryBusy(false)}
   };
   const addPotRange=()=>{
@@ -705,23 +714,24 @@ function ExperimentBuilderContent({
     const blocked=[...requested].filter(n=>!fieldPots.available.has(n));
     if(blocked.length){setError(`Unavailable pots: ${blocked.join(', ')}. Edit the range to continue.`);return;}
     for(const n of requested){const pair=fieldPots.available.get(n);if((pair?groupByPot[pair.name]:pendingGroups[n])!==activeGroup.id)togglePhysicalPot(n);}
-    setPotRange("");setError(null);setReviewedSetup(null);clearReview();
+    setPotRange("");setError(null);clearReview();
   };
   // Opens the experiment form with the matched pots. False while the pot list is still catching up with the controller.
   const useMatches=()=>{
-    if(!discovery||!fieldPots)return false;
+    if(!discovery||!fieldPots||discovery.status!=="ready"||!completeMatches(discovery))return false;
     const choices=[...discovery.setup.pots,...(discovery.setup.existing??[])];
+    const sourceDraft=(discovery.id===recovered.current && deviceId?readCreation(projectId,deviceId,discovery.id)?.draft:null)??draft;
     const assignments:ExperimentDraftAssignment[]=[];
     for(const c of choices){
       const pairing=fieldPots.available.get(c.pot);
       const match=discovery.matches.find(m=>m.pot===c.pot);
-      if(!pairing || (match && (pairing.name!==match.name || pairing.sensor_key!==match.sensorKey)))return false;
-      assignments.push(assignmentInGroup(assignmentForMode(pairing,discovery.setup.mode),{id:c.group,name:c.group,target:c.target,tone:0},discovery.setup.mode,1));
+      if(!pairing || (match && (pairing.name!==match.name || pairing.sensor_key!==match.sensorKey || normalizedValveKey(pairing.valve_key)!==normalizedValveKey(match.valveKey))))return false;
+      assignments.push(sourceDraft.assignments.find(a=>a.pairing_name===pairing.name) ?? assignmentInGroup(assignmentForMode(pairing,discovery.setup.mode),{id:c.group,name:c.group,target:c.target,tone:0},discovery.setup.mode,1));
     }
     const grouped=groupsFromAssignments(assignments);
     setGroups(grouped.groups);setGroupByPot(grouped.groupByPot);setActiveGroupId(grouped.groups[0].id);setPendingGroups({});
     setDraft(current=>({...current,name:discovery.setup.name,mode:discovery.setup.mode,bench_calibration_name:discovery.setup.curve,assignments}));
-    setAutocalibrate(false);setBenchOpened(discovery.setup.mode==="calibration");setUsingRun(discovery.id);setError(null);
+    setBenchOpened(discovery.setup.mode==="calibration");setUsingRun(discovery.id);setStep("setup");setError(null);
     return true;
   };
   const useMatchesRef=useRef(useMatches);
@@ -737,6 +747,48 @@ function ExperimentBuilderContent({
       }
     }catch(e){setError(e instanceof Error?e.message:"Could not load the saved pairings.")}finally{setDiscoveryBusy(false)}
   };
+  // Reloading the initiating tab reconnects to the run. No reload can send a new pulse.
+  useEffect(()=>{
+    if(!deviceId||!discovery?.owner||discovery.id!==requestedRun||ownStart.current||recovered.current===discovery.id)return;
+    const saved=readCreation(projectId,deviceId,discovery.id);
+    if(!saved)return;
+    recovered.current=discovery.id;
+    if(saved.phase==="created"&&saved.slug){onCreated(saved.slug);return;}
+    if(saved.phase==="creating"){setError("Creation was submitted. Check the experiment list before trying again.");return;}
+    setDraft(saved.draft);
+    if(saved.alerts)alerts.current?.restore(saved.alerts);
+    if(saved.phase==="applying")advancing.current.add(discovery.id+":apply");
+    ownStart.current=discovery.id;
+  },[discovery,requestedRun,projectId,deviceId,onCreated]);
+  // A hold, an old record, a partial match or a different operator never advances the experiment.
+  const advance = useRef<()=>void>(()=>{});
+  advance.current=()=>{
+    if(!occupancyKnown||!fieldPots||!discovery || requestedRun!==discovery.id || discovery.id!==ownStart.current || !discovery.owner ||
+       discoveryBusy || busy || error || step==="complete" || !completeMatches(discovery))return;
+    const once=(phase:string,fn:()=>Promise<void>)=>{
+      const key=discovery.id+":"+phase;
+      if(advancing.current.has(key))return;
+      advancing.current.add(key);
+      const saved=deviceId?readCreation(projectId,deviceId,discovery.id):null;
+      if(saved&&deviceId&&(phase==="apply"||phase==="create"))rememberCreation(projectId,deviceId,discovery.id,{...saved,phase:phase==="apply"?"applying":"creating"});
+      void fn();
+    };
+    if(discovery.status==="review")once("apply",()=>discoveryAction("apply"));
+    if(discovery.status!=="ready")return;
+    if(!usingRun)once("matches",continueWithMatches);
+    else if(!controlPlan)once("preflight",reviewExperiment);
+    else once("create",startExperiment);
+  };
+  useEffect(()=>{advance.current();},[discovery,requestedRun,discoveryBusy,busy,error,usingRun,controlPlan,step,occupancyKnown,fieldPots]);
+  const enterAutoPair=()=>{
+    const invalid=alerts.current?.validate();
+    if(invalid){setError(invalid);return;}
+    setError(null);setStep("calibrate");
+    if(startAllowed)void discoveryAction("start");
+  };
+  const finishing=Boolean(discovery&&usingRun===discovery.id&&ownStart.current===usingRun&&!error&&step!=="complete");
+  const showingRun=Boolean(discovery&&requestedRun===discovery.id&&(!usingRun||finishing));
+  const showSetup=!savedRecord&&!showingRun&&step==="setup";
   return (
     <div
       className={presentation === "inline"
@@ -748,7 +800,8 @@ function ExperimentBuilderContent({
         className={`experiment-builder is-simple ${presentation === "inline" ? "is-inline" : ""}`}
         role={presentation === "inline" ? "region" : "dialog"}
         aria-modal={presentation === "modal" ? "true" : undefined}
-        aria-labelledby="experiment-builder-title"
+        aria-label={showingRun || step==="calibrate" ? "Experiment AutoPair" : undefined}
+        aria-labelledby={showingRun || step==="calibrate" ? undefined : "experiment-builder-title"}
         ref={dialogRef}
         onKeyDown={(event) => {
           if (presentation !== "modal") return;
@@ -762,7 +815,7 @@ function ExperimentBuilderContent({
           else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
         }}
       >
-        {savedRecord || (discovery && requestedRun === discovery.id && !usingRun) ? null : <header className="experiment-builder-header">
+        {savedRecord || showingRun || step==="calibrate" ? null : <header className="experiment-builder-header">
           <div>
             <h2 id="experiment-builder-title">
               {discovery && requestedRun===discovery.id && !usingRun ? discovery.setup.name : editing ? `Edit ${experiment?.name ?? "experiment"}` : template ? "Duplicate experiment" : "New experiment"}
@@ -775,8 +828,8 @@ function ExperimentBuilderContent({
         </header>}
 
         {savedRecord ? <div className="experiment-builder-review"><DiscoveryRecord run={savedRecord} onClose={()=>openRun(null)} /></div>
-        : discovery&&requestedRun===discovery.id&&!usingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={()=>void continueWithMatches()} />{error&&<p role="alert">{error}</p>}</div> : step === "setup" ? (
-          <>
+        : discovery&&showingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy||finishing} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={discovery.id===ownStart.current&&!error?undefined:()=>void continueWithMatches()} />{finishing&&<p role="status">Opening experiment…</p>}{error&&<p role="alert">{error}</p>}</div> : null}
+        {step!=="complete" && <div hidden={!showSetup}>
             <div className="experiment-builder-review">
               <fieldset className="experiment-builder-editable" disabled={busy || confirming}>
                 {template ? <p className="settings-muted">Copied from {template.name} · choose pots</p> : null}
@@ -1012,10 +1065,7 @@ function ExperimentBuilderContent({
                 {recording?.autoPairHref && recording.readinessReason && <p role="status" className="settings-muted">{recording.readinessReason}</p>}
                 {!recordingOnly && !editing && deviceId && fieldMap && <SavedPairingReviews project={projectId} device={deviceId} run={discovery}
                   refresh={async () => setDiscovery(await discoveryRequest("status",{},scope))} open={openRun} />}
-                {renderCalibration && !unpairedPots.size && machine?.calibration !== false && !editing ? <label className="xb-check xb-autocal">
-                  <input type="checkbox" checked={autocalibrate || calibrated} disabled={calibrated} onChange={(event) => setAutocalibrate(event.target.checked)} />
-                  {calibrated ? "Autopair complete" : "Autopair these pots first"}
-                </label> : null}
+
               </fieldset>
               {error ? <p className="experiment-builder-error" role="alert">{error}</p> : null}
               {heldSelection.length && !error ? <p className="experiment-builder-error" role="alert">{heldSelection.map((assignment) =>
@@ -1029,13 +1079,10 @@ function ExperimentBuilderContent({
               ) : null}
             </div>
 
-            {unpairedPots.size>0 ? <footer className="experiment-builder-actions">
-              {machine && !machine.singleProbe && <p role="status">{machine.label} needs a probe reader before AutoPair can start.</p>}
-              {!discovery && <p role="status" className={autopairReady ? "xb-ready" : undefined}>{autopairReadiness == null ? "Checking the controller…" : autopairReady ? "Controller ready" : autopairReadiness.reasons.join(" ")}</p>}
-              {discoveryReview && <p>{testCount} {testCount===1?"outlet":"outlets"} · {machine?.pulseSeconds??7} s each, one at a time · baseline first</p>}
-              {!discovery && (!draft.name.trim() || !selectedCurve) && <p>Name and soil curve needed</p>}
-              {discovery && <p>Autopair setup open on {discovery.system??machine?.label??"this system"} · <button type="button" className="xb-link" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button></p>}
-              <button type="button" className="is-primary" disabled={discoveryBusy || !draft.name.trim() || !selectedCurve || (discoveryReview && (!!discovery || calibrationRunning || machine?.singleProbe === false || !autopairReady))} onClick={()=>discoveryReview?void discoveryAction("start"):setReviewedSetup(setupSignature)}>{discoveryBusy?"Starting…":discoveryReview?"Start Autopair":"Review Autopair"}</button>
+            {!controlPlan && !editing && !recordingOnly && machine?.calibration && !usingRun && selectedNumbers.length>0 ? <footer className="experiment-builder-actions">
+              {machine.pulseSeconds>0 && <p>{potRanges(selectedNumbers)} · {machine.pulseSeconds} s per tested outlet · {selectedCurve || "Choose a soil curve"}</p>}
+              {!unpairedPots.size && <button type="button" className="is-secondary" disabled={busy||fieldSelectionBlocked||!draft.name.trim()} onClick={()=>void reviewExperiment()}>Create experiment</button>}
+              <button type="button" className="is-primary" disabled={busy || discoveryBusy || !draft.name.trim() || !selectedCurve} onClick={enterAutoPair}>{startAllowed?"Start AutoPair and create":"View AutoPair"}</button>
             </footer> : controlPlan ? (
               <footer className="experiment-builder-actions is-confirming">
                 <div className="xb-confirm" ref={confirmRef} tabIndex={-1} role="group" aria-label={editing ? "Ready to save" : "Ready to start"}>
@@ -1099,28 +1146,25 @@ function ExperimentBuilderContent({
                 <button
                   type="button"
                   className="is-primary"
-                  onClick={() => { if (calibrateFirst) { setError(null); setStep("calibrate"); } else void reviewExperiment(); }}
+                  onClick={() => void reviewExperiment()}
                   disabled={busy || fieldSelectionBlocked || calibrationRunning || !draft.name.trim() || !draft.assignments.length}
                 >
                   {busy ? <Loader2 className="chart-loading-spinner" size={16} /> : null}
-                  {calibrateFirst ? (editing ? "Autopair, then save" : "Autopair, then create") : editing ? "Save changes" : "Create experiment"}
+                  {editing ? "Save changes" : "Create experiment"}
                 </button>
               </footer>
             )}
-          </>
-        ) : null}
-
-        {step === "calibrate" && renderCalibration ? <>
-          <div className="experiment-builder-calibration">{renderCalibration(draft, { onClosed: ({ completed }) => {
-            if (completed) setCalibratedPots(potsKey);
-            setStep("setup");
-          } })}</div>
-          <footer className="experiment-builder-actions">
-            <button type="button" className="is-secondary" onClick={() => setStep("setup")}>
-              <ArrowLeft size={16} /> Back to experiment setup
-            </button>
-          </footer>
-        </> : null}
+          </div>}
+        {step==="calibrate" && !showingRun && !usingRun && !savedRecord && deviceId && <div className="experiment-builder-review">
+          <AutoPairSetupTraces project={projectId} device={deviceId} name={draft.name} pots={selectedNumbers} paired={selectedProbes}
+            status={error || (discoveryBusy?"Starting AutoPair…":holdReason || (discovery?"Another AutoPair run is open.":!machine?.singleProbe?"Probe reader unavailable.":autopairReadiness==null?"Checking controller…":startAllowed?"Ready to start.":"Selected outlets unavailable."))}>
+            <footer className="experiment-builder-actions">
+              <button type="button" className="is-secondary" disabled={discoveryBusy} onClick={()=>{setError(null);setStep("setup")}}>Back to experiment setup</button>
+              {discovery?<button type="button" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button>:
+                <button type="button" className="is-primary" disabled={!startAllowed||discoveryBusy} onClick={enterAutoPair}>Start AutoPair and create</button>}
+            </footer>
+          </AutoPairSetupTraces>
+        </div>}
 
         {step === "complete" ? (
           <div className="experiment-builder-complete">

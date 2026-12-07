@@ -61,6 +61,7 @@ async function fetchTelemetryPage(projectId: string, deviceId: string, request: 
   const rows: TelemetryRow[] = [];
   for (const row of (result.data ?? []) as Array<Record<string, unknown>>) {
     const id = Number(row.id);
+    if(row.calibrated_value == null || row.calibrated_value === "")continue;
     const vwc = Number(row.calibrated_value);
     if (typeof row.sensor_key !== "string" || !Number.isFinite(id) || typeof row.device_recorded_at !== "string") continue;
     rows.push({ id, sensorKey: row.sensor_key, recordedAt: row.device_recorded_at, receivedAt: String(row.server_received_at ?? row.device_recorded_at), vwc });

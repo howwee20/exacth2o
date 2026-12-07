@@ -22,6 +22,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.addInitScript(({ token, user }) => {
       localStorage.setItem('sb-zmhdclcjrkntrpynozvo-auth-token', JSON.stringify({ access_token: token, refresh_token: 'test-refresh', token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user }));
     }, { token, user: account });
+    const pairingWrites:string[]=[];
     const preferenceWrites: Array<{selected_channel: string; selected_event_types: string[]}> = [];
     let showPotAlert = false;
     let savedAlerts: Record<string,unknown> | undefined;
@@ -126,8 +127,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
       } else if (url.pathname === '/functions/v1/rhee-discovery') {
         const body = route.request().postDataJSON();
         const rhee = body.projectId === mainProject;
+        if(body.action==='start')pairingWrites.push(body.action);
         data = body.action === 'machine' ? { machine: rhee ? rheeShownMachine : null }
-          : body.action === 'readiness' ? { readiness: { ready: true, reasons: [] } } : { run: null };
+          : body.action === 'readiness' ? { readiness: { ready: false, reasons: ['Valves are locked on Rhee: watchdog. Check every outlet, then clear the lock.'] } } : { run: null };
       } else if (url.pathname === '/functions/v1/experiment-builder') {
         const body = route.request().postDataJSON();
         builderRequests.push(body);
@@ -273,7 +275,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await physicalMap.getByRole('button', { name: /^Pot 1,/ }).click();
     const selected1 = selected.getByRole('button', { name: 'Remove Pot 1, Control', exact: true });
     await expect(selected1).toContainText('Autopair needed');
-    await expect(page.getByRole('button', { name: 'Review Autopair', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'View AutoPair', exact: true })).toBeVisible();
     await selected1.click();
     await physical16.click();
     await expect(availableCount).toBeVisible();
@@ -297,18 +299,18 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await physical16.click();
     await expect(selected.getByRole('button', { name: 'Remove Pot 16, Drought', exact: true })).toContainText('Drought');
     await expect(selected.getByRole('button', { name: 'Remove Pot 86, Control', exact: true })).toContainText('Control');
-    await page.getByRole('checkbox', { name: 'Autopair these pots first', exact: true }).check();
-    await page.getByRole('button', { name: 'Autopair, then create', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Autopair', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Autopair 2 pots?', exact: true })).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Choose pots', exact: true })).toHaveCount(0);
-    await expect(page.getByRole('list', { name: 'Autopair steps' })).toBeHidden();
+    await page.getByRole('button', { name: 'View AutoPair' }).click();
+    await expect(page.getByRole('region', { name: 'AutoPair live traces' })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Sensor chart' })).toBeVisible();
+    await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
+    await expect(page.getByText('Valves locked. Check every outlet before clearing the lock.')).toBeVisible();
+    expect(pairingWrites).toEqual([]);
     await page.screenshot({ path: test.info().outputPath('optional-autocalibration.png'), fullPage: true });
     expect(calibrationWrites).toEqual([]);
     await page.getByRole('button', { name: 'Back to experiment setup' }).click();
     await expect(page.getByLabel('Experiment name', { exact: true })).toHaveValue('Draft with optional calibration');
     await expect(page.getByText('2 selected · 81 available')).toBeVisible();
-    await expect(page.getByRole('checkbox', { name: 'Autopair these pots first', exact: true })).toBeChecked();
+    await expect(page.getByRole('button', { name: 'View AutoPair' })).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('new-experiment-desktop.png'), fullPage: true });
     await page.getByRole('link', { name: /Home/ }).click();
 
@@ -469,7 +471,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect.poll(() => assignmentCommands.map(c => c.command_type)).toEqual(['update_system_state','create_calibration','apply_calibration','update_system_state']);
     expect(assignmentCommands[2].payload.pairing_names).toEqual(['Zone1-Pot1','Zone1-Pot2']);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.getByRole('checkbox', { name: 'Autopair these pots first', exact: true }).scrollIntoViewIfNeeded();
+    await page.getByRole('button', {name:'Create experiment',exact:true}).scrollIntoViewIfNeeded();
     await page.screenshot({ path: test.info().outputPath('new-experiment-mobile.png'), fullPage: true });
     // Create checks the setup and asks for confirmation on the same screen; nothing is created until it is given.
     await page.getByRole('button', { name: 'Create experiment', exact: true }).click();

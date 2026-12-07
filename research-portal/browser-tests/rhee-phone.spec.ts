@@ -61,7 +61,7 @@ test('Rhee phone shows two studies and groups an unpaired range', async ({ page 
   for(let n=1;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await page.getByRole('radio',{name:'Drought',exact:true}).check();for(let n=7;n<=12;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
   await expect(page.getByText('6 pots',{exact:true})).toHaveCount(2);
-  await page.getByRole('button',{name:'Review Autopair'}).click();expect(writes).toEqual([]);await page.getByRole('button',{name:'Start Autopair'}).click();
+  expect(writes).toEqual([]);await page.getByRole('button',{name:'Start AutoPair and create'}).click();
   await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
   await page.reload();await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);

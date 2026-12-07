@@ -93,7 +93,6 @@ import { clearWalkerTraceCache } from "./walkerTraceCache";
 const loadSettingsPanel = () => import("./settings/PortalSettingsPanel").then((module) => ({ default: module.PortalSettingsPanel }));
 const PortalSettingsPanel = lazyFeature(loadSettingsPanel);
 const AutocalibratePage = lazyFeature(() => import("./autocalibrate/AutocalibratePage").then((module) => ({ default: module.AutocalibratePage })));
-const AutocalibrateWorkspace = lazyFeature(() => import("./autocalibrate/AutocalibrateWorkspace").then((module) => ({ default: module.AutocalibrateWorkspace })));
 const ArchiveExperimentDialog = lazyFeature(() => import("./product/ArchiveExperimentDialog").then((module) => ({ default: module.ArchiveExperimentDialog })));
 const WateringReviewDialog = lazyFeature(() => import("./product/WateringReviewDialog").then((module) => ({ default: module.WateringReviewDialog })));
 const BenchCalibration = lazyFeature(() => import("./benchCalibration/BenchCalibration").then(module => ({default: module.BenchCalibration})));
@@ -902,23 +901,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         controllerState={freshControllerState(runtimeState, activeDeviceId)}
         queue={isAdmin && editingExperiment && !newExperimentPage ? (plan,hash) => queueSettingsPlan(plan,hash) : queueSettingsPlan} commandBusy={controlBusy} commandError={controlError}
         progress={trackedCommand ? trackedCommandProgress(trackedCommand, !controllerOffline) : null}
-      /></FeatureBoundary>}
-      renderCalibration={(draft, { onClosed }) => <FeatureBoundary name="Autopair"><AutocalibrateWorkspace
-        direct
-        onClosed={onClosed}
-        projectId={activeProjectId}
-        deviceId={activeDeviceId || null}
-        operator={portalAccess?.email ?? null}
-        portalRole={portalAccess?.role ?? "viewer"}
-        scope="experiment"
-        experiment={{ id: !newExperimentPage && editingExperiment ? editingExperiment.id : "new-experiment", name: draft.name || "New experiment", shortDescription: draft.description, mode: draft.mode, groupNames: [], pairingNames: draft.assignments.map(assignment => assignment.pairing_name) }}
-        experiments={availableExperiments}
-        pairings={visiblePairings}
-        configHash={configState?.config_hash?.trim() || null}
-        controllerState={runtimeStateIsFresh(runtimeState) ? runtimeState?.controller_state ?? null : null}
-        controllerOnline={presence?.status === "online"}
-        controlBusy={controlBusy}
-        onQueueSettingsPlan={queueSettingsPlan}
       /></FeatureBoundary>}
       onClose={() => {
         setExperimentBuilderOpen(false);

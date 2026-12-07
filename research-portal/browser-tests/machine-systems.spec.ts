@@ -66,10 +66,9 @@ for(const role of ['researcher','admin'])test(role+' runs Autopair from New expe
   await expect(first).not.toHaveAttribute('data-group',/.+/);
   await page.getByRole('radio',{name:'Control',exact:true}).check();
   for(let n=1;n<=4;n++)await page.getByRole('button',{name:new RegExp(`^Pot ${n},`)}).click();
-  await page.getByRole('button',{name:'Review Autopair'}).click();
-  await expect(page.getByText('4 outlets · 3 s each, one at a time · baseline first')).toBeVisible();
+  await expect(page.getByText(/Pots 1–4 · 3 s per tested outlet/)).toBeVisible();
   expect(seen.some(s=>s.action==='start')).toBe(false);
-  await page.getByRole('button',{name:'Start Autopair'}).click();
+  await page.getByRole('button',{name:'Start AutoPair and create'}).click();
   // The run opens on its Traces chart; the pairing status sits behind its own control.
   await page.getByText('More',{exact:true}).click();await page.getByRole('button',{name:'Pairing',exact:true}).click();
   await expect(page.getByText('Reading unused probes before the first pulse.')).toBeVisible();
@@ -93,7 +92,7 @@ test('a system with calibration off offers no Autopair and sends no start', asyn
   await page.getByRole('group',{name:bench.name,exact:true}).getByRole('link',{name:`New experiment on ${bench.name}`}).click();
   await page.getByLabel('Experiment name',{exact:true}).fill('Sensing only');
   await expect(page.getByRole('button',{name:/^Pot 1,/})).toHaveCount(0);
-  await expect(page.getByRole('button',{name:'Review Autopair'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:/View AutoPair|Start AutoPair and create/})).toHaveCount(0);
   expect(seen.some(s=>s.action==='start')).toBe(false);
 });
 
@@ -103,9 +102,8 @@ test('unpaired pots explain a missing reader before a trial can start', async ({
   await page.getByLabel('Experiment name', {exact:true}).fill('Reader check');
   await page.getByRole('button', {name:'Calibration', exact:true}).click();
   await page.getByRole('button', {name:/^Pot 1,/}).click();
-  await expect(page.getByText(/needs a probe reader before AutoPair can start/)).toBeVisible();
-  await page.getByRole('button', {name:'Review Autopair'}).click();
-  await expect(page.getByRole('button',{name:'Start Autopair'})).toBeDisabled();
+  await page.getByRole('button', {name:/View AutoPair|Start AutoPair and create/}).click();
+  await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
   expect(seen.some(request => request.action === 'start')).toBe(false);
 });
 

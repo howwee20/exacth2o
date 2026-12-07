@@ -14,7 +14,10 @@ import "./moisture.css";
 
 type Rule = { min: number; max: number; enabled: boolean; version: string };
 type Settings = { rule: Rule | null; following: boolean };
+export type AlertDraft = {enabled:boolean;following:boolean;bounds:{min:string;max:string}|null};
 export type AlertEditor = {
+  snapshot:()=>AlertDraft;
+  restore:(draft:AlertDraft)=>void;
   validate: () => string | null;
   save: (id: string) => Promise<void>;
 };
@@ -123,7 +126,9 @@ export const MoistureAlerts = forwardRef<AlertEditor, Props>(
       setSaved(result);
       setFeedback("Alert settings saved.");
     }
-    useImperativeHandle(ref, () => ({ validate, save }));
+    useImperativeHandle(ref, () => ({ validate, save, snapshot:()=>({enabled,following,bounds}),restore:d=>{
+      setEnabled(d.enabled);setFollowing(d.following);setBounds(d.bounds);
+    } }));
     const setupToggle = (
       <button type="button" className="xb-link" aria-expanded={setup} onClick={() => setSetup((v) => !v)}>
         {setup ? "Hide phone setup" : "Phone setup"}
