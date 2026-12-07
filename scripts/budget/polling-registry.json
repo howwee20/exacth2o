@@ -103,6 +103,12 @@
       "cadence": "15 s outbox check; requests only while unsent notes exist (backoff to 5 min)",
       "edge": false
     },
+    "research-portal/src/walker/WalkerExperimentPage.tsx": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "Watering status and acknowledged targets every 10 s while a Walker study is visible, database only.",
+      "edge": false
+    },
     "research-portal/src/walker/WalkerExperimentView.tsx": {
       "scheduleVisiblePolling": 2,
       "setInterval": 0,
