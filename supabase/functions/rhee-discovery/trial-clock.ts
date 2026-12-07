@@ -1,8 +1,9 @@
 // Capture readings before the command is issued. Once the controller reports the
 // real opening, retain only separate acquisitions started after that opening.
 import type {Sample} from "./model.ts";
-export const RECHECK_MS = 60_000;
-export const DEFAULT_PULSE_SECONDS = 7;
+import {autoPairPolicy} from "../_shared/two-sweep.mjs";
+export const RECHECK_MS = autoPairPolicy.waitAfterCloseMs;
+export const DEFAULT_PULSE_SECONDS = autoPairPolicy.pulseSeconds;
 export type OpeningWatch = {
   command: string; cursor: number; samples: Record<string, (Sample & {asked:number;c:number})[]>;
   localId?:string; due?: number; closedAt?: number; initialized?: boolean; nextPass?:number;

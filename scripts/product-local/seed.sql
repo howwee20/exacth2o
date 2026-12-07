@@ -30,7 +30,7 @@ on conflict (id) do nothing;
 insert into public.machine_installations
   (project_id, device_id, label, calibration_enabled, single_probe_pattern, pulse_seconds,
    single_pulse_seconds, protected_pots, reader_secret, hold_secret, default_curve)
-values ('22222222-2222-4222-8222-222222222222'::uuid, '3100e37ee3205651fe3dd86dafd4dc0c', 'Rhee', true, '^[A-Z]$', 3, 10,
+values ('22222222-2222-4222-8222-222222222222'::uuid, '3100e37ee3205651fe3dd86dafd4dc0c', 'Rhee', true, null, 7, 7,
         array(select generate_series(65, 76)), 'MATT_OWNER_HEALTH', 'EXACTH2O_MANUAL_HOLD_SECRET', 'matts greenhouse pots')
 on conflict (project_id, device_id) do nothing;
 

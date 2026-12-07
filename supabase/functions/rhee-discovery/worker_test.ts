@@ -64,7 +64,7 @@ function reset(pots: number[], probes = keys) {
   sweepMock=undefined;
   others = [];
   // Rhee is an ordinary machine record; there is no copy of it in code.
-  machineRows = [{ ...rheeRecord, pulse_seconds: 10 }];
+  machineRows = [{ ...rheeRecord, pulse_seconds: 10, single_pulse_seconds:10 }]; // previously started fixtures
   accessRows = null;
   second = false;
   piCalls.length = 0;
@@ -862,8 +862,8 @@ Deno.test("a missing field probe, stale capture, or wrong outlet receipt stops t
   }
 });
 // ---------------------------------------------------------------- more than one machine
-const rheeRecord = { ...RHEE, label: "Rhee", calibration_enabled: true, single_probe_pattern: "^[A-Z]$", pulse_seconds: 3, single_pulse_seconds: 10, protected_pots: Array.from({ length: 12 }, (_, i) => i + 65), reader_base_url: "https://pi.test/owner-health", reader_secret: "OWNER_HEALTH", hold_secret: "EXACTH2O_MANUAL_HOLD_SECRET", default_curve: "matts greenhouse pots" };
-const benchRecord = () => ({ ...BENCH, label: "4 Pot Testbed", calibration_enabled: true, disabled_reason: null, single_probe_pattern: null, pulse_seconds: 3, single_pulse_seconds: 5, protected_pots: [], reader_base_url: "https://pi2.test/owner-health", reader_secret: "TESTBED_OWNER_HEALTH", hold_secret: null, default_curve: null });
+const rheeRecord = { ...RHEE, label: "Rhee", calibration_enabled: true, single_probe_pattern: null, pulse_seconds: 7, single_pulse_seconds: 7, protected_pots: Array.from({ length: 12 }, (_, i) => i + 65), reader_base_url: "https://pi.test/owner-health", reader_secret: "OWNER_HEALTH", hold_secret: "EXACTH2O_MANUAL_HOLD_SECRET", default_curve: "matts greenhouse pots" };
+const benchRecord = () => ({ ...BENCH, label: "4 Pot Testbed", calibration_enabled: true, disabled_reason: null, single_probe_pattern: null, pulse_seconds: 7, single_pulse_seconds: 7, protected_pots: [], reader_base_url: "https://pi2.test/owner-health", reader_secret: "TESTBED_OWNER_HEALTH", hold_secret: null, default_curve: null });
 const benchSetup = (pots: number[]) => ({ name: "bench", mode: "calibration", curve: "curve", pots: pots.map((pot) => ({ pot, group: "g", target: null })) });
 const basic = (user: string, pass: string) => "Basic " + btoa(user + ":" + pass);
 function twoMachines() {
@@ -884,13 +884,13 @@ Deno.test("a second machine runs its own Autopair: own reader, own valve map, ow
   check(!started.error && bench, "the second machine starts while Rhee has a run open: " + started.error);
   check(bench.project_id === BENCH.project_id && bench.device_id === BENCH.device_id, "the run belongs to the machine that was named");
   check(bench.progress.probes.map((p: any) => p.key).join() === benchKeys.join(), "its probes are its own controller's sensors, none of Rhee's");
-  check(started.run.system === "4 Pot Testbed" && started.run.pulse.single === 5, "the phone is told which system and its pulse lengths");
+  check(started.run.system === "4 Pot Testbed" && started.run.pulse.single === 7 && bench.progress.rule===2 && bench.progress.readerProtocol===1, "the phone is told which system and its pulse lengths");
 
   await until(() => bench.progress.phase === "pulse", 40, bench);
-  check(piCalls.length >= 12 && piCalls.every((c) => c.host === "pi2.test" && c.auth === basic("bench", "bench-pass") && benchKeys.includes(c.key)), "every read went to the second machine's reader with its own credentials");
+  check(piCalls.length === 8 && piCalls.every((c) => c.host === "pi2.test" && c.auth === basic("bench", "bench-pass") && benchKeys.includes(c.key)), "every read went to the second machine's reader with its own credentials");
   await tick(bench);
   check(bench.progress.phase === "receipt" && rpcBodies.length === 1 && rpcBodies[0].run_id === bench.id && rpcBodies[0].expected_valve === "0x20:1", "the pulse is asked for this machine's own valve route: " + JSON.stringify(rpcBodies));
-  confirmTimed(3);
+  confirmTimed(7);
   await tick(bench);
   level["Q1:2"] += 40;
   skew += 61000;
@@ -906,7 +906,7 @@ Deno.test("a second machine runs its own Autopair: own reader, own valve map, ow
   check(crossed.error === "This run has ended." && run.status === "running" && JSON.stringify(run) === rheeBefore, "Rhee's run cannot be stopped as if it were the testbed's");
 });
 
-Deno.test("a single-pot test uses the machine's own address rule and pulse length", options, async () => {
+Deno.test("a single-pot test accepts lower and uppercase addresses and uses seven seconds on both machines", options, async () => {
   twoMachines();
   others = [{ id: "33333333-3333-4333-8333-333333333333", ...BENCH, owner_id: "owner", status: "review", worker_version: 2, revision: 0, dispatch_token: null, lease_until: null, updated_at: new Date().toISOString(), setup: benchSetup([1]),
     progress: { evidence: {}, phase: "review", potIndex: 0, pass: 0, cursor: 0, probes: [], candidates: [], baseline: {}, after: {}, matches: [], missing: [1], coefficients: curve, message: "", command: "", pulseAt: 0 } }];
@@ -915,13 +915,13 @@ Deno.test("a single-pot test uses the machine's own address rule and pulse lengt
   check(!started.error && bench.status === "running", "single-pot test starts: " + started.error);
   check(rpcBodies.at(-1).eligible_probes.map((p: any) => p.key).join() === benchKeys.join(), "a machine without the uppercase rule follows its own numbered addresses");
   const seen = (await act({ action: "status", id: bench.id, projectId: BENCH.project_id, detail: true })).run;
-  check(seen.trace.single === true && seen.trace.seconds === 5, "the trace records this machine's 5-second test, not Rhee's 10");
-  // Rhee keeps its uppercase rule.
+  check(seen.trace.single === true && seen.trace.seconds === 7, "the trace records the shared seven-second test");
+  // Lowercase probes are eligible on either machine.
   Object.assign(run, { status: "review" });
   Object.assign(run.progress, { phase: "review", missing: [1] });
   inventoryKeys = [...keys, "B1:a", "B1:b"];
   await act({ action: "single", pot: 1 });
-  check(rpcBodies.at(-1).run_id === RUN && rpcBodies.at(-1).eligible_probes.map((p: any) => p.key).join() === keys.join(), "Rhee still follows uppercase addresses only: " + JSON.stringify(rpcBodies.at(-1)));
+  check(rpcBodies.at(-1).run_id === RUN && rpcBodies.at(-1).eligible_probes.map((p: any) => p.key).join() === inventoryKeys.join(), "lowercase and uppercase probes are eligible: " + JSON.stringify(rpcBodies.at(-1)));
 });
 
 Deno.test("a machine with calibration off says why and cannot start, read a probe or pulse", options, async () => {
@@ -1040,7 +1040,7 @@ Deno.test("Rhee's saved record reproduces its map and protections", options, asy
   const shown = (await act({ action: "machine" })).machine;
   check(shown.label === "Rhee" && shown.calibration && shown.map.length === 100, "Rhee is the default system with its 100-pot map");
   check(shown.map[64].status === "protected" && shown.map[62].status === "unresolved" && shown.map[0].relayAddress === 36 && shown.map[0].channel === 1, "Pan's pots stay protected and pot 63 unresolved");
-  check(shown.pulseSeconds === 3 && shown.singlePulseSeconds === 10 && shown.defaultCurve === "matts greenhouse pots", "Rhee's pulse lengths and curve are unchanged");
+  check(shown.pulseSeconds === 7 && shown.singlePulseSeconds === 7 && shown.defaultCurve === "matts greenhouse pots", "Rhee's pulse lengths and curve are unchanged");
 });
 
 // ---- Saved Autopair runs: a finished run reopens as a record and nothing can change it ----
@@ -1248,7 +1248,7 @@ Deno.test("a fully confirmed retest is ready with no controller change", options
 });
 
 Deno.test("a paired pot still needs the retest choice before it can be watered", options, async () => {
-  reset([1]);
+  reset([1]);machineRows=[rheeRecord];
   run.status = "closed";
   pairingRows = [pair("Zone1-Pot01", "B1:A", 1)];
   const setup = { name: "x", mode: "calibration", curve: "curve", pots: [{ pot: 1, group: "g", target: null }] };
@@ -1271,7 +1271,7 @@ async function wholeRun(p: Plant) {
   benchKeys = list;
   benchOutlets = p.pots;
   for (const k of list) asked[k] = 0;
-  machineRows = [rheeRecord, { ...benchRecord(), pulse_seconds: p.pulseSeconds??10, single_pulse_seconds:p.pulseSeconds??10 }];
+  machineRows = [rheeRecord, { ...benchRecord(), pulse_seconds: p.pulseSeconds??7, single_pulse_seconds:p.pulseSeconds??7 }];
   const wet: Record<string, number> = {}; // when water reached each sensor
   const begun = Date.now();
   online = () => !p.offline?.(Date.now() - begun);
@@ -1300,7 +1300,7 @@ async function wholeRun(p: Plant) {
       if (target.progress.phase === "receipt" && commands.at(-1)!.status === "queued") {
         const reached = p.wrong && pot in p.wrong ? p.wrong[pot] : truth(pot);
         if (reached) wet[reached] = Date.now();
-        confirmTimed(p.pulseSeconds??10);
+        confirmTimed(p.pulseSeconds??7);
         Object.assign(commands.at(-1)!, { completed_at: new Date().toISOString() });
         skew += p.gap?.(pot) ?? 0;
       }
@@ -1314,7 +1314,7 @@ async function wholeRun(p: Plant) {
   return { target, drive, call, truth, list };
 }
 
-Deno.test("every run size matches each pot to its own sensor with one 10-second pulse per pot", options, async () => {
+Deno.test("every run size matches each pot to its own sensor with one seven-second pulse per pot", options, async () => {
   for (const plant of [{ pots: 1, sensors: 1 }, { pots: 4, sensors: 12 }, { pots: 10, sensors: 85 }, { pots: 24, sensors: 120 }]) {
     const w = await wholeRun(plant), out = await w.drive();
     check(out.status === "review" && out.right === plant.pots && !out.wrongMatches && out.pulses === plant.pots, plant.pots + " pots: " + JSON.stringify(out));
@@ -1329,7 +1329,7 @@ Deno.test("the same run gives the same matches every time", options, async () =>
   }
   check(seen.size === 1 && [...seen][0].split(",").length === 6, "identical results");
 });
-Deno.test("slow soil, missed reads, a short controller outage and a worker gap do not end a run", options, async () => {
+Deno.test("slow soil and short outages can recover, but a missing measurement holds the run", options, async () => {
   for (const extra of [
     { tauMs: 900000 },
     { bad: (_: string, n: number) => n > 1 && n % 13 === 0 },
@@ -1337,7 +1337,8 @@ Deno.test("slow soil, missed reads, a short controller outage and a worker gap d
     { gap: (pot: number) => pot === 3 ? 240000 : 0 },
   ] as Partial<Plant>[]) {
     const w = await wholeRun({ pots: 6, sensors: 85, ...extra }), out = await w.drive();
-    check(out.status === "review" && out.right === 6 && out.pulses === 6, JSON.stringify(out));
+    if(extra.bad)check(out.status==="review" && out.right<6 && !out.wrongMatches && /Missing reading/.test(out.message),JSON.stringify(out));
+    else check(out.status === "review" && out.right === 6 && out.pulses === 6, JSON.stringify(out));
   }
 });
 Deno.test("a long controller outage pauses the run without opening another valve", options, async () => {
@@ -1354,7 +1355,7 @@ Deno.test("a pot whose water reaches no sensor, another pot's sensor, or two sen
 });
 Deno.test("a sensor that drops out stops the run before water; the operator can continue without it", options, async () => {
   const w = await wholeRun({ pots: 4, sensors: 40, bad: (k, n) => k === "Q1:3" && n > 1 }), first = await w.drive();
-  check(first.status === "review" && first.pulses === 0 && /Q1:3 stopped giving readings/.test(first.message), JSON.stringify(first));
+  check(first.status === "review" && first.pulses === 0 && /Missing reading from Q1:3/.test(first.message), JSON.stringify(first));
   const status = await w.call({ action: "status" });
   check(status.run.coverage.short.join() === "Q1:3", "the screen is told which sensor");
   check((await w.call({ action: "leave_out", id: w.target.id, keys: ["Q1:9"] })).error, "a working sensor cannot be left out");
@@ -1495,4 +1496,54 @@ Deno.test("local sweeps run the two-pass rule, remove the matched key and hold o
     check(passes.length===6&&passes.slice(4).every(p=>!p.keys.includes(keys[0])),"two pre sweeps, four post sweeps, never read assigned probe again")}
   else check(commands.length===(fault==="unavailable"||fault==="baseline missing"?0:1)&&run.progress.matches.length===0,"hold without repulse: "+fault);
  }
+});
+
+Deno.test("both reader protocols score blinded addresses from two baselines and two confirmations identically",options,async()=>{
+  const original=[...curve];
+  const scenarios=["threshold","below","double","different","missing","early","retest","wrong-pair"];
+  const seed=crypto.getRandomValues(new Uint32Array(1))[0];
+  console.log("Blinded fleet test seed",seed);
+  try {
+    curve.splice(0,curve.length,0,0.001);
+    for(const [n,scenario] of scenarios.entries())for(const transport of [1,2]){
+      twoMachines();run.status="closed";
+      const pot=1+(seed+n)%4;
+      benchKeys=["LAB:a","LAB:A","LAB:0","LAB:x"];
+      const winner=benchKeys[(seed+n)%benchKeys.length],other=benchKeys[(benchKeys.indexOf(winner)+1)%4];
+      const retest=scenario==="retest"||scenario==="wrong-pair";
+      if(retest)benchPairings=[{name:"Bench pot "+pot,Sensor:{boardSerialId:"LAB",address:scenario==="retest"?winner.split(":")[1]:other.split(":")[1]},Valve:{relayAddress:"0x20",address:String(pot)}}];
+      Object.assign(machineRows[1],{label:"Lab "+seed,autopair_reader_version:transport});
+      const call=async(body:any)=>await act({...body,projectId:BENCH.project_id});
+      const {autoPairPolicy:policy}=await call({action:"machine"});
+      check(policy.pulseSeconds===7&&policy.waitAfterCloseMs===60000&&policy.minRiseVwcPoints===.30&&policy.baselineSweeps===2&&policy.confirmationSweeps===2,"public policy");
+      const started=await call({action:"start",version:2,setup:{...benchSetup([pot]),retest}});
+      const t=others[0];check(started.run?.id===t?.id&&t.progress.rule===2&&t.progress.readerProtocol===transport,"one matcher independent of label and protocol");
+      const raw=(key:string)=>{
+        const g=t.progress;
+        if(g.phase==="baseline")return g.pass===0?19900:20100;
+        if(g.phase==="observe" && Date.now()>=(g.openingWatch?.due??Infinity)){
+          const up=scenario==="double"?(key===winner||key===other):scenario==="different"?key===(g.pass===0?winner:other):key===winner;
+          return 20000+(up?(scenario==="below"?299:300):0);
+        }
+        return 20000;
+      };
+      const bad=()=>t.progress.phase==="observe"&&Date.now()>=(t.progress.openingWatch?.due??Infinity);
+      const missing=(k:string)=>scenario==="missing"&&bad()&&k===other;
+      const at=()=>scenario==="early"&&bad()?t.progress.openingWatch.due-1:Date.now();
+      reader=k=>{skew+=2;return missing(k)?json({error:"The probe returned no valid reading."},503):json({sensorKey:k,rawValue:raw(k),capturedAt:new Date(at()).toISOString()})};
+      const jobs=new Map();
+      sweepMock=({id,keys:ks,existing})=>{
+        if(existing)return json(jobs.get(id));
+        const start=Date.now();skew+=2;
+        jobs.set(id,{id,keys:ks,start,end:Date.now(),missing:ks.filter(missing),rows:ks.filter((k:string)=>!missing(k)).map((k:string)=>({key:k,began:start,c:at(),raw:raw(k)}))});
+        return json({id,keys:ks,start,end:null,missing:[],rows:[]});
+      };
+      await until(()=>t.progress.phase==="receipt",70,t);check(commands.length===1,"one pulse requested");
+      confirmTimed(7);await tick(t);const due=t.progress.openingWatch.due;
+      check(due-Date.parse(commands[0].result.pulses[0].closedAt)===60000,"wait from confirmed closure");
+      await until(()=>t.status==="review",80,t);
+      check((scenario==="threshold"||scenario==="retest") ? t.progress.matches.length===1&&t.progress.matches[0].sensorKey===winner : t.progress.matches.length===0&&t.progress.missing.includes(pot),scenario+" protocol "+transport+" "+t.progress.message);
+      check(commands.length===1, "no re-pulse");
+    }
+  }finally{curve.splice(0,curve.length,...original);}
 });

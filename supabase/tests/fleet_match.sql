@@ -32,17 +32,23 @@ begin
     (project_id, device_id, label, reference, calibration_enabled, pulse_seconds, single_pulse_seconds, default_curve,
      protected_pots, output_limit, reports_address, reader_secret)
   values
-    (base_project, 'fleet-test-' || base_project, 'Fleet A reference', true, true, 10, 10, 'curve', '{65,66}', null, false, 'MATT_OWNER_HEALTH'),
+    (base_project, 'fleet-test-' || base_project, 'Fleet A reference', true, true, 7, 7, 'curve', '{65,66}', null, false, 'MATT_OWNER_HEALTH'),
     -- Per-machine settings differ here and must not count.
-    (same_project, 'fleet-test-' || same_project, 'Fleet B same', false, false, 10, 10, 'curve', '{}', 4, true, null),
-    (drift_project, 'fleet-test-' || drift_project, 'Fleet C drift', false, true, 3, 10, 'other curve', '{}', null, false, null),
-    (silent_project, 'fleet-test-' || silent_project, 'Fleet D silent', false, true, 10, 10, 'curve', '{}', null, false, null);
+    (same_project, 'fleet-test-' || same_project, 'Fleet B same', false, false, 7, 7, 'curve', '{}', 4, true, null),
+    (drift_project, 'fleet-test-' || drift_project, 'Fleet C drift', false, true, 7, 7, 'other curve', '{}', null, false, null),
+    (silent_project, 'fleet-test-' || silent_project, 'Fleet D silent', false, true, 7, 7, 'curve', '{}', null, false, null);
   insert into public.device_control_executor_status
     (project_id, device_id, executor_version, dry_run, sync_ready, local_api_reachable)
   values
     (base_project, 'fleet-test-' || base_project, 'exacth2o-control-executor/0.5.0+r1', false, true, true),
     (same_project, 'fleet-test-' || same_project, 'exacth2o-control-executor/0.5.0+r1', false, true, true),
     (drift_project, 'fleet-test-' || drift_project, 'exacth2o-control-executor/0.5.0+r0', false, true, true);
+
+  begin
+    update public.machine_installations set pulse_seconds=3 where project_id=drift_project;
+    raise exception 'A per-machine AutoPair pulse override was accepted';
+  exception when check_violation then null;
+  end;
 
   -- Only one reference may exist.
   begin
@@ -81,7 +87,7 @@ begin
   if (select f.label from public.fleet_status() f limit 1) <> 'Fleet A reference' then raise exception 'Reference is not listed first'; end if;
   if (select f.differences from public.fleet_status() f where f.label = 'Fleet A reference') <> '{}'::text[]
      or (select f.differences from public.fleet_status() f where f.label = 'Fleet B same') <> '{}'::text[]
-     or (select f.differences from public.fleet_status() f where f.label = 'Fleet C drift') <> array['pulse_seconds', 'default_curve', 'release']
+     or (select f.differences from public.fleet_status() f where f.label = 'Fleet C drift') <> array['default_curve', 'release']
      or (select f.differences from public.fleet_status() f where f.label = 'Fleet D silent') <> array['release'] then
     raise exception 'Fleet differences are wrong: %', (select jsonb_agg(f) from public.fleet_status() f where f.label like 'Fleet %');
   end if;

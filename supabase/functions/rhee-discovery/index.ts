@@ -38,7 +38,7 @@ import {
 } from "./model.ts";
 import { appendCapture, openingSamples, sinceRecheck, latestThree, RECHECK_MS, type OpeningWatch } from "./trial-clock.ts";
 import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
-import {twoSweep} from "../_shared/two-sweep.mjs";
+import {autoPairPolicy,twoSweep} from "../_shared/two-sweep.mjs";
 type Phase =
   | "baseline"
   | "pulse"
@@ -79,7 +79,7 @@ type FieldPlan = {
   field: { pot: number; key: string; before: number; after: number }[];
 };
 type Progress = {
-  rule?:2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
+  rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // One pot at a time: the next valve opens only after this pot has a clear match.
   sequence?: boolean;
   installNext?: boolean; // the controller takes 19 pairings at a time
@@ -246,7 +246,7 @@ const postPasses = (g: Progress) => g.rule===2 ? 2 : g.series ? 3 : g.singlePot 
 function covered(g: Progress, post = 0): Coverage {
   const out = new Set(g.leftOut?.map((p) => p.key));
   return coverage(
-    g.rule===2 ? g.candidates : g.probes.map((p) => p.key).filter((key) => !out.has(key)),
+    (g.rule===2 ? g.candidates : g.probes.map((p) => p.key)).filter((key) => !out.has(key)),
     g.baseline,
     g.after,
     g.reads,
@@ -368,7 +368,7 @@ const visible = (
           pass: r.progress.pass + 1,
           done: r.progress.cursor,
           total: r.progress.candidates.length
-            ? (r.progress.pass < (r.progress.phase === "observe" ? postPasses(r.progress) : 3)
+            ? (r.progress.pass < (r.progress.phase === "observe" ? postPasses(r.progress) : r.progress.rule===2?2:3)
               ? r.progress.candidates.length
               : r.progress.fill?.length ?? 0)
             : r.progress.probes.length,
@@ -771,45 +771,80 @@ function resetScans(g: Progress) {
   g.tries = 0;
   delete g.fill;
 }
-// Read one whole eligible fleet locally. Polling this receipt cannot start a second
-// acquisition; if the Pi loses an acknowledged job the pot holds.
+// A point reader collects the same full passes as the Pi batch endpoint. Keep the
+// cursor between worker leases. Never turn a stale sample, missing key or read error into a zero.
+async function readPointPass(r:Run,i:Inventory,keys:string[],points:Record<string,Sample[]>,base:boolean) {
+  const g=r.progress, start=Date.now(), due=g.openingWatch?.due;
+  if(!base && (due===undefined || start<due))throw Error("Confirmation sweep started before the one-minute recheck.");
+  let saved=start;
+  while(g.cursor<keys.length && Date.now()-start<READ_BUDGET_MS){
+    const key=keys[g.cursor],probe=g.probes.find(p=>p.key===key)!;
+    const asked=Date.now(),value=await rawProbe(probe,i.machine),now=Date.now();
+    const raw="raw" in value?value.raw:NaN,c="capturedAt" in value?value.capturedAt:undefined,v=vwc(g,raw);
+    if(!Number.isFinite(raw)||raw<=0||!Number.isFinite(v)||c===undefined||!Number.isFinite(c)||
+       c<asked-1000||c>now+1000||c<=(points[key]?.at(-1)?.c??0)||(!base&&c<due!)){
+      const reason="fault" in value?value.fault:"Missing, stale or invalid reading.";
+      remember(g,key,"fault" in value?value.state:("silent" in value?"silent":"invalid"),reason);
+      note(r,key,reason);
+    }else{
+      (points[key]??=[]).push({v,raw,c,t:now});remember(g,key,"ok");
+    }
+    g.cursor++;g.readMs=Math.round(g.readMs?g.readMs*.8+(now-asked)*.2:now-asked);
+    g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
+    if(now-saved>10_000){if(!await checkpoint(r))return false;saved=now;}
+  }
+  if(g.cursor<keys.length)return false;
+  const missing=keys.filter(key=>points[key]?.length!==g.pass+1);
+  if(missing.length){
+    if(!base)g.archive=liveTrace(r,i.machine)!;
+    throw Error("Missing reading from "+missing.join(", ")+". Held pot "+r.setup.pots[g.potIndex].pot+".");
+  }
+  return true;
+}
+// Both readers collect two complete fleet sweeps and use one decision function.
+// Polling a pending Pi job uses its receipt and never creates another acquisition.
 async function strictScan(r:Run,i:Inventory) {
   const g=r.progress, base=g.phase==="baseline", pot=r.setup.pots[g.potIndex].pot;
   const reader=i.machine.reader;if(!reader)throw noReader(i.machine);
   const assigned=new Set(g.matches.map(p=>p.sensorKey));
-  const eligible=unpairedProbes(i).filter(p=>!assigned.has(p.key));
+  const eligible=runProbes(r.setup,i,g).filter(p=>!assigned.has(p.key));
   const keys=eligible.map(p=>p.key).sort();
   if(!keys.length||keys.length!==g.probes.filter(p=>!assigned.has(p.key)).length||
      eligible.some(p=>!g.probes.some(old=>old.id===p.id&&old.key===p.key)))throw Error("Eligible probes changed. Review the fleet.");
   g.candidates=keys;
   const points=base?g.baseline:g.after;
   if(g.pass<2){
-    const existing=!!g.localSweep, id=g.localSweep??crypto.randomUUID();
-    const call=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
-      headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
-      body:JSON.stringify({id,keys,existing}),signal:AbortSignal.timeout(12000)});
-    if(!call.ok)throw Error("Local fleet reader unavailable ("+call.status+").");
-    const job=await call.json();
-    if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
-    g.localSweep=id;g.cursor=job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
-    if(job.end===null)return;
-    const due=g.openingWatch?.due;
-    if(!Number.isFinite(job.start)||!Number.isFinite(job.end)||job.end<job.start||job.end>Date.now()+1000||(!base&&(due===undefined||job.start<due)))throw Error("Invalid sweep time.");
-    const values=new Map<string,Sample>();
-    for(const row of job.rows){
-      const v=vwc(g,row.raw);
-      if(!keys.includes(row.key)||values.has(row.key)||!Number.isFinite(row.raw)||row.raw<=0||!Number.isFinite(v)||
-        !Number.isFinite(row.began)||!Number.isFinite(row.c)||row.began<job.start||row.c<row.began||row.c>job.end||
-        row.began<=(points[row.key]?.at(-1)?.c??0))throw Error("Invalid or repeated sensor acquisition.");
-      values.set(row.key,{v,raw:row.raw,c:row.c,t:row.c});
+    if(g.readerProtocol===1){
+      if(!await readPointPass(r,i,keys,points,base))return;
+    }else{
+      const existing=!!g.localSweep, id=g.localSweep??crypto.randomUUID();
+      const call=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
+        headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
+        body:JSON.stringify({id,keys,existing}),signal:AbortSignal.timeout(12000)});
+      if(!call.ok)throw Error("Local fleet reader unavailable ("+call.status+").");
+      const job=await call.json();
+      if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
+      g.localSweep=id;g.cursor=job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
+      if(job.end===null)return;
+      const due=g.openingWatch?.due;
+      if(!Number.isFinite(job.start)||!Number.isFinite(job.end)||job.end<job.start||job.end>Date.now()+1000||(!base&&(due===undefined||job.start<due)))throw Error("Invalid sweep time.");
+      const values=new Map<string,Sample>();
+      for(const row of job.rows){
+        const v=vwc(g,row.raw);
+        if(!keys.includes(row.key)||values.has(row.key)||!Number.isFinite(row.raw)||row.raw<=0||!Number.isFinite(v)||
+          !Number.isFinite(row.began)||!Number.isFinite(row.c)||row.began<job.start||row.c<row.began||row.c>job.end||
+          row.began<=(points[row.key]?.at(-1)?.c??0))throw Error("Invalid or repeated sensor acquisition.");
+        values.set(row.key,{v,raw:row.raw,c:row.c,t:row.c});
+      }
+      for(const [key,v] of values){(points[key]??=[]).push(v);remember(g,key,"ok")}
+      delete g.localSweep;
+      if(job.missing.length||values.size!==keys.length){
+        for(const key of keys)if(!values.has(key))remember(g,key,"silent");
+        if(!base)g.archive=liveTrace(r,i.machine)!;
+        throw Error("Missing reading. Held pot "+pot+".");
+      }
     }
-    for(const [key,v] of values){(points[key]??=[]).push(v);remember(g,key,"ok")}
-    delete g.localSweep;g.cursor=0;g.pass++;
-    if(job.missing.length||values.size!==keys.length){
-      for(const key of keys)if(!values.has(key))remember(g,key,"silent");
-      if(!base)g.archive=liveTrace(r,i.machine)!;
-      throw Error("Missing reading. Held pot "+pot+".");
-    }
+    g.cursor=0;g.pass++;
     if(g.pass<2)return;
   }
   if(base){
@@ -817,7 +852,7 @@ async function strictScan(r:Run,i:Inventory) {
     g.phase="pulse";g.command=crypto.randomUUID();g.openingWatch={command:g.command,cursor:0,samples:{}};g.message="Baseline ready for pot "+pot;return;
   }
   const judge=twoSweep(keys,g.baseline,g.after,g.openedAt??NaN,g.openingWatch?.due??NaN);
-  const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:deltas.every(d=>d>=.30-1e-9)})).sort((a,b)=>b.delta-a.delta);
+  const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:deltas.every(d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9)})).sort((a,b)=>b.delta-a.delta);
   const best=rises.find(x=>x.key===judge.winner)??null;
   finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,judge.reason);
 }
@@ -1419,12 +1454,12 @@ async function copyScheduled(r: Run, w: Watch) {
 }
 // One bounded, serialized read per probe per visit. This only observes; the timed
 // valve closes independently, including if this worker dies while reading.
-async function captureOpening(g: Progress, i: Inventory, stop=false) {
-  const w=g.openingWatch;
+async function captureOpening(r: Run, i: Inventory, stop=false) {
+  const g=r.progress,w=g.openingWatch;
   if (!w || w.command !== g.command || !g.candidates.length) return;
-  if(g.rule===2){
+  if(g.rule===2 && g.readerProtocol!==1){
     const reader=i.machine.reader;if(!reader)throw noReader(i.machine);
-    const keys=[...g.candidates].sort(), eligible=new Map(unpairedProbes(i).map(p=>[p.key,p.id]));
+    const keys=[...g.candidates].sort(), eligible=new Map(runProbes(r.setup,i,g).map(p=>[p.key,p.id]));
     if(keys.some(k=>eligible.get(k)!==g.probes.find(p=>p.key===k)?.id))throw Error("Opening-watch inventory changed.");
     if(stop&&!w.localId)return;
     const existing=!!w.localId,id=w.localId??crypto.randomUUID();
@@ -1440,7 +1475,8 @@ async function captureOpening(g: Progress, i: Inventory, stop=false) {
     if(stop||job.end!==null)delete w.localId;
     return;
   }
-  const began=Date.now(), allowed=new Map(probes(i).map(p=>[p.key,p.id]));
+  if(stop)return;
+  const began=Date.now(), allowed=new Map(runProbes(r.setup,i,g).map(p=>[p.key,p.id]));
   for(let n=0;n<g.candidates.length && Date.now()-began<6000;n++) {
     const asked=Date.now();
     if(w.due && asked>=w.due) break;
@@ -1467,7 +1503,7 @@ async function pulse(r: Run, i: Inventory) {
   if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
     throw Error("The outlet is outside the current continuation step.");
   }
-  const free = g.rule===2 || g.series || g.singlePot ? unpairedProbes(i) : runProbes(r.setup, i, g);
+  const free = !g.rule && (g.series || g.singlePot) ? unpairedProbes(i) : runProbes(r.setup, i, g);
   if (g.probes.some(probe => !free.some(current => current.key === probe.key && current.id === probe.id))) {
     throw Error("Available probes changed. Refresh the baseline before continuing.");
   }
@@ -1512,7 +1548,7 @@ async function pulse(r: Run, i: Inventory) {
   );
   if (hold.length) throw Error("Manual watering is in progress.");
   const now = Date.now();
-  const armed = g.timing ? captureOpening(g,i).catch(() => {}) : Promise.resolve();
+  const armed = g.timing ? captureOpening(r,i).catch(() => {}) : Promise.resolve();
   const queued = await db.rpc("pulse_rhee_discovery", {
     run_id: r.id,
     expected_revision: r.revision,
@@ -1811,15 +1847,15 @@ async function step(r: Run, action: string) {
   else if (g.phase === "pulse") await pulse(r, i);
   else if (g.phase === "receipt") {
     await receipt(r, m);
-    if (g.timing && r.status === "running" && (g.phase as Phase) !== "review") await captureOpening(g,i);
+    if (g.timing && r.status === "running" && (g.phase as Phase) !== "review") await captureOpening(r,i);
   }
   else if (g.phase === "observe" && g.timing) {
     const w=g.openingWatch;
     if (!w?.due || w.command!==g.command || !g.openedAt) throw Error("Cannot verify the pulse observation window.");
     if (Date.now()-w.due > observeMs(g)) throw Error("The observation window expired. This outlet will not be pulsed again automatically.");
-    if(Date.now()<w.due) { await captureOpening(g,i); return; }
+    if(Date.now()<w.due) { await captureOpening(r,i); return; }
     if(w.nextPass && Date.now()<w.nextPass) return;
-    if(!w.initialized) { if(g.rule===2)await captureOpening(g,i,true); g.after=g.rule===2?{}:openingSamples(w,g.openedAt); w.initialized=true; if(g.rule!==2)w.samples={}; }
+    if(!w.initialized) { if(g.rule===2)await captureOpening(r,i,true); g.after=g.rule===2?{}:openingSamples(w,g.openedAt); w.initialized=true; if(g.rule!==2)w.samples={}; }
     const pass=g.pass;
     await scan(r,i);
     if(g.rule!==2 && g.phase==="observe" && g.pass!==pass) w.nextPass=Date.now()+RECHECK_MS;
@@ -1949,7 +1985,7 @@ Deno.serve(async (req) => {
       }, 409);
     }
     const m = await machineFor(project, device);
-    if (action === "machine") return reply({ machine: shownMachine(m) });
+    if (action === "machine") return reply({ machine: shownMachine(m), autoPairPolicy });
     if (action === "readiness") return reply({ readiness: await readinessFor(m) });
     let r = await current(m);
     if (action === "graph") {
@@ -2029,14 +2065,14 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       const coefficients = checkSelection(i, setup);
-      const strict=m.readerProtocol===2;
-      if(strict && setup.retest)throw Error("AutoPair uses only unassigned probes.");
-      const prospective = strict?unpairedProbes(i):runProbes(setup, i);
+      if(m.pulseSeconds!==autoPairPolicy.pulseSeconds || m.singlePulseSeconds!==autoPairPolicy.pulseSeconds)
+        throw Error("AutoPair pulse settings have not synchronized.");
+      const prospective = runProbes(setup,i);
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
       }
       const progress: Progress = {
-        sequence: true, timing: 1, ...(strict?{rule:2 as const}:{}),
+        sequence: true, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
         evidence: {},
         phase: "baseline",
         potIndex: 0,
@@ -2215,11 +2251,10 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       checkSelection(i, r.setup, r.progress.matches);
-      // Which addresses a single-pot test may follow is this machine's own rule.
+      // New trials use the fleet candidate set. Old records retain their original selection logic.
       const allowed = m.singleProbePattern;
-      const eligible = unpairedProbes(i).filter((probe) =>
-        !allowed || allowed.test(probe.key.slice(probe.key.lastIndexOf(":") + 1))
-      );
+      const eligible = r.progress.rule===2 ? runProbes(r.setup,i,r.progress).filter(p=>!r!.progress.matches.some(m=>m.sensorKey===p.key))
+        : unpairedProbes(i).filter(probe=>!allowed || allowed.test(probe.key.slice(probe.key.lastIndexOf(":")+1)));
       requireData(await db.rpc("start_rhee_single_pot", {
         run_id: r.id, expected_revision: r.revision, target_pot: body.pot, eligible_probes: eligible,
       }));

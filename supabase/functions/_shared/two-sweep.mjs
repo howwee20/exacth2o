@@ -1,8 +1,9 @@
 /// <reference types="./two-sweep.d.mts" />
+export const autoPairPolicy = Object.freeze({rule:2,pulseSeconds:7,waitAfterCloseMs:60000,baselineSweeps:2,confirmationSweeps:2,minRiseVwcPoints:0.30});
 // All times are acquisition times on the same clock. An early observation is chart-only.
 export function twoSweep(keys, before, after, opened, due) {
   const risers=[[],[]], comparisons=[], missing=[];
-  const reached=d=>d>=0.30-1e-9;
+  const reached=d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9;
   if(!keys.length || new Set(keys).size!==keys.length || !Number.isFinite(opened)||!Number.isFinite(due)||due<=opened)
     return {winner:null,reason:"Invalid fleet or pulse window",missing:[...keys],risers,comparisons};
   for(const key of keys){

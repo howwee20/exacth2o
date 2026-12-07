@@ -187,7 +187,7 @@ export function DiscoveryTraces({run,busy,onSingle,onCoverage}:{run:DiscoveryRun
     {onSingle&&run.status==="review"&&!match&&!run.unconfirmed?.some(u=>u.pot===pot)&&<div className="dt-test-action">
       <button type="button" className="is-secondary" disabled={busy} onClick={()=>{
         if(confirm===pot){setConfirm(null);onSingle(pot)}else setConfirm(pot);
-      }}>{confirm===pot?`Confirm ${run.pulse?.single??10}-second pulse on pot ${pot} after baseline`:`Test pot ${pot} only · ${run.pulse?.single??10} seconds`}</button>
+      }}>{confirm===pot?`Confirm ${run.pulse?.single??7}-second pulse on pot ${pot} after baseline`:`Test pot ${pot} only · ${run.pulse?.single??7} seconds`}</button>
       {confirm===pot&&<button type="button" disabled={busy} onClick={()=>setConfirm(null)}>Cancel</button>}
     </div>}
   </div>;

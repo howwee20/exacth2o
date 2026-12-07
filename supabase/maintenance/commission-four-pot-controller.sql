@@ -1,6 +1,6 @@
 -- Run at the four-pot controller cutover, after its wiring and valve test.
 update public.machine_installations set
-  pulse_seconds = 10, single_pulse_seconds = 10, reader_secret = 'EXACTH2O_TESTBED_READER',
+  reader_secret = 'EXACTH2O_TESTBED_READER',
   reports_address = true, output_limit = 4, default_curve = coalesce(default_curve, 'matts greenhouse pots'),
   updated_at = now()
 where project_id = 'ef09cfa5-2efe-49bb-b628-3272300092f7'::uuid
