@@ -36,3 +36,27 @@ class PulseContractTests(unittest.TestCase):
                 events=[control.json.loads(p.read_text()) for p in (Path(folder)/'water-events').glob('*.json')]
                 self.assertEqual({e['action'] for e in events},{'open','close'})
                 self.assertTrue(all(e['pairing_name']=='Sensor Two' for e in events))
+
+class RelayReportingTests(unittest.TestCase):
+    def test_read_only_lock_report(self):
+        from unittest.mock import patch
+        for reply, checked, locked in [
+            ({'ok': True, 'tripped': False}, True, False),
+            ({'ok': True, 'tripped': True}, True, True),
+            ({'ok': True}, False, False),
+            ({'ok': False, 'tripped': False}, False, False),
+            ({'ok': True, 'tripped': 'false'}, False, False),
+            (None, False, False),
+        ]:
+            with self.subTest(reply=reply), patch.object(control, 'relay', return_value=reply) as relay:
+                _, lock = control.relay_health()
+                self.assertEqual((lock['checked'], lock['locked']), (checked, locked))
+                self.assertEqual(lock['reason'] is None, checked and not locked)
+                relay.assert_called_once_with({'op': 'status'})
+
+    def test_relay_unavailable_does_not_claim_unlocked(self):
+        from unittest.mock import patch
+        with patch.object(control, 'relay', side_effect=TimeoutError()):
+            _, lock = control.relay_health()
+            self.assertFalse(lock['checked'])
+            self.assertIsNotNone(lock['reason'])

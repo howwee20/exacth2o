@@ -128,6 +128,20 @@ def read(path):
         return None
 
 
+def relay_health():
+    try:
+        status = relay({'op': 'status'})
+    except (OSError, RuntimeError, ValueError):
+        status = {}
+    if not isinstance(status, dict):
+        status = {}
+    tripped = status.get('tripped')
+    checked = status.get('ok') is True and isinstance(tripped, bool)
+    return status, {'checked': checked, 'locked': checked and tripped,
+                    'reason': ('Relay lock status unavailable' if not checked else
+                               'GPIO relay watchdog tripped' if tripped else None)}
+
+
 def health():
     collector = json.loads(read(STATE / 'status.json') or '{}')
     samples = collector.get('latest', {})
@@ -146,10 +160,10 @@ def health():
         occurred = bool(int(flags, 16) & (1 << 16))
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         flags = undervoltage = occurred = None
-    status = relay({'op': 'status'})
+    status, valve_lock = relay_health()
     issues = ([] if not missing and not stale else ['Sensor readings are missing or stale'])
-    if status.get('tripped'):
-        issues.append('Relay requires reconciliation')
+    if valve_lock['reason']:
+        issues.append(valve_lock['reason'])
     if undervoltage:
         issues.append('Pi supply undervoltage')
     at = now()
@@ -163,7 +177,8 @@ def health():
             'sensors_missing': len(missing), 'sensors_stale': len(stale),
             'missing_sensors': missing, 'stale_sensors': stale,
             'last_sensor_reading_at': max(samples.values()) if samples else None,
-            'watering_enabled': False, 'manual_water_enabled': not status.get('tripped'),
+            'watering_enabled': False, 'manual_water_enabled': valve_lock['checked'] and not valve_lock['locked'],
+            'valve_lock': valve_lock,
             'relay_active': status.get('active'), 'known_issues': issues,
             'collector': collector, 'manual_hold_url': HOLD_ENDPOINT}
 
