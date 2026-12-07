@@ -7,6 +7,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const secretName = /^[A-Z][A-Z0-9_]{2,60}$/;
 export const isProjectId = value => typeof value === 'string' && uuid.test(value);
 
+export const noConfirmedOutlets = "No valve route is confirmed on this system yet.";
+
 const seconds = (value, fallback) =>
   Number.isInteger(value) && value >= 1 && value <= 10 ? value : fallback;
 
@@ -82,7 +84,7 @@ export function buildMachine({projectId, deviceId, record = null, routes = [], e
     reason: enabled ? null
       : row.calibration_enabled !== true
       ? (row.disabled_reason || 'Calibration is not enabled on this system.')
-      : 'No valve route is confirmed on this system yet.',
+      : noConfirmedOutlets,
     map,
     singleProbePattern: pattern(row.single_probe_pattern),
     pulseSeconds: seconds(row.pulse_seconds, 7),

@@ -2,6 +2,7 @@ import { navigatePortal, usePortalQueryValue } from "./portalRoute";
 import { DiscoveryPanel, DiscoveryRecord, discoveryRequest, savedDiscovery, useAutopairReadiness, useSystemMachine, type DiscoveryRun, type DiscoveryChoice, type DiscoveryScope } from "./RheeDiscovery";
 import {completeMatches,readCreation,rememberCreation} from "./autoPairCreation";
 import {AutoPairSetupTraces} from "./AutoPairSetupTraces";
+import {noConfirmedOutlets} from "../../supabase/functions/_shared/machines.mjs";
 import {normalizedValveKey} from "../../supabase/functions/_shared/installation-field-map.mjs";
 import { RecordedPairings } from "./autocalibrate/RecordedPairings";
 import { SavedPairingReviews } from "./autocalibrate/SavedPairingReviews";
@@ -313,12 +314,13 @@ function ExperimentBuilderContent({
     return ()=>{mounted=false;window.clearTimeout(timer)};
   },[discovery,usingRun,discoveryBusy,requestedRun,scope]);
   const testPaired = retest || unpairedPots.size === 0;
+  const nativeSetup=machine?.calibration || machine?.reason===noConfirmedOutlets;
   const selectedProbes=draft.assignments.flatMap(a=>{
-    const p=pairingByName.get(a.pairing_name), pot=fieldPots?.potNumbers.get(a.pairing_name);
+    const p=pairingByName.get(a.pairing_name), pot=fieldPots?.potNumbers.get(a.pairing_name) ?? (!fieldPots?p?.pot_number:undefined);
     return p&&pot?[{pot,key:p.sensor_key}]:[];
   });
   const selectedNumbers=[...unpairedPots,...selectedProbes.map(p=>p.pot)];
-  const startAllowed=Boolean(autopairReady && machine?.singleProbe && fieldPots && occupancyKnown && !calibrationRunning && !discovery &&
+  const startAllowed=Boolean(autopairReady && selectedCurve && machine?.calibration && machine.singleProbe && fieldPots && occupancyKnown && !calibrationRunning && !discovery &&
     selectedNumbers.length && selectedNumbers.length===unpairedPots.size+draft.assignments.length &&
     selectedNumbers.every(n=>fieldPots.available.has(n)));
   const holdReason=autopairReadiness?.reasons.map(reason=>reason.startsWith("Valves are locked on ")?
@@ -1079,10 +1081,10 @@ function ExperimentBuilderContent({
               ) : null}
             </div>
 
-            {!controlPlan && !editing && !recordingOnly && machine?.calibration && !usingRun && selectedNumbers.length>0 ? <footer className="experiment-builder-actions">
+            {!controlPlan && !editing && !recordingOnly && nativeSetup && machine && !usingRun && selectedNumbers.length>0 ? <footer className="experiment-builder-actions">
               {machine.pulseSeconds>0 && <p>{potRanges(selectedNumbers)} · {machine.pulseSeconds} s per tested outlet · {selectedCurve || "Choose a soil curve"}</p>}
               {!unpairedPots.size && <button type="button" className="is-secondary" disabled={busy||fieldSelectionBlocked||!draft.name.trim()} onClick={()=>void reviewExperiment()}>Create experiment</button>}
-              <button type="button" className="is-primary" disabled={busy || discoveryBusy || !draft.name.trim() || !selectedCurve} onClick={enterAutoPair}>{startAllowed?"Start AutoPair and create":"View AutoPair"}</button>
+              <button type="button" className="is-primary" disabled={busy || discoveryBusy || !draft.name.trim()} onClick={enterAutoPair}>{startAllowed?"Start AutoPair and create":"View AutoPair"}</button>
             </footer> : controlPlan ? (
               <footer className="experiment-builder-actions is-confirming">
                 <div className="xb-confirm" ref={confirmRef} tabIndex={-1} role="group" aria-label={editing ? "Ready to save" : "Ready to start"}>
@@ -1157,7 +1159,7 @@ function ExperimentBuilderContent({
           </div>}
         {step==="calibrate" && !showingRun && !usingRun && !savedRecord && deviceId && <div className="experiment-builder-review">
           <AutoPairSetupTraces project={projectId} device={deviceId} name={draft.name} pots={selectedNumbers} paired={selectedProbes}
-            status={error || (discoveryBusy?"Starting AutoPair…":holdReason || (discovery?"Another AutoPair run is open.":!machine?.singleProbe?"Probe reader unavailable.":autopairReadiness==null?"Checking controller…":startAllowed?"Ready to start.":"Selected outlets unavailable."))}>
+            status={error || (discoveryBusy?"Starting AutoPair…":machine?.reason || holdReason || (discovery?"Another AutoPair run is open.":!selectedCurve?"Choose an installed soil curve in experiment setup.":!machine?.singleProbe?"Probe reader unavailable.":autopairReadiness==null?"Checking controller…":startAllowed?"Ready to start.":"Selected outlets unavailable."))}>
             <footer className="experiment-builder-actions">
               <button type="button" className="is-secondary" disabled={discoveryBusy} onClick={()=>{setError(null);setStep("setup")}}>Back to experiment setup</button>
               {discovery?<button type="button" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button>:

@@ -307,3 +307,21 @@ test('unlocking while looking at traces never arms or starts a valve',async({pag
   await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeEnabled();
   expect(writes).toEqual([]);
 });
+
+test('a registered machine with no confirmed outlets still opens its selected sensor traces',async({page})=>{
+  await open(page,'/portal?view=new-experiment');
+  const writes:string[]=[];
+  await page.route('**/functions/v1/rhee-discovery',async r=>{
+    const {action}=r.request().postDataJSON();
+    if(!['machine','readiness','status','record'].includes(action))writes.push(action);
+    await r.fulfill({json:action==='machine'?{machine:{...rheeShownMachine,map:[],calibration:false,reason:'No valve route is confirmed on this system yet.'}}:
+      action==='readiness'?{readiness:{ready:true,reasons:[]}}:{run:null}});
+  });
+  await page.reload();await page.getByLabel('Experiment name',{exact:true}).fill('No confirmed outlets');
+  await page.getByRole('button',{name:/^Pot 13\b/}).click();
+  await page.getByRole('button',{name:'View AutoPair'}).click();
+  await expect(page.getByRole('button',{name:'Pot 13 · M'})).toBeVisible();
+  await expect(page.getByText('No valve route is confirmed on this system yet.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
+  expect(writes).toEqual([]);
+});

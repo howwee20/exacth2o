@@ -1,3 +1,4 @@
+export const noConfirmedOutlets: string;
 import type {FieldMapRow} from './installation-field-map.d.mts';
 
 export type MachineRecord = {
