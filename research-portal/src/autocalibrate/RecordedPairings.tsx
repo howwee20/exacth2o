@@ -2,8 +2,8 @@ import { useState } from "react";
 import type { PairingRow } from "../types";
 
 /** Resolve selected pots against this installation's reported inventory without issuing controller commands. */
-export function RecordedPairings({ pairings, names, unpaired, potNumbers, range, setRange, addMatches, group, ready }: {
-  potNumbers?: ReadonlyMap<string,number>; range: string; setRange: (value: string) => void;
+export function RecordedPairings({ pairings, names, unpaired, potNumbers, range, rangeExample = "1–4 or 1, 7", setRange, addMatches, group, ready }: {
+  potNumbers?: ReadonlyMap<string,number>; rangeExample?: string; range: string; setRange: (value: string) => void;
   addMatches: () => void; group: string; ready: boolean;
   pairings: readonly PairingRow[]; names: ReadonlySet<string>; unpaired: ReadonlySet<number>;
 }) {
@@ -18,7 +18,7 @@ export function RecordedPairings({ pairings, names, unpaired, potNumbers, range,
       </button>
     </div>
     {open && <div>
-      <div className="xb-range"><label>Pot numbers to match<input value={range} placeholder="1–4 or 1, 7"
+      <div className="xb-range"><label>Pot numbers to match<input value={range} placeholder={rangeExample}
         onChange={event => setRange(event.target.value)} /></label>
         <button type="button" className="is-secondary" disabled={!ready || !range.trim()} onClick={addMatches}>Add matches to {group}</button></div>
       {!names.size && !unpaired.size ? <p>Select pots to look up their sensors.</p> : <p>Recorded pot assignments · no watering</p>}

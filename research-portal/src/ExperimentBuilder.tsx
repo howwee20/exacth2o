@@ -501,13 +501,21 @@ function ExperimentBuilderContent({
   };
 
   // Without a valve map the same range entry works on the pot list: "1–12" or "1, 4, 7" joins the active group.
+  const firstListPot = recordingOnly ? sortedPairings[0]?.pot_number ?? 1 : 1;
+  const lastListPot = sortedPairings.at(-1)?.pot_number ?? 0;
+  const listRangeExample = firstListPot > 1
+    ? `${firstListPot}–${lastListPot} or ${firstListPot}, ${firstListPot + 1}, ${firstListPot + 2}`
+    : "1–12 or 1, 4, 7";
   const addListRange = (inventoryOnly = false) => {
-    const highest = fieldPots ? potCount(fieldPots.fieldMap) : Math.max(0, ...pairings.map((pairing) => pairing.pot_number));
+    const highest = fieldPots ? potCount(fieldPots.fieldMap) : lastListPot;
     const requested = new Set<number>();
     for (const token of potRange.trim().split(/\s*,\s*/)) {
       const match = /^(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?$/.exec(token);
       const first = Number(match?.[1]), last = Number(match?.[2] ?? match?.[1]);
-      if (!match || first < 1 || first > last || last > highest) { setError(`Enter pots from 1 to ${highest}, for example 1–12 or 1, 4, 7.`); return; }
+      if (!match || first < firstListPot || first > last || last > highest) {
+        setError(`Enter pots from ${firstListPot} to ${highest}, for example ${listRangeExample}.`);
+        return;
+      }
       for (let n = first; n <= last; n++) requested.add(n);
     }
     const free = new Map<number, PairingRow>();
@@ -932,7 +940,7 @@ function ExperimentBuilderContent({
                 </section>
 
                 {fieldPots && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={addPotRange}>Add to group</button></div>}
-                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder="1–12 or 1, 4, 7" value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={() => addListRange()}>Add to group</button></div>}
+                {!fieldPots && !editing && <div className="xb-range"><label>Pots for {activeGroup.name||'selected group'}<input type="text" aria-label="Pot numbers or range" placeholder={listRangeExample} value={potRange} onChange={e=>setPotRange(e.target.value)}/></label><button type="button" className="is-secondary" disabled={!potRange.trim()} onClick={() => addListRange()}>Add to group</button></div>}
                 {!occupancyKnown ? <section className="xb-section">
                   <div className="xb-heading"><h3>Pots</h3></div>
                   {occupancyChecked
@@ -1063,7 +1071,7 @@ function ExperimentBuilderContent({
                 </details>
 
                 <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers}
-                  range={potRange} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
+                  range={potRange} rangeExample={recordingOnly ? listRangeExample : undefined} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
                   ready={occupancyChecked && !experimentsUnavailable} />
                 {recording?.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open controller AutoPair setup</a>}
                 {recording?.autoPairHref && recording.readinessReason && <p role="status" className="settings-muted">{recording.readinessReason}</p>}

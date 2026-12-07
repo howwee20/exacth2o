@@ -266,7 +266,7 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await expect(potButtons.last()).toHaveAttribute('aria-pressed', 'true');
   await page.getByLabel('Pot numbers or range').fill('101');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Enter pots from 1 to 100');
+  await expect(page.getByRole('alert')).toContainText('Enter pots from 50 to 100');
   // Calibration is its own form: the soil calibration section appears, with its reason.
   await expect(page.getByRole('region', { name: 'Soil calibration worksheet' })).toHaveCount(0);
   await types.getByRole('button', { name: 'Calibration' }).click();
