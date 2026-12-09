@@ -6,7 +6,9 @@ import { walkerDeviceId, walkerProjectId, type WalkerLiveSnapshot } from "./walk
 import { isRecordedAt, type Recording } from "./recording";
 import type { HeldAssignment } from "../../supabase/functions/_shared/pot-availability.mjs";
 
-export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id">;
+export type WalkerSensorOption = Pick<WalkerLiveSensor, "source_sensor_id" | "sensor_key" | "source_pairing_name" | "position_number" | "display_label" | "board_serial_id"> & {
+  quality_flags?: { planning_probe?: PairingRow["planning_probe"] } | null;
+};
 export type WalkerPotReservation = { study_id: string; study_name: string; pot_number: number | null; sensor_key: string | null };
 type PotDesign = Pick<ExperimentDraftAssignment, "crop" | "treatment" | "block" | "substrate" | "notes" | "target_vwc_percent">;
 type StudyAssignment = PotDesign & { sensor_id: number; pot_number?: number };
@@ -168,8 +170,8 @@ export function walkerPairings(sensors: readonly WalkerSensorOption[], study?: W
   }));
 }
 
-// The 1–49 bank is still being repaired. Keep every position on the active side in the roster.
-const firstAvailablePot = 50;
+// Lower-bank discovery identifies probes on the bus. Physical assignments are recorded separately.
+const firstUpperBankOption = 50;
 const lastAvailablePot = 100;
 
 function pendingWalkerPot(pot: number): PairingRow {
@@ -184,23 +186,35 @@ export function walkerSetupPairings(sensors: readonly WalkerSensorOption[], stud
   const inventory = walkerPairings(sensors, study ?? undefined);
   const savedPositions = new Map(reservations.flatMap(row => row.sensor_key && row.pot_number != null ? [[row.sensor_key, row.pot_number] as const] : []));
   const selected = new Set(study?.sensor_ids);
+  const candidates = new Map<number, NonNullable<PairingRow["planning_probe"]>>();
+  for (const sensor of sensors) {
+    const pot = sensor.position_number, probe = sensor.quality_flags?.planning_probe;
+    if (pot != null && pot >= 1 && pot < firstUpperBankOption && probe?.board === "D30GQN2P" &&
+        /^[0-9A-Za-z]$/.test(probe.address) && sensor.sensor_key.endsWith(":" + probe.address) && probe.serial) {
+      candidates.set(pot, probe);
+    }
+  }
+  const pending = (pot: number): PairingRow => {
+    const row = pendingWalkerPot(pot), probe = candidates.get(pot);
+    return probe ? {...row, planning_probe: probe} : row;
+  };
   const roster = new Map<number, PairingRow>();
   for (const pairing of inventory) {
     if (selected.has(pairing.source_sensor_id)) roster.set(pairing.pot_number, pairing);
   }
   for (const pot of study?.pending_pot_numbers ?? []) {
-    if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
+    if (!roster.has(pot)) roster.set(pot, pending(pot));
   }
   // Put the saved physical assignments on the roster before names inferred from sensor metadata.
   for (const pairing of [...inventory.filter(p => savedPositions.has(p.sensor_key)), ...inventory.filter(p => !savedPositions.has(p.sensor_key))]) {
     if (selected.has(pairing.source_sensor_id)) continue;
     const pot = savedPositions.get(pairing.sensor_key) ?? pairing.pot_number;
-    if (pot >= firstAvailablePot && pot <= lastAvailablePot && !roster.has(pot)) {
+    if (pot >= 1 && pot <= lastAvailablePot && (pot >= firstUpperBankOption || savedPositions.has(pairing.sensor_key)) && !roster.has(pot)) {
       roster.set(pot, {...pairing, pot_number: pot});
     }
   }
-  for (let pot = firstAvailablePot; pot <= lastAvailablePot; pot++) {
-    if (!roster.has(pot)) roster.set(pot, pendingWalkerPot(pot));
+  for (let pot = 1; pot <= lastAvailablePot; pot++) {
+    if (!roster.has(pot)) roster.set(pot, pending(pot));
   }
   return [...roster.values()].sort((left, right) => left.pot_number - right.pot_number);
 }

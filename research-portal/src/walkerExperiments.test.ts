@@ -76,23 +76,27 @@ it("offers Walker's planned pots under their physical numbers and saves pending 
     { study_id: "existing", study_name: "Existing study", pot_number: 61, sensor_key: null },
   ];
   const inventory = walkerSetupPairings([
-    sensor(8, "D30GQN2S", "a", 1),
+    {...sensor(8, "D30GQN2S", "a", 1), quality_flags:{planning_probe:{board:"D30GQN2P",address:"a",serial:"T12-00163414"}}},
+    sensor(9, "D30GQN2S", "H", 32),
     sensor(65, "D30GQN2F", "X", 52),
     sensor(66, "D30GQN2F", "W", 53),
   ], null, reservations);
-  expect(inventory.map(pairing => pairing.pot_number)).toEqual(Array.from({length:51}, (_, index) => index + 50));
-  expect(inventory[1]).toMatchObject({source_sensor_id:65, name:"52-X", pot_number:51});
-  expect(inventory[2]).toMatchObject({source_sensor_id:66, name:"53-W", pot_number:52});
+  expect(inventory.map(pairing => pairing.pot_number)).toEqual(Array.from({length:100}, (_, index) => index + 1));
+  expect(inventory[50]).toMatchObject({source_sensor_id:65, name:"52-X", pot_number:51});
+  expect(inventory[51]).toMatchObject({source_sensor_id:66, name:"53-W", pot_number:52});
   const holders = walkerReservationStudies(reservations, inventory);
   expect(listedPots(inventory, experimentPotHolds([], null, holders)).filter(pot => !pot.free).map(pot => pot.pairing.pot_number))
     .toEqual([51, 52, 61]);
   expect(listedPots(inventory, experimentPotHolds([], "existing", holders)).every(pot => pot.free)).toBe(true);
-  const assignments = [inventory[1], inventory[50]].map(pairing => ({
+  expect(inventory[0]).toMatchObject({pot_number:1,sensor_key:"",source_valve_id:null,planning_probe:{address:"a",serial:"T12-00163414"}});
+  expect(inventory[31].planning_probe).toBeUndefined();
+  expect(inventory[31].sensor_key).toBe("");
+  const assignments = [inventory[50], inventory[99], inventory[0]].map(pairing => ({
     pairing_name: pairing.name, crop: null, treatment: "Control", block: null, substrate: null,
     watering_enabled: false, target_vwc_percent: 30, valve_open_seconds: null, measurement_interval_minutes: null, notes: null,
   }));
   const plan = walkerStudyPlan({...emptyExperimentDraft(), mode:"observation", assignments}, inventory, true);
   expect(plan.assignments).toEqual([expect.objectContaining({sensor_id:65,pot_number:51})]);
-  expect(plan.pending_assignments).toEqual([expect.objectContaining({pot_number:100,treatment:"Control"})]);
-  expect(plan.pending_assignments?.[0]).not.toHaveProperty("sensor_id");
+  expect(plan.pending_assignments).toEqual([expect.objectContaining({pot_number:100,treatment:"Control"}),expect.objectContaining({pot_number:1,treatment:"Control"})]);
+  expect(plan.pending_assignments?.every(row => !("sensor_id" in row))).toBe(true);
 });

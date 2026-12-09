@@ -989,6 +989,8 @@ function ExperimentBuilderContent({
                       const selected = selectedNames.has(pairing.name);
                       const occupied = !free;
                       const awaitingProbe = recordingOnly && !pairing.sensor_key;
+                      const candidate = awaitingProbe ? pairing.planning_probe : undefined;
+                      const probeLabel = candidate ? `candidate probe ${candidate.board}:${candidate.address} (${candidate.serial}), pairing pending` : undefined;
                       const repeated = repeatedNumbers.has(pairing.pot_number);
                       const group = selected ? groups.find((item) => item.id === groupByPot[pairing.name]) : undefined;
                       const groupName = group ? group.name.trim() || "Unnamed group" : "";
@@ -1008,18 +1010,18 @@ function ExperimentBuilderContent({
                             ? `Pot ${pairing.pot_number}, ${reason}${selected ? ", selected" : ""}`
                             : `Pot ${pairing.pot_number}${repeated ? ` (${pairing.name})` : ""}${
                               selected ? `, ${groupName}` : ""
-                            }${awaitingProbe ? ", awaiting probe ID" : ""}`}
+                            }${probeLabel ? ", " + probeLabel : awaitingProbe ? ", awaiting probe ID" : ""}`}
                           title={occupied
                             ? reason ?? undefined
-                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}${awaitingProbe ? " · Awaiting probe ID" : ""}`}
+                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}${probeLabel ? " · " + probeLabel : awaitingProbe ? " · Awaiting probe ID" : ""}`}
                         >
-                          {pairing.pot_number}{awaitingProbe ? " *" : ""}
+                          {pairing.pot_number}{candidate ? ` · ${candidate.address}*` : awaitingProbe ? " *" : ""}
                         </button>
                       );
                     })}
                   </div>
                   {recordingOnly && visiblePairings.some(({pairing}) => !pairing.sensor_key) &&
-                    <p className="settings-muted">* Awaiting probe ID. You can include these pots in your plan.</p>}
+                    <p className="settings-muted">{visiblePairings.some(({pairing}) => pairing.planning_probe) ? "* Pairing pending. A letter or digit beside the pot number is a candidate probe address. You can include these pots in your plan." : "* Awaiting probe ID. You can include these pots in your plan."}</p>}
                 </section>}
 
                 {recordingOnly && <section className="xb-section moisture-alerts" aria-label="Moisture alerts">

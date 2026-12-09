@@ -51,7 +51,7 @@ async function open(page: Page, options: Options = {}) {
       {id:studyId,slug:'test-control-plan',name:study.name,mode:'calibration',status:'published_sensing',watering_state:'off',pairing_names:['51-X']},
     ];
     else if (path === '/functions/v1/rhee-discovery' && options.linkedControlPlan) data = {machine:null,run:null};
-    else if (path.endsWith('/walker_observation_sensor_metadata')) data = sensors;
+    else if (path.endsWith('/walker_observation_sensor_metadata')) data = [...sensors, {source_sensor_id:770,position_number:1,source_pairing_name:'1-a',display_label:'1-a',sensor_key:'D30GQN2S:a',board_serial_id:'D30GQN2S',quality_flags:{planning_probe:{board:'D30GQN2P',address:'a',serial:'T12-00163414'}}}];
     else if (path.endsWith('/walker_water_rules_admin')) data = Boolean(options.rulesAdmin);
     else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
     else if (path.endsWith('/walker_live_observation_snapshot')) data = live(request.postDataJSON()?.requested_window_hours ?? 72);
@@ -235,8 +235,12 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await expect(page.getByRole('region', { name: 'New experiment' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const potButtons = page.locator('.xb-pots button');
-  await expect(potButtons).toHaveCount(51);
-  await expect(potButtons.first()).toHaveAccessibleName('Pot 50, awaiting probe ID');
+  await expect(potButtons).toHaveCount(100);
+  await expect(potButtons.first()).toHaveAccessibleName('Pot 1, candidate probe D30GQN2P:a (T12-00163414), pairing pending');
+  await potButtons.first().click();
+  await expect(potButtons.first()).toHaveAttribute('aria-pressed', 'true');
+  await potButtons.first().click();
+  await expect(potButtons.first()).toHaveAttribute('aria-pressed', 'false');
   await expect(potButtons.last()).toHaveAccessibleName('Pot 100, awaiting probe ID');
   await expect(page.getByRole('link', { name: 'Play simulation' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '← Home' })).toBeVisible();
@@ -260,19 +264,19 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
   await page.getByLabel('Pot numbers or range').fill('51-52');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByText('2 selected · 51 available')).toBeVisible();
+  await expect(page.getByText('2 selected · 100 available')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pot 51, Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('radio', { name: 'Drought', exact: true }).check();
   await page.getByLabel('Pot numbers or range').fill('52, 54');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Pot 52, Drought', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('3 selected · 51 available')).toBeVisible();
+  await expect(page.getByText('3 selected · 100 available')).toBeVisible();
   await page.getByLabel('Pot numbers or range').fill('100');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await expect(potButtons.last()).toHaveAttribute('aria-pressed', 'true');
   await page.getByLabel('Pot numbers or range').fill('101');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByRole('alert')).toContainText('Enter pots from 50 to 100');
+  await expect(page.getByRole('alert')).toContainText('Enter pots from 1 to 100');
   // Calibration is its own form: the soil calibration section appears, with its reason.
   await expect(page.getByRole('region', { name: 'Soil calibration worksheet' })).toHaveCount(0);
   await types.getByRole('button', { name: 'Calibration' }).click();
@@ -296,7 +300,7 @@ test('Walker shows one linked study and excludes its matched and pending pots in
   await expect(studyLink).toHaveCount(1);
   await expect(studyLink).toHaveAttribute('href', new RegExp(`study=${studyId}`));
   await tile.getByRole('link',{name:'New experiment on Walker Pi'}).click();
-  await expect(page.getByText('0 selected · 49 available')).toBeVisible();
+  await expect(page.getByText('0 selected · 98 available')).toBeVisible();
   await expect(page.getByRole('button',{name:/^Pot (51|61)(,|$)/})).toHaveCount(0);
   await page.getByRole('checkbox',{name:'Show pots in use (2)'}).check();
   await expect(page.getByRole('button',{name:'Pot 51, In use by Test'})).toBeDisabled();
@@ -305,7 +309,7 @@ test('Walker shows one linked study and excludes its matched and pending pots in
   await page.getByRole('button',{name:'Add to group',exact:true}).click();
   await expect(page.getByRole('alert')).toHaveText('Unavailable pots: 51. Edit the range to continue.');
   await page.getByRole('button',{name:'Select all',exact:true}).click();
-  await expect(page.getByText('49 selected · 49 available')).toBeVisible();
+  await expect(page.getByText('98 selected · 98 available')).toBeVisible();
 });
 
 test('Create experiment from More opens the editor over the study, as on Rhee', async ({ page }) => {

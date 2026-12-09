@@ -3,6 +3,7 @@ export type PairingRow = {
   name: string;
   zone: number;
   pot_number: number;
+  planning_probe?: { board: string; address: string; serial: string };
   group_name?: string | null;
   group?: string | null;
   group_label?: string | null;

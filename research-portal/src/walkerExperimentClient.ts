@@ -54,7 +54,7 @@ export async function setWalkerStudyState(id: string, action: WalkerStudyAction)
 
 export async function loadWalkerSensorOptions() {
   const { data, error } = await supabase.from("walker_observation_sensor_metadata")
-    .select("source_sensor_id,display_label,position_number,source_pairing_name,sensor_key,board_serial_id")
+    .select("source_sensor_id,display_label,position_number,source_pairing_name,sensor_key,board_serial_id,quality_flags")
     .eq("project_id", walkerProjectId).eq("device_id", walkerDeviceId).order("position_number");
   if (error) throw error;
   return (data ?? []) as WalkerSensorOption[];
