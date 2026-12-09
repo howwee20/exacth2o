@@ -55,7 +55,7 @@ import { ExperimentSoilCalibration } from "./settings/ExperimentSoilCalibration"
 import { assignmentForMode, commonAssignmentValue } from "./experimentSetup";
 import { autocalRunStore, useAutocalRun } from "./autocalibrate/runStore";
 import { potRanges } from "./product/directExperimentModel";
-import { potCount } from "./autocalibrate/fieldMap";
+import { potCount, type FieldMapRow } from "./autocalibrate/fieldMap";
 import { MoistureAlerts, type AlertEditor } from "./phoneAlerts/MoistureAlerts";
 import { ExperimentPotPicker, useExperimentFieldPots } from "./ExperimentPotPicker";
 import { listedPots } from "../../supabase/functions/_shared/pot-availability.mjs";
@@ -74,6 +74,7 @@ import {
 // from, and the last panel only shows while the new experiment opens or if its controller changes did not apply.
 type BuilderStep = "setup" | "calibrate" | "complete";
 const noPortalExperiments: readonly PortalExperiment[] = [];
+const noPendingPots: ReadonlySet<number> = new Set();
 
 // A new experiment is one of two kinds. Observation stays available only for an experiment that already is one.
 const modeOptions: ReadonlyArray<readonly [ExperimentBuilderMode, string, string]> = [
@@ -362,6 +363,25 @@ function ExperimentBuilderContent({
     for (const { pairing } of listedPairings) (seen.has(pairing.pot_number) ? repeated : seen).add(pairing.pot_number);
     return repeated;
   }, [listedPairings]);
+  // A recording-only system picks pots for a new study on the same map as every other system:
+  // numbers only, a pot in use drawn locked, a pot without a sensor counted as needing AutoPair.
+  const recordingPots = useMemo(() => {
+    if (!recordingOnly || editing || repeatedNumbers.size) return null;
+    const byPot = new Map(listedPairings.map((item) => [item.pairing.pot_number, item]));
+    const last = Math.max(0, ...byPot.keys());
+    const fieldMap: FieldMapRow[] = Array.from({ length: last }, (_, index) => ({
+      pot: index + 1, output: null, relayAddress: null, channel: null, status: byPot.has(index + 1) ? "verified" : "unresolved",
+    }));
+    const available = new Map<number, PairingRow | null>(), occupancy = new Map<number, string>();
+    const assignable = new Set<string>(), potNumbers = new Map<string, number>(), unpaired = new Set<number>();
+    for (const [pot, { pairing, free, reason }] of byPot) {
+      potNumbers.set(pairing.name, pot);
+      if (!free) { occupancy.set(pot, reason ?? "In use"); continue; }
+      available.set(pot, pairing); assignable.add(pairing.name);
+      if (!pairing.sensor_key) unpaired.add(pot);
+    }
+    return { byPot, model: { fieldMap, available, occupancy, assignable, potNumbers, unpaired, locked: new Set<number>(), unconfirmed: new Set<number>() } };
+  }, [recordingOnly, editing, repeatedNumbers, listedPairings]);
   // A system without valves keeps Control in its usual place, switched off, and records observations instead.
   const shownModes = recordingOnly || offerObservation ? [...modeOptions, observationOption] : modeOptions;
   const noValves = "No valves on this system";
@@ -977,6 +997,13 @@ function ExperimentBuilderContent({
                   onRemovePairing={removePairing}
                   onRemovePending={pot=>setPendingGroups(current=>{const next={...current};delete next[pot];return next})}
                   groupFor={(name, pot) => groups.find(group => group.id === (name ? groupByPot[name] : pot != null ? pendingGroups[pot] : undefined))}
+                /> : recordingPots ? <ExperimentPotPicker
+                  model={recordingPots.model}
+                  selected={selectedNames}
+                  unpairedPots={noPendingPots}
+                  onToggle={(pot) => { const item = recordingPots.byPot.get(pot); if (item) togglePairing(item.pairing); }}
+                  onRemovePairing={removePairing}
+                  groupFor={(name) => groups.find((group) => group.id === (name ? groupByPot[name] : undefined))}
                 /> : <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Pots</h3>
@@ -993,8 +1020,6 @@ function ExperimentBuilderContent({
                       const selected = selectedNames.has(pairing.name);
                       const occupied = !free;
                       const awaitingProbe = recordingOnly && !pairing.sensor_key;
-                      const candidate = awaitingProbe ? pairing.planning_probe : undefined;
-                      const probeLabel = candidate ? `candidate probe ${candidate.board}:${candidate.address} (${candidate.serial}), pairing pending` : undefined;
                       const repeated = repeatedNumbers.has(pairing.pot_number);
                       const group = selected ? groups.find((item) => item.id === groupByPot[pairing.name]) : undefined;
                       const groupName = group ? group.name.trim() || "Unnamed group" : "";
@@ -1014,18 +1039,18 @@ function ExperimentBuilderContent({
                             ? `Pot ${pairing.pot_number}, ${reason}${selected ? ", selected" : ""}`
                             : `Pot ${pairing.pot_number}${repeated ? ` (${pairing.name})` : ""}${
                               selected ? `, ${groupName}` : ""
-                            }${probeLabel ? ", " + probeLabel : awaitingProbe ? ", awaiting probe ID" : ""}`}
+                            }${awaitingProbe ? ", awaiting probe ID" : ""}`}
                           title={occupied
                             ? reason ?? undefined
-                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}${probeLabel ? " · " + probeLabel : awaitingProbe ? " · Awaiting probe ID" : ""}`}
+                            : `${repeated ? pairing.name : `Pot ${pairing.pot_number}`}${selected ? ` · ${groupName}` : ""}${awaitingProbe ? " · Awaiting probe ID" : ""}`}
                         >
-                          {pairing.pot_number}{candidate ? ` · ${candidate.address}*` : awaitingProbe ? " *" : ""}
+                          {pairing.pot_number}{awaitingProbe ? " *" : ""}
                         </button>
                       );
                     })}
                   </div>
                   {recordingOnly && visiblePairings.some(({pairing}) => !pairing.sensor_key) &&
-                    <p className="settings-muted">{visiblePairings.some(({pairing}) => pairing.planning_probe) ? "* Pairing pending. A letter or digit beside the pot number is a candidate probe address. You can include these pots in your plan." : "* Awaiting probe ID. You can include these pots in your plan."}</p>}
+                    <p className="settings-muted">* Awaiting probe ID. You can include these pots in your plan.</p>}
                 </section>}
 
                 {recordingOnly && <section className="xb-section moisture-alerts" aria-label="Moisture alerts">

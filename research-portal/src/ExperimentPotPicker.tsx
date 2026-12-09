@@ -116,7 +116,7 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
                 else if (number !== null) (onRemovePending ?? onToggle)(number);
               }}>
                 <span>{label}</span>
-                {name === null ? <small>{group?.name} · Autopair needed</small>
+                {name === null || (number !== null && model.unpaired.has(number)) ? <small>{group?.name} · Autopair needed</small>
                   : !model.assignable.has(name) ? <small>Unavailable</small>
                     : <><small>{group?.name}</small><Check size={14} aria-hidden="true" /></>}
               </button>;

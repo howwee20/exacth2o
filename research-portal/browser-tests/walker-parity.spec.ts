@@ -234,14 +234,18 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   // A page, not a pop-up.
   await expect(page.getByRole('region', { name: 'New experiment' })).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  const potButtons = page.locator('.xb-pots button');
+  // The same pot map as every other system: numbers only, never a sensor letter.
+  const potButtons = page.getByRole('region', { name: 'Physical pot map' }).locator('.ac-map-pot');
   await expect(potButtons).toHaveCount(100);
-  await expect(potButtons.first()).toHaveAccessibleName('Pot 1, candidate probe D30GQN2P:a (T12-00163414), pairing pending');
+  await expect(potButtons.first()).toHaveAccessibleName('Pot 1, Available');
+  expect((await potButtons.allTextContents()).join(' ')).toBe(Array.from({ length: 100 }, (_, n) => n + 1).join(' '));
+  await expect(page.locator('.xb-pots')).toHaveCount(0);
+  await expect(page.getByText(/candidate probe|Pairing pending/i)).toHaveCount(0);
   await potButtons.first().click();
   await expect(potButtons.first()).toHaveAttribute('aria-pressed', 'true');
   await potButtons.first().click();
   await expect(potButtons.first()).toHaveAttribute('aria-pressed', 'false');
-  await expect(potButtons.last()).toHaveAccessibleName('Pot 100, awaiting probe ID');
+  await expect(potButtons.last()).toHaveAccessibleName('Pot 100, Available');
   await expect(page.getByRole('link', { name: 'Play simulation' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: '← Home' })).toBeVisible();
   // Control stays in its place, off: this system has no valves.
@@ -264,13 +268,13 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
   await page.getByLabel('Pot numbers or range').fill('51-52');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByText('2 selected · 100 available')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Pot 51, Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('2 selected · 98 available')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pot 51, Control, selected', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('radio', { name: 'Drought', exact: true }).check();
   await page.getByLabel('Pot numbers or range').fill('52, 54');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Pot 52, Drought', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('3 selected · 100 available')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pot 52, Drought, selected', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('3 selected · 97 available')).toBeVisible();
   await page.getByLabel('Pot numbers or range').fill('100');
   await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await expect(potButtons.last()).toHaveAttribute('aria-pressed', 'true');
@@ -301,15 +305,15 @@ test('Walker shows one linked study and excludes its matched and pending pots in
   await expect(studyLink).toHaveAttribute('href', new RegExp(`study=${studyId}`));
   await tile.getByRole('link',{name:'New experiment on Walker Pi'}).click();
   await expect(page.getByText('0 selected · 98 available')).toBeVisible();
-  await expect(page.getByRole('button',{name:/^Pot (51|61)(,|$)/})).toHaveCount(0);
-  await page.getByRole('checkbox',{name:'Show pots in use (2)'}).check();
-  await expect(page.getByRole('button',{name:'Pot 51, In use by Test'})).toBeDisabled();
-  await expect(page.getByRole('button',{name:'Pot 61, In use by Test'})).toBeDisabled();
+  await expect(page.getByText('2 in use')).toBeVisible();
+  await expect(page.getByRole('button',{name:'Pot 51, In use by Test'})).toHaveAttribute('aria-disabled','true');
+  await expect(page.getByRole('button',{name:'Pot 61, In use by Test'})).toHaveAttribute('aria-disabled','true');
   await page.getByLabel('Pot numbers or range').fill('50-52');
   await page.getByRole('button',{name:'Add to group',exact:true}).click();
   await expect(page.getByRole('alert')).toHaveText('Unavailable pots: 51. Edit the range to continue.');
-  await page.getByRole('button',{name:'Select all',exact:true}).click();
-  await expect(page.getByText('98 selected · 98 available')).toBeVisible();
+  await page.getByRole('button',{name:'Pot 51, In use by Test'}).click({force:true});
+  await page.getByRole('button',{name:'Pot 52, Available',exact:true}).click();
+  await expect(page.getByText('1 selected · 97 available')).toBeVisible();
 });
 
 test('Create experiment from More opens the editor over the study, as on Rhee', async ({ page }) => {

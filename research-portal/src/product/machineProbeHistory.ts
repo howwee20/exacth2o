@@ -24,6 +24,8 @@ export function mergeProbeHistory(original:ChartSeries[],roster:ProbeRow[],indep
  const byKey=new Map(rows.map(r=>[r.key,r])), byName=new Map(series.map(s=>[s.name,s]));
  for(const item of independent){
    let r=byKey.get(item.key);if(!r){
+    // An unpaired address that has never returned a reading is not a sensor this machine has.
+    if(item.unpaired!==false&&!item.latest&&!item.points.length)continue;
     r={paired:item.unpaired===false,key:item.key,seriesName:"Probe "+item.key,label:item.unpaired===false?"Paired sensor":"Unpaired sensor",pot:null,value:null,interval:600000,at:null,studies:[]};
     rows.push(r);byKey.set(item.key,r);
    }
