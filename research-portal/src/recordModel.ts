@@ -17,13 +17,13 @@ const hour = 60 * minute;
 
 export type RecordKind = "plan" | "calibration" | "settings" | "gap" | "watering" | "note";
 
-export const recordKinds: { kind: RecordKind; label: string; mark: string }[] = [
-  { kind: "plan", label: "Plan", mark: "◆" },
-  { kind: "calibration", label: "Calibration", mark: "▲" },
-  { kind: "settings", label: "Controller settings", mark: "■" },
-  { kind: "gap", label: "Gaps in readings", mark: "▭" },
-  { kind: "watering", label: "Valve openings", mark: "│" },
-  { kind: "note", label: "Notes", mark: "●" },
+export const recordKinds: { kind: RecordKind; label: string }[] = [
+  { kind: "plan", label: "Plan" },
+  { kind: "calibration", label: "Calibration" },
+  { kind: "settings", label: "Settings" },
+  { kind: "gap", label: "Gaps" },
+  { kind: "watering", label: "Watering" },
+  { kind: "note", label: "Notes" },
 ];
 
 export type RecordItem = {
@@ -223,7 +223,7 @@ function settingText(payload: Record<string, unknown> | null) {
   if (typeof first.measurement_interval_seconds === "number") parts.push(`readings every ${first.measurement_interval_seconds / 60} min`);
   if (first.disable_watering === true) parts.push("automatic watering off");
   if (first.disable_watering === false) parts.push("automatic watering on");
-  if (typeof payload.state === "string") parts.push(`state ${payload.state}`);
+  if (typeof payload.state === "string") parts.push(payload.state);
   if (typeof payload.board === "string") parts.push(`board ${payload.board}`);
   return parts.length ? parts.join(", ") : null;
 }
@@ -262,7 +262,7 @@ export function settingsItems(commands: readonly CommandRow[], experimentPots: r
         : status === "expired" ? `${what} — expired before completion`
         : status === "unknown" ? `${what} — outcome unknown`
         : status === "pending" ? `${what} — awaiting controller confirmation` : what,
-      detail: [settings, command.error ? `Controller reported: ${command.error}` : null, command.command_type === "manual_water" ? "Controller command · not measured water" : null].filter(Boolean).join(". ") || undefined,
+      detail: [settings, command.error].filter(Boolean).join(" · ") || undefined,
       pots: touched,
       status,
       actorId: command.requested_by,
@@ -362,7 +362,6 @@ export function gapItems(gaps: readonly GapRow[], pairings: readonly PairingRow[
       endAt: run.ongoing ? null : run.endMs,
       ongoing: run.ongoing,
       title: `No readings from ${potsText(run.pots)}${run.board ? ` (sensor board ${run.board})` : ""} ${run.ongoing ? `since then (${hours} h so far)` : `for about ${hours} h`}`,
-      detail: "Derived from hourly readings · nothing filled in",
       pots: run.pots,
       basis: "derived" as const,
       source: "sensor_readings",
@@ -385,9 +384,9 @@ export function wateringItems(days: readonly DailyOpenings[], selectedPot?: stri
     happenedAt: entry.dayStartMs,
     recordedAt: null,
     endAt: entry.dayStartMs + 24 * hour,
-    title: `${entry.openings} valve ${entry.openings === 1 ? "opening" : "openings"} ${selectedPot ? "for " + selectedPot : "across " + entry.pots + (entry.pots === 1 ? " pot" : " pots")}`,
+    title: countText(entry.openings, "opening"),
     value: entry.openings,
-    detail: `${Math.round(entry.commandedOpenMs / 1000)} s commanded open · controller events, not measured water`,
+    detail: `${selectedPot ? potsText([selectedPot]) : countText(entry.pots, "pot")} · ${Math.round(entry.commandedOpenMs / 1000)} s open`,
     pots: selectedPot ? [selectedPot] : [],
     basis: "derived" as const,
     source: "valve_events",

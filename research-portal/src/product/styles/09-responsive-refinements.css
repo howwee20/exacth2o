@@ -166,7 +166,6 @@
 /* Short viewports include high browser zoom: let the header scroll out of the reading area. */
 @media (max-height: 540px) {
   .px-header,
-.px-record-day h3,
 .px-pot-chart .control-panel:not([style]) { position: static; }
 }
 .portal-login-card { border:1px solid var(--px-rule); border-radius:12px; box-shadow:0 20px 70px rgba(14,26,20,.06); }
@@ -191,8 +190,6 @@
 .px-more-actions { align-self: center; }
 .px-more-actions > summary { width: auto; min-width: 60px; padding: 8px 12px; font-size: 12px; }
 .px-loaded-range { margin: 0; color: #53665d; font-size: 12px; }
-.px-record-source { margin-top: 5px; color: var(--px-muted); font-size: 11px; }
-.px-record-source summary { cursor: pointer; }
 .px-table th:nth-child(n+3), .px-table .px-num { text-align: right; font-variant-numeric: tabular-nums; }
 
 .px-chart-target-legend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; padding: 0 14px 4px 44px; }

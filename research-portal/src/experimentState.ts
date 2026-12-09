@@ -3,6 +3,7 @@
 //   Pause     suspends watering and keeps recording          Resume    restores the watering Pause suspended
 //   Stop      ends watering and ends recording               Complete  freezes the record and releases the pots
 //   Archive   keeps the record findable, read only           Restore   returns it to completed history
+//   Delete    removes an archived record for good; the machine keeps its sensor readings
 //
 // Recording-only Pause, Resume and Stop are separate actions with "recording" in their names. A system without
 // valves has no watering to pause: there Pause is shown unavailable, and Stop ends recording only.
@@ -70,12 +71,13 @@ export function stateLine(state: StudyState) {
 }
 
 export type LifecycleChoice = "pause" | "resume" | "stop" | "pause_recording" | "resume_recording" | "stop_recording"
-  | "complete" | "archive" | "restore";
+  | "complete" | "archive" | "restore" | "delete";
 export type LifecycleItem = { choice: LifecycleChoice; label: string; disabled?: boolean; hint?: string };
 
 /** The lifecycle actions in the More menu, in the same order on every system. */
-export function lifecycleItems(state: StudyState): LifecycleItem[] {
-  if (state.phase === "archived") return [{ choice: "restore", label: "Restore experiment" }];
+export function lifecycleItems(state: StudyState, { canDelete = false }: { canDelete?: boolean } = {}): LifecycleItem[] {
+  // Delete is offered only on an archived record, so nothing running or on Home can be deleted by one click.
+  if (state.phase === "archived") return [{ choice: "restore", label: "Restore experiment" }, ...(canDelete ? [{ choice: "delete" as const, label: "Delete experiment" }] : [])];
   if (state.phase === "completed") return [{ choice: "archive", label: "Archive experiment" }];
   const items: LifecycleItem[] = [];
   const applying = state.watering === "applying";
@@ -91,6 +93,9 @@ export function lifecycleItems(state: StudyState): LifecycleItem[] {
   items.push({ choice: "complete", label: "Complete experiment" }, { choice: "archive", label: "Archive experiment" });
   return items;
 }
+
+/** What Delete does, as short labels. The same on every system. */
+export const deleteFacts = ["Leaves the archive", "Notes and history removed", "Sensor readings kept", "Cannot be undone"] as const;
 
 /** The one watering control on the experiment page. Nothing for a finished experiment. */
 export function wateringControl(state: StudyState): { action: "start_watering" | "stop_watering"; label: string; disabled?: boolean; hint?: string } | null {

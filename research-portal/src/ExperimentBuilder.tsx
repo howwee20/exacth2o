@@ -98,6 +98,8 @@ type ExperimentBuilderProps = {
   presentation?: "modal" | "inline";
   systemName?: string;
   phoneAlerts?: boolean;
+  /** The public demo: the form works on sample pots and nothing is saved. */
+  sample?: boolean;
   recording?: { save: (draft: ExperimentDraft) => Promise<string>; reservations?: WalkerPotReservation[];
     autoPairHref?: string; readinessReason?: string | null };
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
@@ -171,6 +173,7 @@ function ExperimentBuilderContent({
   systemName,
   recording,
   phoneAlerts,
+  sample,
   renderBenchCalibration,
   onClose,
   onCreated,
@@ -587,6 +590,7 @@ function ExperimentBuilderContent({
       setControlPlan({ requires_controller_stop: false, final_controller_state: "running", change_count: 0, pairing_count: normalized.assignments.length, changes: [], commands: [] });
       return;
     }
+    if (sample) { setError("Demo · not saved"); return; }
     if (!inventoryUpdatedAt) {
       setError("Current pot inventory is unavailable.");
       return;

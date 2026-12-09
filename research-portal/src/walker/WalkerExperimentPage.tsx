@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { navigatePortal, usePortalQueryValue } from "../portalRoute";
 import { cachedWalkerExperiment, loadWalkerTraceExperiment, loadWalkerTraceSnapshot, rememberWalkerStudy } from "../walkerTraceCache";
 import type { WalkerPortalExperiment } from "../walkerExperiments";
-import { stateLabels, stateLine, studyState, type LifecycleChoice } from "../experimentState";
+import { deleteFacts, stateLabels, stateLine, studyState, type LifecycleChoice } from "../experimentState";
 import { ConfirmDialog, LifecycleMenuItems, WateringButton } from "../product/LifecycleMenu";
 import { WalkerExperimentView } from "./WalkerExperimentView";
 import { PortalHomeButton } from "../product/PortalHomeButton";
@@ -10,7 +10,7 @@ import { PortalLink } from "../product/PortalLink";
 import { useWalkerOverview } from "../WalkerObservationView";
 import { ExperimentPage } from "../product/ExperimentPage";
 import { WalkerStudyHistory } from "./WalkerStudyHistory";
-import { loadWalkerSetupAccess, loadWalkerWateringStatus, setWalkerStudyState, type WalkerStudyAction, type WalkerWateringStatus } from "../walkerExperimentClient";
+import { deleteWalkerStudy, loadWalkerSetupAccess, loadWalkerWateringStatus, setWalkerStudyState, type WalkerStudyAction, type WalkerWateringStatus } from "../walkerExperimentClient";
 import { WateringReviewDialog } from "../product/WateringReviewDialog";
 import { scheduleVisiblePolling } from "../visiblePolling";
 import { supabase } from "../supabase";
@@ -58,7 +58,7 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
   }, [id, creating, userId]);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState(false);
-  const [asking, setAsking] = useState<WalkerStudyAction | null>(null);
+  const [asking, setAsking] = useState<WalkerStudyAction | "delete" | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const { experiments } = useWalkerOverview();
@@ -78,8 +78,6 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
   // New experiment opens as its own page, as it does on every system.
   if (creating) return <section className="px-page px-new-experiment-page">
     <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
-    {userId&&rulesAdmin===userId&&<PortalLink className="px-button" to={{view:"walker-new-experiment"}} extra={{setup:"rules"}}>Watering rules</PortalLink>}
-    {setupAccess.canOpenAutoPair && <PortalLink className="px-button" to={{view:"new-experiment"}} extra={{project:walkerProjectId,setup:"controller"}} reloadDocument>Set up calibration and AutoPair</PortalLink>}
     <WalkerCreateExperiment key="new" study={null} presentation="inline" {...setupAccess}
       onClose={() => navigatePortal({ view: "home" })} onSaved={study => { rememberWalkerStudy(userId, study); navigatePortal({ view: "walker" }, { extra: { study: study.id } }); }} />
   </section>;
@@ -115,9 +113,10 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
   const choose = (choice: LifecycleChoice) => {
     if (choice === "pause_recording" || choice === "resume_recording") void change(choice === "pause_recording" ? "pause" : "resume");
     else if (choice === "stop" || choice === "stop_recording") setAsking("stop");
-    else if (choice === "complete" || choice === "archive" || choice === "restore") setAsking(choice);
+    else if (choice === "complete" || choice === "archive" || choice === "restore" || choice === "delete") setAsking(choice);
   };
-  const confirmations: Partial<Record<WalkerStudyAction, { title: string; button: string; facts: string[] }>> = {
+  const confirmations: Partial<Record<WalkerStudyAction | "delete", { title: string; button: string; facts: readonly string[] }>> = {
+    delete: { title: "Delete experiment", button: "Delete", facts: deleteFacts },
     stop: { title: "Stop", button: "Stop", facts: ["Recording stops", "Cannot be resumed"] },
     complete: { title: "Complete experiment", button: "Complete", facts: ["Recording ends", "Record kept, read only", "No more edits"] },
     archive: { title: "Archive experiment", button: "Archive", facts: ["Leaves Home", "Record kept, read only", "Found in the system's Archive"] },
@@ -145,7 +144,7 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
         <button onClick={() => open(id,"create")}>Create experiment</button>
         {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
         {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}
-        {id && owns && <LifecycleMenuItems state={state} onChoose={choose} />}
+        {id && owns && <LifecycleMenuItems state={state} onChoose={choose} canDelete={Boolean(access?.can_edit_any)} />}
       </>}>
       {history && record && id ? <WalkerStudyHistory key={[record.id, record.plan_version, record.status, record.recording_state, record.recording_pauses?.length].join(":")}
         study={record} userId={userId} exporting={exporting} closeExport={() => setExporting(false)} /> :
@@ -165,7 +164,10 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
           setControl({ id, status });
         }} />}
     {record && asking && confirmation ? <ConfirmDialog title={confirmation.title} name={`${record.name} · ${stateLabels(state).join(" · ")}`}
-      facts={confirmation.facts} confirmLabel={confirmation.button} onClose={() => setAsking(null)}
-      onConfirm={async () => { remember(await setWalkerStudyState(record.id, asking)); }} /> : null}
+      facts={confirmation.facts} confirmLabel={confirmation.button} busyLabel={asking === "delete" ? "Deleting…" : undefined} onClose={() => setAsking(null)}
+      onConfirm={async () => {
+        if (asking === "delete") { await deleteWalkerStudy(record.id); navigatePortal({ view: "home" }); }
+        else remember(await setWalkerStudyState(record.id, asking));
+      }} /> : null}
   </>;
 }

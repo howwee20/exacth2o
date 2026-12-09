@@ -34,7 +34,7 @@ const lighting={project_id:"sample",device_id:"sample",bridge_ready:true,bridge_
 export const supabase={
  // Explicit read allowlist. Every command/function call is denied, including simulated controls.
  rpc(name:string,args:any={}){
-  const aggregate=demoAggregate(name,args,storedReadings,fixture.valveEvents);if(aggregate)return offlineQuery(aggregate);
+  const aggregate=demoAggregate(name,args,storedReadings,fixture.valveEvents);if(aggregate)return offlineQuery(aggregate);if(name==="machine_probe_history")return success([]);
   if(name==='lighting_native_status')return success({...lighting,remote_control_allowed:false});
   if(name==='chamber_schedule_overview')return success({schedules:[],runs:[],can_control:false,scheduler_online:false});
   if(['walker_live_observation_snapshot','walker_live_observation_series'].includes(name))return success(walkerSnapshot());

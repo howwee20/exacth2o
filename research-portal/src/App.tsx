@@ -25,9 +25,9 @@ import { filterSeriesByTime,timeBoundsForSeries } from "./charts/chartGeometry";
 import { chartSeries } from "./charts/chartSeries";
 import { useExpandedGraph } from "./charts/useExpandedGraph";
 import { trackedCommandProgress } from "./commandLifecycle";
-import { loadArchivedExperiment, loadPortalExperimentCatalog, setExperimentRecording, type WateringAction } from "./experimentClient";
-import { stateLabels, stateLine, studyState, type LifecycleChoice } from "./experimentState";
-import { LifecycleMenuItems, WateringButton } from "./product/LifecycleMenu";
+import { deleteArchivedExperiment, loadArchivedExperiment, loadPortalExperimentCatalog, setExperimentRecording, type WateringAction } from "./experimentClient";
+import { deleteFacts, stateLabels, stateLine, studyState, type LifecycleChoice } from "./experimentState";
+import { ConfirmDialog, LifecycleMenuItems, WateringButton } from "./product/LifecycleMenu";
 import { ProjectArchive } from "./product/MachineArchive";
 import { levelLabel } from "./experimentFactors";
 import { experimentIsCompleted,orderHomeExperiments,pairingTargetText,targetLinesForPairings } from "./experimentMeasurement";
@@ -197,6 +197,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [experimentBuilderOpen, setExperimentBuilderOpen] = useState(false);
   const [archivingExperiment, setArchivingExperiment] = useState<PortalExperiment | null>(null);
   const [lifecycleAction, setLifecycleAction] = useState<"archive" | "complete" | "stop" | "restore">("archive");
+  const [deletingExperiment, setDeletingExperiment] = useState<PortalExperiment | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   // A watering change under review: Start or Stop automatic watering, Pause, Resume or Stop.
   const [wateringChange, setWateringChange] = useState<{ experiment: PortalExperiment; action: WateringAction } | null>(null);
@@ -417,6 +418,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const canReadProjectData = projectAccess && hasProjectDataReadAccess(portalAccess?.role);
   const canUseExperimentSettings = !isDemo && projectAccess && hasExperimentSettingsAccess(portalAccess?.role);
   const canCreateExperiment = canUseExperimentSettings;
+  // The demo opens the New experiment page on sample data; it has no account to save one to.
+  const canOpenBuilder = canCreateExperiment || isDemo;
   const activeProjectId = portalAccess?.projectId ?? "";
   const activeDeviceId = portalAccess?.deviceId ?? "";
   const scopeKey = sessionReady ? `${activeProjectId}:${activeDeviceId}` : "";
@@ -539,7 +542,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   };
   // Pause, Resume and Stop change watering, so they are reviewed first. The recording-only actions keep their own names.
   const chooseLifecycle = (experiment: PortalExperiment, choice: LifecycleChoice) => {
-    if (choice === "pause" || choice === "resume" || choice === "stop") setWateringChange({ experiment, action: choice });
+    if (choice === "delete") setDeletingExperiment(experiment);
+    else if (choice === "pause" || choice === "resume" || choice === "stop") setWateringChange({ experiment, action: choice });
     else if (choice === "pause_recording" || choice === "resume_recording") void changeRecording(experiment, choice === "pause_recording" ? "pause" : "resume");
     else { setLifecycleAction(choice === "stop_recording" ? "stop" : choice); setArchivingExperiment(experiment); }
   };
@@ -877,7 +881,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   );
 
   const newExperimentPage = route.view === "new-experiment";
-  const experimentBuilder = (experimentBuilderOpen || newExperimentPage) && canCreateExperiment ? (
+  const experimentBuilder = (experimentBuilderOpen || newExperimentPage) && canOpenBuilder ? (
     <FeatureBoundary name="Experiment builder"><ExperimentBuilder
       key={`${activeProjectId}:${newExperimentPage ? "new-experiment" : editingExperiment?.currentRevisionId ?? duplicateExperiment?.id ?? "new-experiment"}`}
       projectId={activeProjectId}
@@ -892,7 +896,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       experiment={newExperimentPage ? null : editingExperiment}
       template={newExperimentPage ? null : duplicateExperiment}
       presentation={newExperimentPage ? "inline" : "modal"}
-      phoneAlerts={!isDemo}
+      phoneAlerts={!isDemo} sample={isDemo}
       systemName={portalSystemName(activeProjectId, portalAccess?.projectName)}
       renderBenchCalibration={(draft, choose) => <FeatureBoundary name="Soil calibration"><BenchCalibration key={activeProjectId + ":" + activeDeviceId}
         projectId={activeProjectId} deviceId={activeDeviceId} experimentName={draft.name} choice={draft.bench_calibration_name ?? ""} choose={choose}
@@ -1226,6 +1230,10 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         onClose={() => { setArchivingExperiment(null); if (lifecycleAction === "archive" && route.view === "experiment" && !availableExperiments.some(item => item.id === route.experiment && item.status !== "archived")) navigatePortal({ view: "home" }); }}
         onArchived={loadExperimentCatalog}
       /></FeatureBoundary> : null}
+      {deletingExperiment && isAdmin ? <ConfirmDialog title="Delete experiment" confirmLabel="Delete" busyLabel="Deleting…" facts={deleteFacts}
+        name={`${deletingExperiment.name} · ${stateLabels(studyState(deletingExperiment, { nowMs: clockNowMs })).join(" · ")}`}
+        onClose={() => setDeletingExperiment(null)}
+        onConfirm={async () => { await deleteArchivedExperiment(activeProjectId, deletingExperiment.id); await loadExperimentCatalog(); navigatePortal({ view: "home" }); }} /> : null}
       {wateringChange?.experiment.databaseId && canUseExperimentSettings ? <FeatureBoundary name="Watering"><WateringReviewDialog
         projectId={activeProjectId} experimentId={wateringChange.experiment.databaseId} action={wateringChange.action}
         onClose={() => setWateringChange(null)} onApplied={loadExperimentCatalog}
@@ -1253,8 +1261,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return productShell(<section className="px-page px-new-experiment-page">
       <PortalLink className="px-home-button" to={{ view: "home" }}>← Home</PortalLink>
       {activeProjectId===walkerProjectId && canCreateExperiment && <WalkerControllerSetupLinks/>}
-      {!canCreateExperiment && canReadProjectData && discoveryId ? <DiscoveryStatus id={discoveryId} projectId={activeProjectId} deviceId={activeDeviceId}/>
-        : !canCreateExperiment ? <p role="alert">Researcher or administrator access needed</p>
+      {!canOpenBuilder && canReadProjectData && discoveryId ? <DiscoveryStatus id={discoveryId} projectId={activeProjectId} deviceId={activeDeviceId}/>
+        : !canOpenBuilder ? <p role="alert">Researcher or administrator access needed</p>
         : experimentBuilder}
     </section>);
   }
@@ -1442,7 +1450,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           </>}
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
           {/* Pause, Resume, Stop, Complete, Archive and Restore, with the recording-only actions named apart. */}
-          {routeExperiment.databaseId ? <LifecycleMenuItems state={studyState(routeExperiment, { nowMs: clockNowMs })} onChoose={choice => chooseLifecycle(routeExperiment, choice)} /> : null}
+          {routeExperiment.databaseId ? <LifecycleMenuItems state={studyState(routeExperiment, { nowMs: clockNowMs })} onChoose={choice => chooseLifecycle(routeExperiment, choice)} canDelete={isAdmin} /> : null}
           </> : null}
         </> : null}
         actions={<>

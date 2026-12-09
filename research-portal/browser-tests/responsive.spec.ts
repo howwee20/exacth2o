@@ -108,14 +108,14 @@ test('mobile Applications embed loads the current release and returns home inlin
   await expect(frameElement).toHaveAttribute('src',/index\.html\?v=[a-f0-9]+/);
   await frameElement.scrollIntoViewIfNeeded();
   const frame=page.frameLocator('iframe.portal-demo-frame');
-  // The embed opens on the demo account's home: two benches, each with its own experiment.
-  await expect(frame.getByRole('link',{name:'Recovery after drought',exact:true})).toBeVisible();
-  await frame.getByRole('link',{name:'Drought response',exact:true}).click();
+  // The embed opens on a running experiment's graph.
   await expect(frame.getByRole('heading',{name:'Drought response',exact:true})).toBeVisible();
   await expect(frame.getByLabel('Pot traces',{exact:true})).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-demo-ready-count','1');
   await expect(frame.getByRole('button',{name:'Pots',exact:true})).toHaveAttribute('aria-expanded','false');
+  // Home is one click away: two benches, each with its own experiment.
   await frame.getByRole('link',{name:'← Home',exact:true}).click();
+  await expect(frame.getByRole('link',{name:'Drought response',exact:true})).toBeVisible();
   await frame.getByRole('link',{name:'Recovery after drought',exact:true}).click();
   await expect(frame.getByRole('heading',{name:'Recovery after drought',exact:true})).toBeVisible();
   const potsToggle = frame.getByRole('button',{name:'Pots',exact:true});

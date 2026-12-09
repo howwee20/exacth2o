@@ -167,7 +167,7 @@ export function walkerRecordItems(study: WalkerPortalExperiment, revisions: read
     const secs=(Date.parse(match.closed_at)-Date.parse(match.opened_at))/1000;
     const lag=(Date.parse(match.first_observed_at)-Date.parse(match.opened_at))/1000;
     items.push({id:study.id+":field-pulse:"+match.pot_number,kind:"watering",happenedAt:Date.parse(match.opened_at),recordedAt:null,
-      title:"Pot "+match.pot_number+" watered",detail:secs.toFixed(1)+" s pulse · first rise observed "+lag.toFixed(1)+" s after opening",
+      title:"Pot "+match.pot_number+" watered",detail:secs.toFixed(1)+" s pulse · rise after "+lag.toFixed(1)+" s",
       pots:[String(match.pot_number)],basis:"recorded",source:"walker_study_probe_matches"});
   }
   const ordered = revisions.slice().sort((a, b) => a.version - b.version);

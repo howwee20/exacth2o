@@ -20,3 +20,5 @@ html,body,#root,.px-shell,.dashboard-shell{min-height:0;height:auto}
 .px-pot-chart .dashboard-main:not(.is-expanded) .canvas-chart{height:420px;min-height:420px}
 /* The renderer requires 360px for its axes and legend at full chart size. */
 @media(max-width:600px){.px-home,.px-page{padding:20px 16px}.px-pot-chart .dashboard-main:not(.is-expanded) .canvas-chart{height:360px;min-height:360px}}
+/* The overview has the same margin on all four sides, and the margin grows with the frame. */
+.px-shell .px-machine-home{--stage-pad:clamp(20px,10vw,120px);width:min(calc(960px + 2*var(--stage-pad)),100%);margin-inline:auto;padding:var(--stage-pad)}

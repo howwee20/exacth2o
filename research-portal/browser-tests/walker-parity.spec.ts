@@ -181,14 +181,14 @@ test('Walker experiment history uses the standard layout and keeps Export in the
   const history = page.getByRole('region', { name: 'Experiment history' });
   await expect(history.getByRole('heading', { name: 'Experiment history' })).toBeVisible();
   // The same filters: kind, pot, and 14 to 120 days.
-  await expect(history.getByRole('group', { name: 'How far back' }).getByRole('button')).toHaveText(['14 days', '30 days', '60 days', '120 days']);
+  await expect(history.getByRole('group', { name: 'Days' }).getByRole('button')).toHaveText(['14d', '30d', '60d', '120d']);
   await expect(history.getByLabel('Pot')).toContainText('Pot 51');
-  const kinds = history.getByRole('group', { name: 'Show in the record' });
-  await expect(kinds.getByRole('button', { name: /Plan/ })).toBeEnabled();
-  await expect(kinds.getByRole('button', { name: /Gaps in readings/ })).toBeEnabled();
-  // What this system cannot have stays in its place, off, with a short reason.
-  await expect(kinds.getByRole('button', { name: /Valve openings/ })).toBeDisabled();
-  await expect(kinds.getByRole('button', { name: /Valve openings/ })).toHaveAttribute('title', 'No valves on this system');
+  const kinds = history.getByLabel('Show');
+  await expect(kinds.locator('option')).toHaveText(['All events', 'Plan', 'Calibration', 'Settings', 'Gaps', 'Watering', 'Notes']);
+  await expect(kinds.locator('option', { hasText: 'Plan' })).toBeEnabled();
+  await expect(kinds.locator('option', { hasText: 'Gaps' })).toBeEnabled();
+  // What this system cannot have stays in its place, off.
+  await expect(kinds.locator('option', { hasText: 'Watering' })).toBeDisabled();
   // Within 14 days: the recording change and the silent pot. The plan versions are older.
   await expect(history.getByText('Recording paused')).toBeVisible();
   await expect(history.getByText(/No readings from Pot 53 \(sensor board D30GQN2F\)/)).toBeVisible();

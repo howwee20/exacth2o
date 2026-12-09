@@ -52,6 +52,12 @@ export async function setWalkerStudyState(id: string, action: WalkerStudyAction)
   return data as WalkerPortalExperiment;
 }
 
+/** Deletes an archived Walker study's record for good. Sensor readings stay with the machine. */
+export async function deleteWalkerStudy(id: string) {
+  const { error } = await supabase.rpc("delete_walker_study", { study_id: id });
+  if (error) throw new Error(error.message);
+}
+
 export async function loadWalkerSensorOptions() {
   const { data, error } = await supabase.from("walker_observation_sensor_metadata")
     .select("source_sensor_id,display_label,position_number,source_pairing_name,sensor_key,board_serial_id,quality_flags")

@@ -57,6 +57,11 @@ describe("the lifecycle menu", () => {
     expect(choices({ status: "completed", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Archive experiment"]);
     expect(choices({ status: "archived", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Restore experiment"]);
     expect(choices({ status: "archived" }, false)).toEqual(["Restore experiment"]);
+    // Delete is for an administrator, and only on an archived record.
+    const admin = (facts: Partial<StudyFacts>) => lifecycleItems(study(facts), { canDelete: true }).map(item => item.label);
+    expect(admin({ status: "archived" })).toEqual(["Restore experiment", "Delete experiment"]);
+    expect(admin({ status: "completed" })).toEqual(["Archive experiment"]);
+    expect(admin({})).not.toContain("Delete experiment");
   });
   it("gives the page one watering control that follows the real watering state", () => {
     expect(wateringControl(study())).toEqual({ action: "start_watering", label: "Start automatic watering" });

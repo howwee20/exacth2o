@@ -211,6 +211,17 @@ export function applyExperimentLifecycle({ projectId, experiment, experimentId, 
   });
 }
 
+/** Deletes an archived experiment's record for good, after the server confirms it is archived. Sensor readings stay with the machine. */
+export async function deleteArchivedExperiment(projectId: string, experiment: string) {
+  const review = await invokeExperimentBuilder<{ experiment_id: string; experiment_slug: string; can_apply: boolean; reason: string; review_token: string }>({
+    action: "delete_preflight", project_id: projectId, experiment,
+  });
+  if (!review.can_apply) throw new Error(review.reason ? `${review.reason} · not deleted` : "Not deleted");
+  await invokeExperimentBuilder<{ experiment_id: string }>({
+    action: "delete", project_id: projectId, experiment: review.experiment_slug, experiment_id: review.experiment_id, review_token: review.review_token, confirm: true,
+  });
+}
+
 export function preflightExperimentArchive(
   projectId: string,
   experiment: string,
