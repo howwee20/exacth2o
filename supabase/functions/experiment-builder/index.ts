@@ -6,6 +6,8 @@ import {
   controllerCommandChannelIssue,
   experimentDraftSchema,
   inventoryFromDeviceConfig,
+  needsRoutePositions,
+  routePositions,
   occupancyRefusal,
   responseOutputText,
   systemInstructions,
@@ -251,6 +253,16 @@ Deno.serve(async (request) => {
         .select("pairing_name,zone,pot_number").eq("revision_id", linked.current_revision_id);
       if (assignmentError) return response({ error: "Walker pot assignments unavailable." }, 503, origin);
       for (const pot of assigned ?? []) physicalPositions.set(pot.pairing_name, pot);
+    }
+  }
+  // A controller that does not name pairings "ZoneN-PotM" takes each pot from its confirmed valve route.
+  if (needsRoutePositions(configState)) {
+    const { data: routes, error: routeError } = await admin.from("manual_valve_routes")
+      .select("pot_number,status,relay_address,channel")
+      .eq("project_id", projectId).eq("device_id", configState.device_id).eq("status", "confirmed");
+    if (routeError) return response({ error: "Current pot inventory is unavailable." }, 503, origin);
+    for (const [name, position] of routePositions(configState, routes)) {
+      if (!physicalPositions.has(name)) physicalPositions.set(name, position);
     }
   }
   const inventory = inventoryFromDeviceConfig(configState, physicalPositions);

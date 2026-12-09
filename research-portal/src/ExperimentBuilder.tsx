@@ -56,6 +56,7 @@ import { assignmentForMode, commonAssignmentValue } from "./experimentSetup";
 import { autocalRunStore, useAutocalRun } from "./autocalibrate/runStore";
 import { potRanges } from "./product/directExperimentModel";
 import { potCount, type FieldMapRow } from "./autocalibrate/fieldMap";
+import { keepTypeSwitchDraft, takeTypeSwitchDraft } from "./experimentTypeSwitch";
 import { MoistureAlerts, type AlertEditor } from "./phoneAlerts/MoistureAlerts";
 import { ExperimentPotPicker, useExperimentFieldPots } from "./ExperimentPotPicker";
 import { listedPots } from "../../supabase/functions/_shared/pot-availability.mjs";
@@ -102,7 +103,11 @@ type ExperimentBuilderProps = {
   /** The public demo: the form works on sample pots and nothing is saved. */
   sample?: boolean;
   recording?: { save: (draft: ExperimentDraft) => Promise<string>; reservations?: WalkerPotReservation[];
-    autoPairHref?: string; readinessReason?: string | null };
+    autoPairHref?: string; readinessReason?: string | null;
+    /** Where this system's watered experiments are set up. Control opens it; without it Control stays off. */
+    controlHref?: string; initialMode?: "calibration" | "observation" };
+  /** On the watered form of such a system: where Calibration and Observation are set up. */
+  recordingTypeHref?: (mode: "calibration" | "observation") => string;
   renderBenchCalibration?: (draft: ExperimentDraft, choose: (name: string) => void) => ReactNode;
   refreshInventory?: () => Promise<void>;
   onClose: () => void;
@@ -173,6 +178,7 @@ function ExperimentBuilderContent({
   presentation = "modal",
   systemName,
   recording,
+  recordingTypeHref,
   phoneAlerts,
   sample,
   renderBenchCalibration,
@@ -188,18 +194,21 @@ function ExperimentBuilderContent({
   const calibrationRunning = !recordingOnly && Boolean(autoPairSession.live);
   const [step, setStep] = useState<BuilderStep>("setup");
   const templateAssignments = useMemo(() => template ? experimentDraftFromPortalExperiment(template, pairings).assignments : [], [template, pairings]);
+  const [carried] = useState(() => experiment || template ? null : takeTypeSwitchDraft(projectId));
   const [draft, setDraft] = useState<ExperimentDraft>(() =>
     experiment
       ? experimentDraftFromPortalExperiment(experiment, pairings)
       : template
       ? { ...experimentDraftFromPortalExperiment(template, pairings), name: `${template.name} copy`, start_date: null, assignments: [], questions: [] }
-      : { ...manualExperimentDraft(pairings), ...(recordingOnly ? { mode: "observation" as const } : {}) }
+      : { ...manualExperimentDraft(pairings), ...(recordingOnly ? { mode: recording?.initialMode ?? "observation" as const } : {}),
+          ...(carried ? { name: carried.name, description: carried.description, start_date: carried.start_date } : {}) }
   );
   const [benchOpened, setBenchOpened] = useState(draft.mode === "calibration");
   const [offerObservation] = useState(draft.mode === "observation");
   // Pots are assigned to treatment groups. An experiment being edited brings its own groups and a copied one brings
   // the groups of the original; a new one starts with Control and Drought.
-  const [initialGrouping] = useState(() => groupsFromAssignments(experiment ? draft.assignments : templateAssignments, recordingOnly));
+  const [initialGrouping] = useState(() => carried?.groups.length ? { groups: carried.groups, groupByPot: {} }
+    : groupsFromAssignments(experiment ? draft.assignments : templateAssignments, recordingOnly));
   const [groups, setGroups] = useState<ExperimentGroup[]>(initialGrouping.groups);
   const [groupByPot, setGroupByPot] = useState<Record<string, string>>(experiment ? initialGrouping.groupByPot : {});
   const [activeGroupId, setActiveGroupId] = useState(initialGrouping.groups[0].id);
@@ -383,7 +392,7 @@ function ExperimentBuilderContent({
     return { byPot, model: { fieldMap, available, occupancy, assignable, potNumbers, unpaired, locked: new Set<number>(), unconfirmed: new Set<number>() } };
   }, [recordingOnly, editing, repeatedNumbers, listedPairings]);
   // A system without valves keeps Control in its usual place, switched off, and records observations instead.
-  const shownModes = recordingOnly || offerObservation ? [...modeOptions, observationOption] : modeOptions;
+  const shownModes = recordingOnly || offerObservation || recordingTypeHref ? [...modeOptions, observationOption] : modeOptions;
   const noValves = "No valves on this system";
   const modeLabel = [...modeOptions, observationOption].find(([mode]) => mode === draft.mode)?.[1] ?? "Control";
   const confirming = Boolean(controlPlan);
@@ -434,6 +443,16 @@ function ExperimentBuilderContent({
       }),
     }));
     clearReview();
+  };
+
+  // A type this form does not set up opens the system's other form, with the name and groups already typed.
+  const chooseMode = (mode: ExperimentDraft["mode"]) => {
+    const href = editing ? undefined
+      : recordingOnly ? (mode === "controlled" ? recording?.controlHref : undefined)
+      : mode === "controlled" ? undefined : recordingTypeHref?.(mode);
+    if (!href) { updateMode(mode); return; }
+    keepTypeSwitchDraft(projectId, { name: draft.name, description: draft.description, start_date: draft.start_date, groups });
+    window.location.assign(href);
   };
 
   // A click puts a free pot in the active group, moves a pot from another group into it, or takes it back out.
@@ -906,9 +925,9 @@ function ExperimentBuilderContent({
                           className={draft.mode === mode ? "is-selected" : ""}
                           key={mode}
                           aria-pressed={draft.mode === mode}
-                          disabled={recordingOnly && mode === "controlled"}
-                          title={recordingOnly && mode === "controlled" ? noValves : description}
-                          onClick={() => updateMode(mode)}
+                          disabled={recordingOnly && mode === "controlled" && !recording?.controlHref}
+                          title={recordingOnly && mode === "controlled" && !recording?.controlHref ? noValves : description}
+                          onClick={() => chooseMode(mode)}
                         >
                           {label}
                         </button>

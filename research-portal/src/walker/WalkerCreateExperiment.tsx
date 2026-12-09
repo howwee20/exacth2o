@@ -14,6 +14,12 @@ async function latestLoggedProbe(pair: PairingRow) {
   return data?.[0] ?? null;
 }
 
+/** The type chosen on the watered form, which sends Calibration and Observation here. */
+function requestedType() {
+  const type = new URLSearchParams(window.location.search).get("type");
+  return type === "calibration" || type === "observation" ? type : undefined;
+}
+
 type Props = {
   study?: WalkerPortalExperiment | null;
   duplicate?: boolean;
@@ -55,7 +61,9 @@ export function WalkerCreateExperiment({study, duplicate, presentation = "modal"
       projectId={walkerProjectId} deviceId={walkerDeviceId} experimentName={draft.name} pairings={pairings.filter(pairing => pairing.sensor_key)}
       targets={draft.assignments.map(row => row.pairing_name)} config={null} loggedReading={latestLoggedProbe}
       controllerState={null} commandBusy={false} commandError={null} progress={null} />}
-    recording={{reservations, readinessReason, autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller"}) : undefined,
+    recording={{reservations, readinessReason, initialMode: study ? undefined : requestedType(),
+      controlHref: !study && canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller",type:"control"}) : undefined,
+      autoPairHref: canOpenAutoPair ? portalRouteHref({view:"new-experiment"}, {project:walkerProjectId,setup:"controller"}) : undefined,
       save: async draft => {
         const editing = study && !duplicate;
         try {

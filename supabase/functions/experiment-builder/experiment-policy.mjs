@@ -100,6 +100,42 @@ function finiteNumber(value) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+const zonePotName = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i;
+
+/** True when a controller names any pairing some other way than "ZoneN-PotM", so its pots come from its valve routes. */
+export function needsRoutePositions(configRow) {
+  const pairings = Array.isArray(record(configRow).pairings) ? record(configRow).pairings : [];
+  return pairings.some((pairing) => { const name = text(record(pairing).name, 120); return name && !zonePotName.test(name); });
+}
+
+/**
+ * Where each such pairing physically sits: the pot of the one confirmed valve route its valve is
+ * wired to, in the usual zones of 25. A pairing on an unconfirmed valve, or on a valve two routes
+ * claim, gets no position and so is never offered for an experiment.
+ */
+export function routePositions(configRow, routes) {
+  const pots = new Map();
+  for (const route of Array.isArray(routes) ? routes : []) {
+    const { status, relay_address: relay, channel, pot_number: pot } = record(route);
+    if (status !== "confirmed" || !Number.isInteger(relay) || !Number.isInteger(channel) || !Number.isInteger(pot) || pot < 1) continue;
+    const key = `${relay}:${channel}`;
+    pots.set(key, pots.has(key) ? null : pot);
+  }
+  const positions = new Map();
+  const pairings = Array.isArray(record(configRow).pairings) ? record(configRow).pairings : [];
+  for (const rawPairing of pairings) {
+    const pairing = record(rawPairing);
+    const name = text(pairing.name, 120);
+    if (!name || zonePotName.test(name)) continue;
+    const valve = record(pairing.Valve);
+    const relay = /^0x([0-9a-f]{1,2})$/i.exec(text(valve.relayAddress, 120));
+    const channel = /^\d{1,2}$/.test(text(valve.address, 40)) ? Number(text(valve.address, 40)) : null;
+    const pot = relay && channel !== null ? pots.get(`${parseInt(relay[1], 16)}:${channel}`) : null;
+    if (pot) positions.set(name, { zone: Math.ceil(pot / 25), pot_number: pot });
+  }
+  return positions;
+}
+
 export function inventoryFromDeviceConfig(configRow, physicalPositions = new Map()) {
   const row = record(configRow);
   const configPairings = Array.isArray(row.pairings) ? row.pairings : [];
@@ -117,7 +153,7 @@ export function inventoryFromDeviceConfig(configRow, physicalPositions = new Map
     const pairing = record(rawPairing);
     const name = text(pairing.name, 120);
     const physical = physicalPositions.get(name);
-    const label = /^(?:[A-Za-z][A-Za-z0-9 _]*-)?Zone(\d+)-Pot(\d+)$/i.exec(name);
+    const label = zonePotName.exec(name);
     const sensor = record(pairing.Sensor);
     const valve = record(pairing.Valve);
     const calibration = record(pairing.Calibration);

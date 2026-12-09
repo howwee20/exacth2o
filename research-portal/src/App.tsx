@@ -47,7 +47,7 @@ import { type DataMode,rollingExperimentHistoryMs,visibleExperimentPairings } fr
 import { errorMessage,freshControllerState,runtimeStateIsFresh } from "./portalFormat";
 import { countText } from "./countText";
 import { orderedPairings,plantGroupForPairing,treatmentForPairing } from "./portalPresentation";
-import { navigatePortal,type PortalRoute,settingsSectionFromSearch,usePortalQueryValue,usePortalRoute } from "./portalRoute";
+import { navigatePortal,portalRouteHref,type PortalRoute,settingsSectionFromSearch,usePortalQueryValue,usePortalRoute } from "./portalRoute";
 import { portalSystemName } from "./portalProjectContext";
 import { initialSalesSupportData } from "./portalState";
 import { type ChartSeries,type DeviceConfigState,type DeviceHealthSnapshot,type DeviceRuntimeState,type ExperimentGraphMode,type HealthSelectedDetail,type LoadState,type PortalAccess,type PortalView,type PotPreset,type RefreshOptions,type SettingsSection,type TimeWindow } from "./portalTypes";
@@ -897,7 +897,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       template={newExperimentPage ? null : duplicateExperiment}
       presentation={newExperimentPage ? "inline" : "modal"}
       phoneAlerts={!isDemo} sample={isDemo}
-      systemName={portalSystemName(activeProjectId, portalAccess?.projectName)}
+      systemName={activeProjectId === walkerProjectId ? "Walker Pi" : portalSystemName(activeProjectId, portalAccess?.projectName)}
+      recordingTypeHref={newExperimentPage && activeProjectId === walkerProjectId && new URLSearchParams(location.search).get("type") === "control"
+        ? mode => portalRouteHref({ view: "walker-new-experiment" }, { project: walkerProjectId, type: mode }) : undefined}
       renderBenchCalibration={(draft, choose) => <FeatureBoundary name="Soil calibration"><BenchCalibration key={activeProjectId + ":" + activeDeviceId}
         projectId={activeProjectId} deviceId={activeDeviceId} experimentName={draft.name} choice={draft.bench_calibration_name ?? ""} choose={choose}
         pairings={visibleExperimentPairings(data.pairings)} targets={draft.assignments.map(a => a.pairing_name)}

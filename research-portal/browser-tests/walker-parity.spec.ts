@@ -8,7 +8,7 @@ const user = { id, email: 'walker-researcher@example.invalid', aud: 'authenticat
 const hour = 3_600_000, day = 24 * hour;
 const shortDay = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: 'America/Detroit', month: 'short', day: 'numeric' }).format(ms);
 
-type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown>; rulesAdmin?: boolean; potReservations?: unknown[]; linkedControlPlan?: boolean };
+type Options = { heartbeat?: 'online' | 'offline' | 'unknown'; study?: Record<string, unknown>; rulesAdmin?: boolean; potReservations?: unknown[]; linkedControlPlan?: boolean; machineAccess?: boolean };
 async function open(page: Page, options: Options = {}) {
   const now = Date.now();
   const started = now - 29 * day;
@@ -53,7 +53,7 @@ async function open(page: Page, options: Options = {}) {
     else if (path === '/functions/v1/rhee-discovery' && options.linkedControlPlan) data = {machine:null,run:null};
     else if (path.endsWith('/walker_observation_sensor_metadata')) data = [...sensors, {source_sensor_id:770,position_number:1,source_pairing_name:'1-a',display_label:'1-a',sensor_key:'D30GQN2S:a',board_serial_id:'D30GQN2S',quality_flags:{planning_probe:{board:'D30GQN2P',address:'a',serial:'T12-00163414'}}}];
     else if (path.endsWith('/walker_water_rules_admin')) data = Boolean(options.rulesAdmin);
-    else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
+    else if (path.endsWith('/walker_study_setup_access')) data = { can_edit_any: false, autopair_ready: false, can_open_autopair: Boolean(options.machineAccess), reason: 'Walker Pi records sensors only. Calibration needs the ExactH2O controller service on this Pi and its valve routes confirmed.' };
     else if (path.endsWith('/walker_live_observation_snapshot')) data = live(request.postDataJSON()?.requested_window_hours ?? 72);
     else if (path.endsWith('/walker_latest_recorded_snapshot')) data = live(72);
     else if (path === '/rest/v1/walker_experiment_revisions') data = [
@@ -287,6 +287,24 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await expect(page.getByRole('region', {name:'Soil calibration worksheet'}).getByLabel('Add calibration probe')).toBeEnabled();
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 51 · D30GQN2S:1');
   await page.screenshot({ path: test.info().outputPath('walker-new-experiment.png'), fullPage: true });
+});
+
+test('Control on Walker opens the watered setup with the name already typed, and Observation comes back', async ({ page }) => {
+  await open(page, { machineAccess: true });
+  await page.goto('/portal?view=new-experiment&project=' + project);
+  const types = page.getByRole('group', { name: 'Experiment type' });
+  await expect(types.getByRole('button', { name: 'Observation' })).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Experiment name', { exact: true }).fill('Drought trial');
+  await expect(types.getByRole('button', { name: 'Control' })).toBeEnabled();
+  await types.getByRole('button', { name: 'Control' }).click();
+  await expect(page).toHaveURL(/view=new-experiment&project=[0-9a-f-]+&setup=controller&type=control$/);
+  expect(await page.evaluate(() => JSON.parse(sessionStorage.getItem('exacth2o:new-experiment-type-switch') ?? 'null')))
+    .toMatchObject({ projectId: project, name: 'Drought trial', groups: [{ name: 'Control' }, { name: 'Drought' }] });
+  // Calibration and Observation on that form lead back here, with the type chosen.
+  await page.goto('/portal?view=walker-new-experiment&type=calibration&project=' + project);
+  await expect(page.getByLabel('Experiment name', { exact: true })).toHaveValue('Drought trial');
+  await expect(page.getByRole('group', { name: 'Experiment type' }).getByRole('button', { name: 'Calibration' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => sessionStorage.getItem('exacth2o:new-experiment-type-switch'))).toBeNull();
 });
 
 test('Walker shows one linked study and excludes its matched and pending pots in New experiment', async ({ page }) => {

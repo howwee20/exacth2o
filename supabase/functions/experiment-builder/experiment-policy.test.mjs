@@ -5,6 +5,8 @@ import {
   compileControlPlan,
   controllerCommandChannelIssue,
   inventoryFromDeviceConfig,
+  needsRoutePositions,
+  routePositions,
   normalizeDraft,
   occupancyRefusal,
   responseOutputText,
@@ -451,4 +453,34 @@ test("an off pot (target 40, 0 s opening) is off everywhere and stays off when i
   // A 0 interval is off too.
   const noInterval = inventoryFromDeviceConfig({ ...config, pairings: [{ ...config.pairings[0], MeasurementInterval: 0 }] });
   assert.equal(safeInventoryForModel(noInterval)[0].current_watering_enabled, false);
+});
+
+test("a controller with its own pairing names takes each pot from its confirmed valve route", () => {
+  const pairing = (name, relayAddress, address, sensor) => ({
+    name, groupId: null, WTCPercentLimit: 0, ValveOpenTime: 0, MeasurementInterval: 600000,
+    Sensor: { boardSerialId: "D30GQN2P", address: sensor }, Valve: { relayAddress, address: String(address) },
+    Calibration: { name: "Walker mix" },
+  });
+  const walker = { pairings: [
+    pairing("27-C", "0x20", 3, "c"), pairing("28-D", "0x20", 4, "d"), pairing("29-E", "0x24", 29, "e"),
+    pairing("30-F", "0x20", 9, "f"), pairing("Zone1-Pot05", "0x20", 3, "g"),
+  ], groups: [] };
+  const routes = [
+    { pot_number: 51, status: "confirmed", relay_address: 32, channel: 3 },
+    { pot_number: 52, status: "confirmed", relay_address: 32, channel: 4 },
+    { pot_number: 29, status: "needs_confirmation", relay_address: 36, channel: 29 },
+    // Two routes claiming one valve identify no pot.
+    { pot_number: 60, status: "confirmed", relay_address: 32, channel: 9 },
+    { pot_number: 61, status: "confirmed", relay_address: 32, channel: 9 },
+  ];
+  assert.equal(needsRoutePositions(walker), true);
+  assert.equal(needsRoutePositions({ pairings: [walker.pairings[4]] }), false);
+  const positions = routePositions(walker, routes);
+  assert.deepEqual([...positions], [["27-C", { zone: 3, pot_number: 51 }], ["28-D", { zone: 3, pot_number: 52 }]]);
+  // Without routes the controller's own names identify no pot, as before.
+  assert.deepEqual(inventoryFromDeviceConfig(walker).map((pot) => pot.name), ["Zone1-Pot05"]);
+  const inventory = inventoryFromDeviceConfig(walker, positions);
+  assert.deepEqual(inventory.map(({ name, zone, pot_number, valve_key }) => [name, zone, pot_number, valve_key]), [
+    ["27-C", 3, 51, "0x20:3"], ["28-D", 3, 52, "0x20:4"], ["Zone1-Pot05", 1, 5, "0x20:3"],
+  ]);
 });
