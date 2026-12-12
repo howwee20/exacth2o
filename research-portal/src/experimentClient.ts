@@ -154,16 +154,16 @@ export type WateringReview = {
 };
 
 /** What a watering change would do. Nothing is changed and nothing is sent to a controller. */
-export function reviewExperimentWatering(projectId: string, experimentId: string, action: WateringAction, targets?: Record<string, number | null>) {
-  return invokeExperimentBuilder<WateringReview>({ action: "watering_preflight", project_id: projectId, experiment_id: experimentId, watering_action: action, targets });
+export function reviewExperimentWatering(projectId: string, experimentId: string, action: WateringAction, targets?: Record<string, number | null>, pulseSeconds?: number) {
+  return invokeExperimentBuilder<WateringReview>({ action: "watering_preflight", project_id: projectId, experiment_id: experimentId, watering_action: action, targets, pulse_seconds: pulseSeconds });
 }
 
 /** Applies the reviewed watering change. The controller receives it as a reviewed plan, the same way an edit does. */
-export function applyExperimentWatering({ projectId, experimentId, action, targets, reviewToken }: {
-  projectId: string; experimentId: string; action: WateringAction; targets?: Record<string, number | null>; reviewToken: string;
+export function applyExperimentWatering({ projectId, experimentId, action, targets, pulseSeconds, reviewToken }: {
+  projectId: string; experimentId: string; action: WateringAction; targets?: Record<string, number | null>; pulseSeconds?: number; reviewToken: string;
 }) {
   return invokeExperimentBuilder<{ experiment_id: string; command_count: number; status: "applying" | "applied"; recording_state: string }>({
-    action: "watering_apply", project_id: projectId, experiment_id: experimentId, watering_action: action, targets, review_token: reviewToken, confirm: true,
+    action: "watering_apply", project_id: projectId, experiment_id: experimentId, watering_action: action, targets, pulse_seconds: pulseSeconds, review_token: reviewToken, confirm: true,
   });
 }
 

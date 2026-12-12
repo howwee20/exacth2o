@@ -7,6 +7,7 @@ import {
   reviewedState,
   sensorProvenance,
   studyDraft,
+  pulseSecondsOrNull,
   wateringAction,
   wateringDraft,
   wateringPolicy,
@@ -211,4 +212,48 @@ test("a pot with a 0 s controller opening stays off until Start is explicitly re
   assert.equal(review.pots[0].watering_before, false);
   assert.equal(review.pots[0].target_before, null);
   assert.equal(review.reason, "Watering off");
+});
+
+test("a pulse length changes only how long watering pots open, and is reviewed like any other change", () => {
+  // Three pots already watering at 25% with a 5 s opening, and one pot that is off.
+  const inventory = inventoryFor([pairing(1, 25), pairing(2, 25), pairing(3, 25), pairing(4)]
+    .map((item) => ({ ...item, ValveOpenTime: 5000 })));
+  const spec = { assignments: [1, 2, 3].map((pot) => ({ pairing_name: `Zone1-Pot${pot}`, watering_enabled: true,
+    target_vwc_percent: 25, valve_open_seconds: 5, measurement_interval_minutes: 10 }))
+    .concat([{ pairing_name: "Zone1-Pot4", watering_enabled: false, target_vwc_percent: null, valve_open_seconds: null, measurement_interval_minutes: 10 }]) };
+  const running = { ...calibrationTest, watering_state: "controller_managed" };
+  const base = studyDraft(running, spec, rows(4), inventory);
+
+  // With nothing chosen, Start on a running experiment changes nothing.
+  const same = compileControlPlan(wateringDraft(base, "start_watering"), inventory);
+  assert.equal(same.plan.commands.length, 0);
+  assert.equal(wateringReview({ action: "start_watering", experiment: running, base, next: same.draft, plan: same.plan, inventory }).reason, "Watering already on");
+
+  const next = wateringDraft(base, "start_watering", { pulseSeconds: 2 });
+  // The pot that is off keeps the opening it had.
+  assert.deepEqual(next.assignments.map((item) => item.valve_open_seconds), [2, 2, 2, 5]);
+  assert.deepEqual(next.assignments.map((item) => item.target_vwc_percent), [25, 25, 25, null]);
+  assert.deepEqual(next.assignments.map((item) => item.watering_enabled), [true, true, true, false]);
+  const { draft, plan, messages } = compileControlPlan(next, inventory);
+  assert.deepEqual(messages, []);
+  const writes = plan.commands.filter((command) => command.command_type === "bulk_update_pairings");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].payload.pairing_names, ["Zone1-Pot1", "Zone1-Pot2", "Zone1-Pot3"]);
+  assert.equal(writes[0].payload.open_time_seconds, 2);
+  assert.equal(writes[0].payload.target_vwc, 25);
+  const review = wateringReview({ action: "start_watering", experiment: running, base, next: draft, plan, inventory });
+  assert.equal(review.can_apply, true);
+  assert.deepEqual(review.pots.map((pot) => pot.valve_open_seconds), [2, 2, 2, 5]);
+  assert.deepEqual(review.pots.map((pot) => pot.changes), [true, true, true, false]);
+  // The approval covers the pulse: a review of 2 s does not approve 3 s.
+  const token = (seconds) => {
+    const compiled = compileControlPlan(wateringDraft(base, "start_watering", { pulseSeconds: seconds }), inventory);
+    return reviewedState({ action: "start_watering", experiment: running, configHash: "h", next: compiled.draft, plan: compiled.plan, actorId: "u" });
+  };
+  assert.notEqual(token(2), token(3));
+});
+
+test("only a pulse the editors accept is used", () => {
+  for (const value of [1, 1.5, 2, 120]) assert.equal(pulseSecondsOrNull(value), value);
+  for (const value of [0, 0.5, 2.25, 121, -2, "2", null, undefined, Number.NaN]) assert.equal(pulseSecondsOrNull(value), null);
 });

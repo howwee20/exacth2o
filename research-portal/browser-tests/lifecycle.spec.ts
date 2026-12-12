@@ -108,27 +108,28 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await signIn(page);
   // "Calibration Test": twelve pots, watering off. Pots 1-7 have a measured sensor match, 8-12 were assigned by order.
   const pots = Array.from({ length: 12 }, (_, index) => `Zone1-Pot${index + 1}`);
-  const study = { status: 'active', watering: false, target: null as number | null, paused_at: null as string | null, kept: null as number | null,
+  const study = { status: 'active', watering: false, target: null as number | null, pulse: 2, paused_at: null as string | null, kept: null as number | null,
     recording_state: 'recording', recording_stopped_at: null as string | null, ended_at: null as string | null };
-  const sent: { action: string; watering_action?: string; lifecycle_action?: string; targets?: Record<string, number | null> }[] = [];
+  const sent: { action: string; watering_action?: string; lifecycle_action?: string; targets?: Record<string, number | null>; pulse_seconds?: number }[] = [];
   const forbidden: string[] = [];
   let token = 0;
   const catalogRow = () => ({ id: 'cal-id', slug: 'calibration-test', name: 'Calibration Test', description: '', mode: 'calibration', status: study.status,
     watering_state: study.watering ? 'controller_managed' : 'off', started_at: iso(-3_600_000), ended_at: study.ended_at, current_revision_id: 'rev-1', current_version: 1,
     pairing_names: pots, assignments: pots.map((name, index) => ({ pairing_name: name, zone: 1, pot_number: index + 1, target_vwc_percent: study.target, measurement_interval_minutes: 1 })),
     recording_state: study.recording_state, recording_pauses: [], recording_stopped_at: study.recording_stopped_at });
-  const reviewFor = (action: string, targets?: Record<string, number | null>) => {
+  const reviewFor = (action: string, targets?: Record<string, number | null>, pulseSeconds?: number) => {
+    const pulse = action === 'start_watering' && pulseSeconds != null ? pulseSeconds : study.pulse;
     const target = action === 'resume' ? study.kept : action === 'start_watering' ? (targets ? targets[pots[0]] ?? null : study.target) : null;
     const on = action === 'start_watering' || action === 'resume' ? target != null : false;
-    const changes = on !== study.watering || (on && target !== study.target);
-    const reason = action === 'start_watering' && !on ? 'Set a target' : action === 'stop_watering' && !study.watering ? 'Watering already off'
+    const changes = on !== study.watering || (on && (target !== study.target || pulse !== study.pulse));
+    const reason = action === 'start_watering' && !on ? 'Set a target' : action === 'start_watering' && !changes ? 'Watering already on' : action === 'stop_watering' && !study.watering ? 'Watering already off'
       : action === 'pause' && !study.watering ? 'Watering off' : action === 'resume' && !study.paused_at ? 'Not paused' : '';
     return { experiment_id: 'cal-id', experiment_slug: 'calibration-test', experiment_name: 'Calibration Test', watering_action: action, can_apply: !reason, reason,
       command_count: changes ? 3 : 0, controller_pauses: changes, watering_changes: changes, recording_stops: action === 'stop' && study.recording_state !== 'stopped',
       watering_after: on ? 'on' : 'off', review_token: `token-${++token}`,
       pots: pots.map((name, index) => ({ pairing_name: name, pot_number: index + 1, watering_before: study.watering, target_before: study.watering ? study.target : null,
         watering_after: on, target_after: on ? target : null, planned_target: action === 'start_watering' && targets ? targets[name] ?? null : study.target ?? study.kept,
-        valve_open_seconds: 2, changes, sensor: index < 7 ? 'matched' : 'by_order' })) };
+        valve_open_seconds: pulse, changes, sensor: index < 7 ? 'matched' : 'by_order' })) };
   };
   await page.route('https://*.supabase.co/**', async route => {
     const url = new URL(route.request().url());
@@ -155,14 +156,14 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
         : url.searchParams.get('select') === 'id, server_received_at' ? [{ id: 1, server_received_at: iso(0) }] : [];
     } else if (url.pathname.endsWith('/functions/v1/experiment-builder')) {
       const body = route.request().postDataJSON();
-      sent.push({ action: body.action, watering_action: body.watering_action, lifecycle_action: body.lifecycle_action, targets: body.targets });
+      sent.push({ action: body.action, watering_action: body.watering_action, lifecycle_action: body.lifecycle_action, targets: body.targets, pulse_seconds: body.pulse_seconds });
       expect(body.project_id).toBe(project);
-      if (body.action === 'watering_preflight') { expect(body.experiment_id).toBe('cal-id'); data = reviewFor(body.watering_action, body.targets); }
+      if (body.action === 'watering_preflight') { expect(body.experiment_id).toBe('cal-id'); data = reviewFor(body.watering_action, body.targets, body.pulse_seconds); }
       else if (body.action === 'watering_apply') {
         // Only the plan that was just reviewed is applied.
         expect(body).toMatchObject({ experiment_id: 'cal-id', confirm: true, review_token: `token-${token}` });
-        const reviewed = reviewFor(body.watering_action, body.targets);
-        if (body.watering_action === 'start_watering') { study.watering = true; study.target = body.targets[pots[0]]; study.paused_at = null; study.kept = null; }
+        const reviewed = reviewFor(body.watering_action, body.targets, body.pulse_seconds);
+        if (body.watering_action === 'start_watering') { study.watering = true; study.target = body.targets[pots[0]]; study.pulse = body.pulse_seconds ?? study.pulse; study.paused_at = null; study.kept = null; }
         else if (body.watering_action === 'pause') { study.kept = study.target; study.watering = false; study.paused_at = iso(0); }
         else if (body.watering_action === 'resume') { study.watering = true; study.target = study.kept; study.paused_at = null; study.kept = null; }
         else { study.watering = false; study.paused_at = null; if (body.watering_action === 'stop') { study.recording_state = 'stopped'; study.recording_stopped_at = iso(0); } }
@@ -219,13 +220,31 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   const stopWatering = page.locator('.px-exp-head').getByRole('button', { name: 'Stop automatic watering', exact: true });
   await expect(stopWatering).toBeEnabled();
 
+  // Watering settings: the same review on an experiment that is watering, to change how long each watering runs.
+  await more(page).click();
+  await menu(page, 'Watering settings').click();
+  const settingsReview = page.getByRole('dialog', { name: 'Watering settings' });
+  const pulse = settingsReview.getByRole('spinbutton', { name: 'Pulse, seconds' });
+  await expect(pulse).toHaveValue('2');
+  // Nothing has changed yet, so there is nothing to apply and no warning.
+  await expect(settingsReview.getByRole('alert')).toHaveCount(0);
+  await expect(settingsReview.getByRole('button', { name: 'Apply', exact: true })).toBeDisabled();
+  await pulse.fill('1.5');
+  await pulse.press('Enter');
+  await expect(settingsReview.locator('tbody tr').first().locator('td').nth(3)).toHaveText('1.5 s');
+  await expect(settingsReview.getByRole('spinbutton', { name: 'Target for pot 12' })).toHaveValue('30');
+  await settingsReview.getByRole('button', { name: 'Apply', exact: true }).click();
+  await expect(settingsReview).toHaveCount(0);
+  expect(sent.at(-1)).toMatchObject({ action: 'watering_apply', watering_action: 'start_watering', pulse_seconds: 1.5, targets: Object.fromEntries(pots.map(name => [name, 30])) });
+  await expect(stopWatering).toBeEnabled();
+
   // Pause, by pointer: watering off through the same review, recording continues.
   await more(page).click();
   await menu(page, 'Pause').click();
   const pauseReview = page.getByRole('dialog', { name: 'Pause' });
   await expect(pauseReview.getByRole('list', { name: 'What changes' }).getByRole('listitem'))
     .toHaveText(['Watering off · 12 pots', 'Recording continues', '12 pots change on the controller', 'Shared controller pauses while settings apply']);
-  await expect(pauseReview.locator('tbody tr').first().locator('td')).toHaveText(['1', '30%', 'Off', '2 s', 'Matched']);
+  await expect(pauseReview.locator('tbody tr').first().locator('td')).toHaveText(['1', '30%', 'Off', '1.5 s', 'Matched']);
   await pauseReview.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(page.getByText(/^Paused .* · watering off · recording$/)).toBeVisible();
   await expect(start).toBeEnabled();
@@ -237,7 +256,7 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await menu(page, 'Resume').focus();
   await page.keyboard.press('Enter');
   const resumeReview = page.getByRole('dialog', { name: 'Resume' });
-  await expect(resumeReview.locator('tbody tr').first().locator('td')).toHaveText(['1', 'Off', '30%', '2 s', 'Matched']);
+  await expect(resumeReview.locator('tbody tr').first().locator('td')).toHaveText(['1', 'Off', '30%', '1.5 s', 'Matched']);
   await resumeReview.getByRole('button', { name: 'Resume', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByText(/^Paused/)).toHaveCount(0);
@@ -322,7 +341,7 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await expect(menu(page, 'Archive experiment')).toBeVisible();
 
   // Restoring asked for no watering change, and the browser never queued a controller command itself.
-  expect(sent.filter(item => item.action === 'watering_apply').map(item => item.watering_action)).toEqual(['start_watering', 'pause', 'resume', 'stop']);
+  expect(sent.filter(item => item.action === 'watering_apply').map(item => item.watering_action)).toEqual(['start_watering', 'start_watering', 'pause', 'resume', 'stop']);
   expect(sent.filter(item => item.action === 'lifecycle_apply').map(item => item.lifecycle_action)).toEqual(['complete', 'restore']);
   expect(forbidden).toEqual([]);
 

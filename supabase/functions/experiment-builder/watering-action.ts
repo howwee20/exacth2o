@@ -7,6 +7,7 @@
 import { compileControlPlan, controllerCommandChannelIssue } from "./experiment-policy.mjs";
 import { clean, isUuid, record, sha256 } from "./request-utils.mjs";
 import {
+  pulseSecondsOrNull,
   reviewedState,
   sensorProvenance,
   studyDraft,
@@ -108,9 +109,16 @@ export async function handleWateringAction(context: WateringContext): Promise<An
     return { status: 503, body: { error: "The experiment plan is unavailable." } };
   }
 
+  // A pulse length is optional. One that is sent must be one the editors accept.
+  const asksPulse = action === "start_watering" && body.pulse_seconds !== undefined && body.pulse_seconds !== null;
+  const pulseSeconds = asksPulse ? pulseSecondsOrNull(body.pulse_seconds) : null;
+  if (asksPulse && pulseSeconds === null) {
+    return { status: 400, body: { error: "Enter a pulse from 1 to 120 seconds." } };
+  }
   const base = studyDraft(experiment, revision.data.spec, assignments.data, inventory);
   const next = wateringDraft(base, action, {
     targets: action === "start_watering" ? record(body.targets) : null,
+    pulseSeconds,
     pausedPolicy: experiment.watering_paused_policy,
   });
   const compiled = compileControlPlan(next, inventory);

@@ -39,7 +39,7 @@ function WalkerStudyPage({onBack,userId,creating,controller}:{onBack:()=>void;us
   }, [userId]);
   const [record, setRecord] = useState<WalkerPortalExperiment | null>(() => id ? cachedWalkerExperiment(userId, id) : null);
   const [control, setControl] = useState<{ id: string; status: WalkerWateringStatus } | null>(null);
-  const [wateringDialog, setWateringDialog] = useState<{ id: string; action: "start_watering" | "stop_watering" } | null>(null);
+  const [wateringDialog, setWateringDialog] = useState<{ id: string; action: "start_watering" | "stop_watering"; settings?: boolean } | null>(null);
   const watering = control?.id === id ? control?.status : undefined;
   useEffect(() => {
     if (!id || creating) return;
@@ -143,6 +143,7 @@ function WalkerStudyPage({onBack,userId,creating,controller}:{onBack:()=>void;us
         {record && experiments.filter(x=>x.continues_study_id===record.id&&x.status!=="archived").map(x=><PortalLink key={x.id} to={{view:"walker"}} extra={{study:x.id}}>Open {x.name}</PortalLink>)}
         <button onClick={() => open(id,"create")}>Create experiment</button>
         {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
+        {id && watering?.experiment_id && watering.can_operate && wateringState.watering === "on" && <button onClick={() => setWateringDialog({ id, action: "start_watering", settings: true })}>Watering settings</button>}
         {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}
         {id && owns && <LifecycleMenuItems state={state} onChoose={choose} canDelete={Boolean(access?.can_edit_any)} />}
       </>}>
@@ -158,7 +159,7 @@ function WalkerStudyPage({onBack,userId,creating,controller}:{onBack:()=>void;us
         {...setupAccess}
         onClose={() => open(id)} onSaved={study => { remember(study); open(study.id); }} />}
     {id && watering?.experiment_id && wateringDialog?.id === id &&
-      <WateringReviewDialog projectId={walkerProjectId} experimentId={watering.experiment_id} action={wateringDialog.action}
+      <WateringReviewDialog projectId={walkerProjectId} experimentId={watering.experiment_id} action={wateringDialog.action} settings={wateringDialog.settings}
         onClose={() => setWateringDialog(null)} onApplied={async () => {
           const status = await loadWalkerWateringStatus(id);
           setControl({ id, status });

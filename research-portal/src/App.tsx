@@ -200,7 +200,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [deletingExperiment, setDeletingExperiment] = useState<PortalExperiment | null>(null);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   // A watering change under review: Start or Stop automatic watering, Pause, Resume or Stop.
-  const [wateringChange, setWateringChange] = useState<{ experiment: PortalExperiment; action: WateringAction } | null>(null);
+  const [wateringChange, setWateringChange] = useState<{ experiment: PortalExperiment; action: WateringAction; settings?: boolean } | null>(null);
   const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
@@ -1243,7 +1243,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         onClose={() => setDeletingExperiment(null)}
         onConfirm={async () => { await deleteArchivedExperiment(activeProjectId, deletingExperiment.id); await loadExperimentCatalog(); navigatePortal({ view: "home" }); }} /> : null}
       {wateringChange?.experiment.databaseId && canUseExperimentSettings ? <FeatureBoundary name="Watering"><WateringReviewDialog
-        projectId={activeProjectId} experimentId={wateringChange.experiment.databaseId} action={wateringChange.action}
+        projectId={activeProjectId} experimentId={wateringChange.experiment.databaseId} action={wateringChange.action} settings={wateringChange.settings}
         onClose={() => setWateringChange(null)} onApplied={loadExperimentCatalog}
       /></FeatureBoundary> : null}
       {settingsPanel}
@@ -1455,6 +1455,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           {experimentIsCompleted(routeExperiment, clockNowMs) ? null : <>
           <button onClick={() => { setEditingExperiment(routeExperiment);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Edit experiment</button>
           <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
+          {canUseExperimentSettings && routeExperiment.databaseId && studyState(routeExperiment, { nowMs: clockNowMs }).watering === "on"
+            ? <button onClick={() => setWateringChange({ experiment: routeExperiment, action: "start_watering", settings: true })}>Watering settings</button> : null}
           </>}
           <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
           {/* Pause, Resume, Stop, Complete, Archive and Restore, with the recording-only actions named apart. */}

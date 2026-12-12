@@ -12,12 +12,15 @@ const percent = (value: number | null) => value == null ? "—" : `${value}%`;
  * Review, then apply, one watering change: Start or Stop automatic watering, Pause, Resume or Stop.
  * Every pot is listed with its target and how its sensor was assigned. Nothing changes until it is confirmed.
  */
-export function WateringReviewDialog({ projectId, experimentId, action, onClose, onApplied }: {
-  projectId: string; experimentId: string; action: WateringAction; onClose: () => void; onApplied: () => Promise<void> | void;
+export function WateringReviewDialog({ projectId, experimentId, action, settings = false, onClose, onApplied }: {
+  projectId: string; experimentId: string; action: WateringAction; /** Opened on an experiment that is already watering, to change its targets or pulse. */ settings?: boolean;
+  onClose: () => void; onApplied: () => Promise<void> | void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [review, setReview] = useState<WateringReview | null>(null);
   const [targets, setTargets] = useState<Record<string, string> | null>(null);
+  // Seconds each watering opens the valve, for every pot that waters. Empty leaves each pot's own.
+  const [pulse, setPulse] = useState<string | null>(null);
   const [checking, setChecking] = useState(true);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -31,13 +34,23 @@ export function WateringReviewDialog({ projectId, experimentId, action, onClose,
     const target = value.trim() === "" ? null : Number(value);
     return [name, target != null && Number.isFinite(target) ? target : null];
   }));
-  const load = (values: Record<string, string> | null) => {
+  const seconds = (value: string | null) => {
+    const number = value == null || value.trim() === "" ? Number.NaN : Number(value);
+    return action === "start_watering" && Number.isFinite(number) ? number : undefined;
+  };
+  const load = (values: Record<string, string> | null, pulseValue: string | null = pulse) => {
     const turn = ++request.current;
     setChecking(true); setProblem(null);
-    void reviewExperimentWatering(projectId, experimentId, action, action === "start_watering" && values ? chosen(values) : undefined)
+    void reviewExperimentWatering(projectId, experimentId, action, action === "start_watering" && values ? chosen(values) : undefined, seconds(pulseValue))
       .then(next => {
         if (turn !== request.current) return;
         setReview(next);
+        // The first answer fills the pulse when every pot shares one.
+        setPulse(current => {
+          if (current != null) return current;
+          const lengths = [...new Set(next.pots.filter(pot => pot.valve_open_seconds != null).map(pot => pot.valve_open_seconds))];
+          return lengths.length === 1 ? String(lengths[0]) : "";
+        });
         // The first answer fills the targets from the experiment's own plan.
         setTargets(current => current ?? Object.fromEntries(next.pots.map(pot => [pot.pairing_name, pot.planned_target == null ? "" : String(pot.planned_target)])));
       })
@@ -57,7 +70,7 @@ export function WateringReviewDialog({ projectId, experimentId, action, onClose,
     setSaving(true); setProblem(null);
     try {
       await applyExperimentWatering({ projectId, experimentId, action, reviewToken: review.review_token,
-        targets: action === "start_watering" && targets ? chosen(targets) : undefined });
+        targets: action === "start_watering" && targets ? chosen(targets) : undefined, pulseSeconds: seconds(pulse) });
       await onApplied();
       onClose();
     } catch (reason) {
@@ -67,10 +80,11 @@ export function WateringReviewDialog({ projectId, experimentId, action, onClose,
   };
   const starting = action === "start_watering";
   const unmatched = review?.pots.filter(pot => pot.sensor !== "matched") ?? [];
-  return <dialog ref={dialog} className="px-archive-dialog px-confirm-dialog px-watering-dialog" aria-label={titles[action]}
+  const title = settings && starting ? "Watering settings" : titles[action];
+  return <dialog ref={dialog} className="px-archive-dialog px-confirm-dialog px-watering-dialog" aria-label={title}
     onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}>
     <form method="dialog" onSubmit={event => { event.preventDefault(); void apply(); }}>
-      <h2>{titles[action]}</h2>
+      <h2>{title}</h2>
       {review ? <>
         <p className="px-confirm-name">{review.experiment_name}</p>
         <ul className="px-fact-list" aria-label="What changes">{wateringFacts(review).map(fact => <li key={fact}>{fact}</li>)}</ul>
@@ -80,6 +94,12 @@ export function WateringReviewDialog({ projectId, experimentId, action, onClose,
         {starting && targets ? <label className="px-watering-all">Target for all pots, % VWC
           <input type="number" min={0} max={80} step="any" inputMode="decimal" aria-label="Target for all pots"
             onBlur={event => { if (event.target.value.trim() !== "") setTarget(review.pots.map(pot => pot.pairing_name), event.target.value); }}
+            onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); (event.target as HTMLInputElement).blur(); } }} />
+        </label> : null}
+        {starting && pulse != null ? <label className="px-watering-all">Pulse, seconds
+          <input type="number" min={1} max={120} step={0.5} inputMode="decimal" aria-label="Pulse, seconds" value={pulse}
+            onChange={event => setPulse(event.target.value)}
+            onBlur={event => { if (seconds(event.target.value) !== undefined) load(targets, event.target.value); }}
             onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); (event.target as HTMLInputElement).blur(); } }} />
         </label> : null}
         <div className="px-table-wrap"><table className="px-table px-watering-table">
@@ -96,13 +116,13 @@ export function WateringReviewDialog({ projectId, experimentId, action, onClose,
             <td>{pot.sensor === "matched" ? sensorLabels.matched : <b>{sensorLabels[pot.sensor]}</b>}</td>
           </tr>)}</tbody>
         </table></div>
-        {!review.can_apply && review.reason ? <p className="px-notice is-bad" role="alert"><span>{review.reason}</span></p> : null}
+        {!review.can_apply && review.reason && !(settings && review.reason === "Watering already on") ? <p className="px-notice is-bad" role="alert"><span>{review.reason}</span></p> : null}
       </> : checking ? <p className="px-notice" role="status"><span>Checking…</span></p> : null}
       {problem ? <p className="px-notice is-bad" role="alert"><span>{problem}</span></p> : null}
       <div className="px-confirm-actions">
         <button type="button" className="px-button is-small" onClick={onClose} disabled={saving}>Cancel</button>
         <button type="submit" className="px-button is-small is-primary" disabled={!review?.can_apply || saving || checking} aria-busy={saving || checking}>
-          {saving ? "Applying…" : checking && review ? "Checking…" : titles[action]}
+          {saving ? "Applying…" : checking && review ? "Checking…" : settings && starting ? "Apply" : titles[action]}
         </button>
       </div>
     </form>

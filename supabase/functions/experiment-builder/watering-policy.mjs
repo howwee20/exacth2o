@@ -2,7 +2,7 @@
 // Pause, Resume and Stop. Each one is the experiment's own plan with only its watering changed, compiled
 // into the same reviewed controller plan an experiment edit uses. Pure: nothing here reads or writes.
 
-import { DEFAULT_VWC_WATERING_PULSE_SECONDS, wateringOn } from "../_shared/watering-rule.mjs";
+import { DEFAULT_VWC_WATERING_PULSE_SECONDS, WATERING_LIMITS, wateringOn } from "../_shared/watering-rule.mjs";
 
 export const WATERING_ACTIONS = Object.freeze(["start_watering", "stop_watering", "pause", "resume", "stop"]);
 
@@ -76,6 +76,12 @@ export function studyDraft(experiment, spec, assignments, inventory) {
   };
 }
 
+/** A pulse length the editors accept: 1 to 120 seconds in half-second steps. Anything else is no pulse. */
+export function pulseSecondsOrNull(value) {
+  const seconds = finite(value);
+  return seconds !== null && seconds >= 1 && seconds <= WATERING_LIMITS.openSeconds.max && Number.isInteger(seconds * 2) ? seconds : null;
+}
+
 /** The pots a plan waters, with their targets. The same shape the database keeps while watering is paused. */
 export function wateringPolicy(draft) {
   return (Array.isArray(record(draft).assignments) ? draft.assignments : [])
@@ -91,13 +97,15 @@ export function wateringPolicy(draft) {
 /**
  * The same experiment with one watering change applied.
  * `targets` (Start only) maps a pot to its target, or to null to leave that pot off.
+ * `pulseSeconds` (Start only) is how long each watering opens the valve, for every pot that waters.
  * `pausedPolicy` (Resume only) is what Pause kept.
  * @param {any} base
  * @param {string} action
- * @param {{targets?: Record<string, unknown> | null, pausedPolicy?: unknown}} [options]
+ * @param {{targets?: Record<string, unknown> | null, pulseSeconds?: number | null, pausedPolicy?: unknown}} [options]
  */
-export function wateringDraft(base, action, { targets = null, pausedPolicy = null } = {}) {
+export function wateringDraft(base, action, { targets = null, pulseSeconds = null, pausedPolicy = null } = {}) {
   const chosen = record(targets);
+  const pulse = pulseSecondsOrNull(pulseSeconds);
   const kept = new Map((Array.isArray(pausedPolicy) ? pausedPolicy : []).map((item) => [record(item).pairing_name, record(item)]));
   return {
     ...base,
@@ -112,7 +120,7 @@ export function wateringDraft(base, action, { targets = null, pausedPolicy = nul
           target_vwc_percent: target ?? assignment.target_vwc_percent,
           valve_open_seconds: target === null
             ? assignment.valve_open_seconds
-            : assignment.valve_open_seconds ?? DEFAULT_VWC_WATERING_PULSE_SECONDS,
+            : pulse ?? assignment.valve_open_seconds ?? DEFAULT_VWC_WATERING_PULSE_SECONDS,
         };
       }
       if (action === "resume") {
