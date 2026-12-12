@@ -14,7 +14,7 @@ export function LifecycleMenuItems({ state, onChoose, canDelete = false }: { sta
 export function WateringButton({ state, onChoose }: { state: StudyState; onChoose: (action: "start_watering" | "stop_watering") => void }) {
   const control = wateringControl(state);
   if (!control) return null;
-  return <button type="button" className="px-button is-small" disabled={control.disabled} onClick={() => onChoose(control.action)}>
+  return <button type="button" className="px-button is-small px-watering-button" disabled={control.disabled} onClick={() => onChoose(control.action)}>
     {control.label}{control.hint ? <small className="px-menu-hint"> · {control.hint}</small> : null}
   </button>;
 }

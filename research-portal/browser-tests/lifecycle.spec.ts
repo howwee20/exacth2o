@@ -310,6 +310,8 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await expect(page.getByRole('group', { name: 'Rhee Lab' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Calibration Test', exact: true })).toHaveCount(0);
   const archiveToggle = page.locator('.px-home-archive > summary');
+  // The Archive appears once the systems have reported; a key pressed before that reaches nothing.
+  await expect(archiveToggle).toBeVisible();
   await archiveToggle.focus();
   await page.keyboard.press('Enter');
   const archived = page.getByRole('link', { name: /^Calibration Test, Archived · .* · 12 pots$/ });

@@ -48,3 +48,31 @@
 .px-shell .px-new-experiment-page .xb-group.is-active { border-color: var(--px-water); box-shadow: none; }
 .px-shell .px-new-experiment-page .ac-map-pot { box-shadow: none; }
 .px-shell .px-new-experiment-page .moisture-row { border-color: #e5e5e7; box-shadow: none; }
+
+/* The experiment page and its VWC graph, the same way. */
+.px-shell .px-page.is-wide.px-experiment-page > .px-home-button,
+.px-shell .px-page.px-experiment-page .px-exp-head .px-toolbar > .px-button.is-small:not(.is-primary),
+.px-shell .px-page.px-experiment-page .px-pots-panel .px-button.is-small:not(.is-primary) { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--px-muted); font-weight: 400; }
+.px-shell .px-page.is-wide.px-experiment-page > .px-home-button:hover,
+.px-shell .px-page.px-experiment-page .px-exp-head .px-toolbar > .px-button.is-small:not(.is-primary):hover:not(:disabled),
+.px-shell .px-page.px-experiment-page .px-pots-panel .px-button.is-small:not(.is-primary):hover:not(:disabled) { background: none; color: var(--px-text); }
+.px-shell .px-page.px-experiment-page .px-exp-head .px-toolbar > .px-button.is-small:not(.is-primary):active { background: none; box-shadow: none; }
+.px-shell .px-page.px-experiment-page .px-exp-head .px-toolbar > .px-button.is-small.px-watering-button:not(:disabled) { color: var(--px-water); font-weight: 500; }
+.px-shell .px-page.px-experiment-page .px-exp-head .px-toolbar { gap: 18px; }
+.px-shell .px-page.px-experiment-page .px-pots-panel .px-button.is-small + .px-button.is-small { margin-left: 8px; }
+.px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure { border-color: #e5e5e7; background: none; box-shadow: none; }
+.px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] { border-color: #d2d2d7; background: #f5f5f7; box-shadow: none; }
+.px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure > span,
+.px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] > span { padding: 0; background: none; color: var(--px-muted); font-weight: 400; }
+.px-shell .px-experiment-page .px-pot-chart .chart-view-toggle { background: #f1f1f3; box-shadow: none; }
+.px-shell .px-experiment-page .px-pot-chart .chart-view-toggle button.is-selected { color: var(--px-text); box-shadow: 0 0 0 1px #e5e5e7; }
+.px-shell .px-experiment-page .px-pot-chart .px-split-toggle,
+.px-shell .px-experiment-page .px-pot-chart .expand-button { border-color: #e5e5e7; background: none; box-shadow: none; color: var(--px-muted); }
+.px-shell .px-experiment-page .px-pot-chart .px-split-toggle.is-selected { border-color: #d2d2d7; background: #f5f5f7; box-shadow: none; color: var(--px-text); }
+.px-shell .px-experiment-page .time-range-presets button { border-color: transparent; border-radius: 7px; background: none; color: var(--px-muted); }
+.px-shell .px-experiment-page .time-range-presets button:hover { color: var(--px-text); }
+.px-shell .px-experiment-page .time-range-presets button[aria-pressed="true"] { border-color: transparent; background: #f1f1f3; color: var(--px-text); }
+.px-shell .px-experiment-page .px-pots-panel .px-comparison-menu > summary { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; color: var(--px-muted); font-weight: 400; }
+.px-shell .px-experiment-page .px-pots-panel .px-comparison-menu > summary:hover { color: var(--px-text); }
+.px-shell .px-experiment-page .px-pots-panel .px-trace-actions { gap: 16px; }
+.px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-trace-row { border-color: #e5e5e7; border-radius: 9px; background: none; }
