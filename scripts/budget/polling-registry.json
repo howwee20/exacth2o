@@ -110,9 +110,9 @@
       "edge": false
     },
     "research-portal/src/walker/WalkerExperimentView.tsx": {
-      "scheduleVisiblePolling": 2,
+      "scheduleVisiblePolling": 3,
       "setInterval": 0,
-      "cadence": "Walker inventory snapshot every 60 seconds and indexed study readings every 15 seconds while a recording experiment is visible",
+      "cadence": "Walker inventory snapshot every 60 seconds and indexed study readings every 15 seconds while a recording experiment is visible; the controller's valve events every 5 min, as on every other machine, while a watered experiment is visible, database only",
       "edge": false
     },
     "research-portal/src/walker/WalkerPotInspector.tsx": {

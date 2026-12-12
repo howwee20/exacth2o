@@ -211,7 +211,7 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
       } catch { /* Keep the last record through a brief reconnect. */ }
     };
     void read();
-    const stop = scheduleVisiblePolling(read, 60_000);
+    const stop = scheduleVisiblePolling(read, 5 * 60_000);
     return () => { abort.abort(); stop(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- recordKey names the experiment, its window and its pots.
   }, [recordKey]);
