@@ -113,11 +113,14 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playb
     const seen = new Map<number,number>();
     const recorded = new Map<number,number>();
     // Only the fresh graph inventory can admit a key. Status polls publish new reads between history refreshes.
+    const since=(graph?.asOf ?? 0)-86400000;
     for(const [at,value,calibrated] of [...(graph?.samples[name] ?? []), ...(run.watch?.samples?.[name] ?? [])]){
-      if(at >= (graph?.asOf ?? 0)-86400000 && Number.isFinite(value) && value>0) {seen.set(at,value); if(replaying && Number.isFinite(calibrated)) recorded.set(at,calibrated);}
+      if(at >= since && Number.isFinite(value) && value>0) {seen.set(at,value); if(replaying && Number.isFinite(calibrated)) recorded.set(at,calibrated);}
     }
+    // The last trial's readings follow the same 24-hour limit; a run reopened days later must not stretch the graph back to them.
     for(const s of [...(run.trace?.before[name]??[]),...(run.trace?.after[name]??[])]) {
-      if(s.raw!==undefined && Number.isFinite(s.raw) && s.raw>0) seen.set(s.c??s.t,s.raw);
+      const at=s.c??s.t;
+      if(at >= since && s.raw!==undefined && Number.isFinite(s.raw) && s.raw>0) seen.set(at,s.raw);
     }
     const levels=[...seen].sort(([a],[b])=>a-b).flatMap(([timestampMs,count])=>{
       const value=raw ? count : recorded.has(timestampMs) ? recorded.get(timestampMs)! : graph?.coefficients.length ? graph.coefficients.reduceRight((v,c)=>v*count+c,0) : NaN;

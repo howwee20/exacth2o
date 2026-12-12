@@ -85,7 +85,7 @@ test('field continuation starts once and follows the live VWC leader after a rel
   const actions=await setup(page,true);
   const card=page.getByRole('region',{name:'Remaining pot sequence'});
   await expect(card.getByText(/Pot 1 = D30GQN2D:A/)).toBeVisible();
-  await card.getByRole('button',{name:'Start pots 4–12 · 10 seconds each'}).click();
+  await card.getByRole('button',{name:'Start pots 4–12 · 7 seconds each'}).click();
   await expect(card.getByText(/0.77 VWC points/)).toBeVisible();
   await expect(page.getByRole('button',{name:'VWC points',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.reload();

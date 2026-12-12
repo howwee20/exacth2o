@@ -7,7 +7,8 @@ test('Autopair is a page and survives refresh, Back, and old settings links', as
   await expect(page).toHaveURL(/\/demo\?view=autocalibrate$/);
   await expect(page.getByRole('heading', {name:'Autopair', level:1})).toBeVisible();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('.ac-map-pot')).toHaveCount(100);
+  // With no machine map, the map runs to the highest pot the system has: the demo's pots end at 124.
+  await expect(page.locator('.ac-map-pot')).toHaveCount(124);
   await page.reload();
   await expect(page.getByRole('heading', {name:'Autopair', level:1})).toBeVisible();
   await page.getByRole('link', {name:'← Home', exact:true}).click();

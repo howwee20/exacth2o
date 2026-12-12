@@ -84,7 +84,7 @@ test('experiment setup: one confirmation tests exactly the experiment pots, with
     }));
   });
   expect(pulses).toEqual([1, 2, 4, 6].map(pot => ({
-    pairings: [`Zone1-Pot${pot}`], seconds: 3, status: 'succeeded', failSafe: 'controller_timed_pulse',
+    pairings: [`Zone1-Pot${pot}`], seconds: 7, status: 'succeeded', failSafe: 'controller_timed_pulse',
   })));
   await page.getByRole('button', { name: 'Finish', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __closed?: unknown }).__closed), { timeout: 30_000 }).toEqual({ status: 'restored', completed: true });

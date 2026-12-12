@@ -381,9 +381,9 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   await page.goto(`/portal?view=walker&study=${first.id}`);
   await expect(page.getByRole('heading', { name: 'Shared probes A' })).toBeVisible();
   // The standard layout, with the reason watering is unavailable.
-  await expect(page.locator('.px-exp-head').getByRole('button', { name: 'Start automatic watering · No valves' })).toBeDisabled();
+  await expect(page.locator('.px-exp-head').getByRole('button', { name: 'Start automatic watering · Unavailable in portal' })).toBeDisabled();
   await more(page).click();
-  await expect(menu(page, /^Pause · No valves$/)).toBeDisabled();
+  await expect(menu(page, /^Pause · Unavailable in portal$/)).toBeDisabled();
   // Recording-only pause and resume, by pointer.
   await menu(page, 'Pause recording').click();
   await expect(page.getByText(/^Recording paused since [^·]*$/)).toBeVisible();
@@ -394,7 +394,7 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   await more(page).click();
   await menu(page, 'Stop').click();
   const stop = page.getByRole('dialog', { name: 'Stop', exact: true });
-  await expect(stop.getByRole('listitem')).toHaveText(['Recording stops', 'Cannot be resumed', 'No valves on this system']);
+  await expect(stop.getByRole('listitem')).toHaveText(['Recording stops', 'Cannot be resumed']);
   await stop.getByRole('button', { name: 'Cancel' }).click();
   expect(actions).toEqual(['pause', 'resume']);
   await more(page).click();
