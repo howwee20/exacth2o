@@ -1,11 +1,26 @@
 import { FastifyReply, FastifyRequest } from 'fastify'
 import { IRoute } from '../types/IRoute';
 import Log from '../models/log'; // Import the Log model
-import { Op } from 'sequelize';
+import { IndexHints, Op } from 'sequelize';
 import { MySQLRowDataPacket } from '@fastify/mysql'
 import { createGzip } from 'zlib'
 import { EXPORT_CHUNK_SIZE, formatDateInCentralTime, escapeCsvValue, writeToGzip } from '../utils/csvExportUtils'
 import { sendApiError, withTimeout } from '../utils/requestTimeout'
+
+// Added by migration 003: (message, createdAt).
+const WATERING_LOG_INDEX = 'idx_logs_message_created_at';
+const WATERING_INDEX_MIN_WINDOW_MS = 6 * 60 * 60 * 1000;
+const isWateringSearch = (message?: string) => message?.trim() === 'Opened Valve:';
+
+// The watering record is a few rows in a log of millions. Asked for a long stretch, the database can choose
+// to walk every log row in it, newest first, and run out of time. Told to use the message index it reads
+// only the "Opened Valve" rows. A short stretch is already quick by time, so it is left alone.
+export function wateringSearchNeedsIndex(message?: string, startDate?: string, endDate?: string, nowMs = Date.now()): boolean {
+  if (!isWateringSearch(message)) return false;
+  const startMs = startDate ? new Date(startDate).getTime() : Number.NEGATIVE_INFINITY;
+  const endMs = endDate ? new Date(endDate).getTime() : nowMs;
+  return !(endMs - startMs < WATERING_INDEX_MIN_WINDOW_MS);
+}
 
 // only gets the last 1000 logs
 const getLogs = async (request: FastifyRequest<any>, reply: FastifyReply) => {
@@ -151,7 +166,7 @@ const searchLogs = async (request: FastifyRequest<{
     if (message) {
       const trimmedMessage = message.trim();
       whereClause.message = {
-        [Op.like]: trimmedMessage === 'Opened Valve:' ? `${trimmedMessage}%` : `%${message}%`
+        [Op.like]: isWateringSearch(message) ? `${trimmedMessage}%` : `%${message}%`
       };
     }
 
@@ -171,12 +186,15 @@ const searchLogs = async (request: FastifyRequest<{
       }
     }
 
+    const find = (useWateringIndex: boolean) => Log.findAll({
+      where: whereClause,
+      order: [['createdAt', 'DESC']],
+      limit: Math.min(limit, 1000), // Limit to 1000 just in case
+      ...(useWateringIndex ? { indexHints: [{ type: IndexHints.USE, values: [WATERING_LOG_INDEX] }] } : {})
+    });
+    // A database that does not have the index yet answers the plain way.
     const logs = await withTimeout(
-      Log.findAll({
-        where: whereClause,
-        order: [['createdAt', 'DESC']],
-        limit: Math.min(limit, 1000) // Limit to 1000 just in case
-      }),
+      wateringSearchNeedsIndex(message, startDate, endDate) ? find(true).catch(() => find(false)) : find(false),
       'log search database lookup'
     );
 
