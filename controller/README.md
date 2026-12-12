@@ -7,7 +7,7 @@
 | Local dashboard | `ui/src/` | On-controller user interface |
 | Health | `health/server.py` | Diagnostics and owner health reporting |
 | Command executor | `control-executor/src/control-executor.mjs` | Cloud command claims, local execution and completion reports |
-| Telemetry publisher | `supabase-publisher/src/publisher.mjs` | Durable sensor upload and identity |
+| Telemetry publisher | `supabase-publisher/src/publisher.mjs` | Durable sensor upload and identity, and the record of each automatic watering |
 
 `docker-compose.yml` describes the complete service bundle. Keep edits in these
 source directories and generate deployable packages with

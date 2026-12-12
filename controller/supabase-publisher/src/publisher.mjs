@@ -75,6 +75,43 @@ export function readingEvent(row, pairing, pairingHistory, identity = {}) {
   };
 }
 
+// Every automatic valve opening is one row in the controller's own log:
+// "Opened Valve: <sensorId>-<valveId>; measured=…". That row is the watering record.
+const openedValvePrefix = "Opened Valve: ";
+
+export function valveEvent(log, pairingsByPair, pairingHistory, identity = {}) {
+  const message = String(log?.message ?? "");
+  if (!message.startsWith(openedValvePrefix)) return null;
+  const pairId = message.slice(openedValvePrefix.length).trim().split(/\s+/)[0].replace(/[;,:]+$/, "");
+  const [sensorText, valveText, ...rest] = pairId.split("-");
+  const sensorId = Number(sensorText);
+  const valveId = Number(valveText);
+  const id = Number(log.id);
+  if (rest.length > 0 || !Number.isInteger(sensorId) || !Number.isInteger(valveId)) return null;
+  if (!Number.isInteger(id) || !Number.isFinite(Date.parse(log.createdAt))) return null;
+
+  const pairing = pairingsByPair.get(pairId) ?? null;
+  const relay = pairing?.Valve?.relayAddress;
+  const address = pairing?.Valve?.address;
+  const duration = Number(pairing?.ValveOpenTime);
+  return {
+    event_id: identity.epoch && identity.epoch !== "legacy"
+      ? `live-device:valve:${identity.deviceId}:${identity.epoch}:${id}`
+      : `live-device:valve:${id}`,
+    type: "valve_event",
+    source_valve_id: valveId,
+    valve_key: relay != null && address != null ? `${relay}:${address}` : "unknown",
+    pairing_name:
+      pairingNameAt({ sensorId, createdAt: log.createdAt }, pairing, pairingHistory) ?? pairId,
+    action: "open",
+    duration_ms: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
+    reason: "Automatic watering",
+    source_class: "automatic",
+    pairing_resolved: Boolean(pairing),
+    recorded_at: log.createdAt,
+  };
+}
+
 export function selectOldestUnseenRows(
   pageResults,
   cursorId,
@@ -167,6 +204,11 @@ function makeConfig() {
       process.env.EXACTH2O_RECONCILE_MAX_PAGES,
       4,
       20,
+    ),
+    valveSearchLimit: positiveInteger(
+      process.env.EXACTH2O_PUBLISHER_VALVE_SEARCH_LIMIT,
+      1000,
+      1000,
     ),
     ingestBatchSize: positiveInteger(
       process.env.EXACTH2O_INGEST_BATCH_SIZE,
@@ -268,7 +310,8 @@ export async function initializeState(config, state) {
 
   if (cursorId <= 0) {
     return {version: 3, epoch: state?.epoch || randomUUID(), cursorId: 0,
-      cursorRecordedAt: "1970-01-01T00:00:00.000Z", uploadedEvents: 0, duplicateEvents: 0};
+      cursorRecordedAt: "1970-01-01T00:00:00.000Z", uploadedEvents: 0, duplicateEvents: 0,
+      ...(state?.valve ? {valve: state.valve} : {})};
   }
 
   return {
@@ -281,6 +324,7 @@ export async function initializeState(config, state) {
     uploadedEvents: Number(state?.uploadedEvents || 0),
     duplicateEvents: Number(state?.duplicateEvents || 0),
     lastSuccessAt: state?.lastSuccessAt || state?.lastUploadedAt || null,
+    ...(state?.valve ? {valve: state.valve} : {}),
   };
 }
 
@@ -310,6 +354,7 @@ async function writeHealth(config, state, extra = {}) {
     duplicateEvents: state.duplicateEvents,
     lastPass: state.lastPass,
     resetDetectedAt: state.resetDetectedAt ?? null,
+    valve: state.valve ?? null,
     ...extra,
   });
 }
@@ -437,6 +482,116 @@ export async function reconcileOnce(config, state, pairingHistory) {
   return state;
 }
 
+// Until 2026-12-04 00:09:11 UTC the cloud copied each machine's waterings out of its health page.
+// That copy stopped then, so a machine sending its own record for the first time starts just after it.
+const valveRecordStartMs = Date.parse("2026-12-04T00:09:12.000Z");
+const valveLookbackMs = 21 * 24 * 60 * 60 * 1000;
+// A row can reach the log a moment after the time stamped on it; never close a window nearer than this to now.
+const valveSettleMs = 60 * 1000;
+const valveMinWindowMs = 10 * 60 * 1000;
+
+function valveCursor(state, nowMs) {
+  const saved = state.valve;
+  if (saved && Number.isFinite(Date.parse(saved.cursorAt))) return saved;
+  return {
+    cursorAt: new Date(Math.max(valveRecordStartMs, nowMs - valveLookbackMs)).toISOString(),
+    uploadedEvents: 0,
+    duplicateEvents: 0,
+  };
+}
+
+async function openedValveLogs(config, fromMs, toMs) {
+  const rows = await localPost(config, "/logs/search", {
+    message: "Opened Valve:",
+    startDate: new Date(fromMs).toISOString(),
+    endDate: new Date(toMs).toISOString(),
+    limit: config.valveSearchLimit,
+  });
+  if (!Array.isArray(rows)) throw new Error("local log search returned no list");
+  return rows;
+}
+
+// Sends every automatic valve opening since the last pass, oldest first, and remembers how far it got.
+export async function publishValveEvents(config, state, pairingHistory, nowMs = Date.now()) {
+  validateConfig(config);
+  const cursor = valveCursor(state, nowMs);
+  state.valve = cursor;
+  const fromMs = Date.parse(cursor.cursorAt);
+  // A search that failed last time (a long stretch of a large log can outlast the controller's own
+  // time limit) is tried again over the shorter stretch that was saved then.
+  let toMs = Math.min(nowMs, fromMs + (Number(cursor.windowMs) > 0 ? Number(cursor.windowMs) : Infinity));
+  let rows = null;
+  for (let failures = 0; rows === null;) {
+    try {
+      const found = await openedValveLogs(config, fromMs, toMs);
+      // The search returns the newest rows up to its limit. A full answer may hide older rows, so
+      // halve the stretch until the answer is complete, and leave the rest for the next pass.
+      if (found.length < config.valveSearchLimit) rows = found;
+      else if (toMs - fromMs < 2000) throw new Error("valve log search cannot be narrowed further");
+      else toMs = fromMs + Math.floor((toMs - fromMs) / 2);
+    } catch (error) {
+      failures += 1;
+      if (toMs - fromMs <= valveMinWindowMs || failures >= 3) throw error;
+      toMs = fromMs + Math.max(valveMinWindowMs, Math.floor((toMs - fromMs) / 2));
+      cursor.windowMs = toMs - fromMs;
+      await writeJsonAtomic(config.statePath, state);
+    }
+  }
+  // Once one search covers everything new again, the shorter stretch is forgotten.
+  if (cursor.windowMs && toMs >= nowMs) delete cursor.windowMs;
+
+  const pairingsResponse = await localGet(config, "/pairings");
+  const pairings = Array.isArray(pairingsResponse) ? pairingsResponse : pairingsResponse?.data ?? [];
+  const byPair = new Map(pairings.map((pairing) => [`${pairing.sensorId}-${pairing.valveId}`, pairing]));
+  // Rows are chosen by time alone, starting at the cursor itself, so a row that reached the log late is
+  // still sent. The cloud keeps one copy of each event, so a row sent twice is counted as a duplicate.
+  const unseen = rows
+    .filter((row) => Date.parse(row.createdAt) >= fromMs)
+    .sort((left, right) =>
+      Date.parse(left.createdAt) - Date.parse(right.createdAt) || Number(left.id) - Number(right.id));
+
+  let uploaded = 0;
+  let duplicateEvents = 0;
+  for (let offset = 0; offset < unseen.length; offset += config.ingestBatchSize) {
+    const batch = unseen.slice(offset, offset + config.ingestBatchSize);
+    const events = batch
+      .map((row) => valveEvent(row, byPair, pairingHistory, { deviceId: config.deviceId, epoch: state.epoch }))
+      .filter(Boolean);
+    if (events.length > 0) {
+      const result = await ingest(config, events);
+      uploaded += Number(result?.inserted_valves ?? 0);
+      duplicateEvents += Number(result?.duplicate_events ?? 0);
+      cursor.uploadedEvents += Number(result?.inserted_valves ?? 0);
+      cursor.duplicateEvents += Number(result?.duplicate_events ?? 0);
+    }
+    const sentThroughMs = Math.min(Date.parse(batch.at(-1).createdAt), nowMs - valveSettleMs);
+    if (sentThroughMs > Date.parse(cursor.cursorAt)) cursor.cursorAt = new Date(sentThroughMs).toISOString();
+    await writeJsonAtomic(config.statePath, state);
+  }
+
+  // Everything up to the end of this window is sent. Move the start of the next search there.
+  const settledMs = Math.min(toMs, nowMs - valveSettleMs);
+  if (settledMs > Date.parse(cursor.cursorAt)) cursor.cursorAt = new Date(settledMs).toISOString();
+  cursor.pending = toMs < nowMs;
+  cursor.lastSuccessAt = new Date().toISOString();
+  cursor.lastError = null;
+  cursor.lastPass = { checked: unseen.length, uploaded, duplicateEvents };
+  await writeJsonAtomic(config.statePath, state);
+  return cursor;
+}
+
+// The watering record rides beside the readings and must never hold them up.
+export async function publishValveEventsSafely(config, state, pairingHistory, nowMs = Date.now()) {
+  try {
+    return await publishValveEvents(config, state, pairingHistory, nowMs);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    state.valve = { ...(state.valve ?? {}), lastError: message, lastErrorAt: new Date().toISOString() };
+    process.stderr.write(`${JSON.stringify({ ok: false, phase: "valve_events", error: message })}\n`);
+    return state.valve;
+  }
+}
+
 const sleep = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
@@ -449,6 +604,7 @@ async function main() {
   let consecutiveFailures = 0;
   let retryMs = config.retryMinMs;
   let state = null;
+  let lastValvePassAt = 0;
   process.on("SIGTERM", () => {
     stopping = true;
   });
@@ -504,6 +660,11 @@ async function main() {
       state = await reconcileOnce(config, state, pairingHistory);
       consecutiveFailures = 0;
       retryMs = config.retryMinMs;
+      if (Date.now() - lastValvePassAt >= config.publishIntervalMs || state.valve?.pending) {
+        lastValvePassAt = Date.now();
+        await publishValveEventsSafely(config, state, pairingHistory);
+        await writeHealth(config, state);
+      }
       process.stdout.write(
         `${JSON.stringify({
           ok: true,
@@ -512,6 +673,7 @@ async function main() {
           pending: state.pending,
           lastPass: state.lastPass,
           lastResult: state.lastResult,
+          valve: state.valve ?? null,
         })}\n`,
       );
       await sleep(state.pending ? config.catchupDelayMs : config.publishIntervalMs);
