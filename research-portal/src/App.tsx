@@ -1449,20 +1449,19 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         exceptions={portalExceptions}
         recordAvailable={recordAvailable && savedExperiment}
         secondaryActions={canUseExperimentSettings ? <>
-          <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Create experiment</button>
           {savedExperiment ? <>
           {/* A completed experiment is a record. It can be copied, not changed. */}
           {experimentIsCompleted(routeExperiment, clockNowMs) ? null : <>
-          <button onClick={() => { setEditingExperiment(routeExperiment);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Edit experiment</button>
+          <button onClick={() => { setEditingExperiment(routeExperiment);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Edit</button>
           <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
           {canUseExperimentSettings && routeExperiment.databaseId && studyState(routeExperiment, { nowMs: clockNowMs }).watering === "on"
             ? <button onClick={() => setWateringChange({ experiment: routeExperiment, action: "start_watering", settings: true })}>Watering settings</button> : null}
           </>}
-          <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate experiment</button>
-          {/* Pause, Resume, Stop, Complete, Archive and Restore, with the recording-only actions named apart. */}
-          {routeExperiment.databaseId ? <LifecycleMenuItems state={studyState(routeExperiment, { nowMs: clockNowMs })} onChoose={choice => chooseLifecycle(routeExperiment, choice)} canDelete={isAdmin} /> : null}
+          <button onClick={() => { setEditingExperiment(null);setDuplicateExperiment(routeExperiment);setExperimentBuilderOpen(true); }}>Duplicate</button>
           </> : null}
         </> : null}
+        endActions={canUseExperimentSettings && savedExperiment && routeExperiment.databaseId
+          ? <LifecycleMenuItems state={studyState(routeExperiment, { nowMs: clockNowMs })} onChoose={choice => chooseLifecycle(routeExperiment, choice)} canDelete={isAdmin} /> : null}
         actions={<>
           {showManualWaterInHeader ? <button className="px-button is-small" disabled={Boolean(watering.blocked)} title={watering.blocked ?? undefined}
             aria-label={watering.blocked ? `Water · ${watering.blocked}` : undefined} onClick={() => openManualWater(null)}>Water</button> : null}

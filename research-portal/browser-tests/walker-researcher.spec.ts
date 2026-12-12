@@ -56,9 +56,15 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await page.getByRole('link', { name: 'Open Walker Pi' }).click();
   await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   await page.reload();
+  // More has no Create experiment. After the refresh the researcher still starts one from Walker's card on Home.
   await page.locator('.px-more-actions > summary').click();
-  await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true })).toBeVisible();
+  await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
+  await expect(page.locator('.px-more-actions .px-menu-panel').locator('a,button').filter({ hasText: /create|new experiment/i })).toHaveCount(0);
   await page.locator('.px-more-actions > summary').click();
+  await page.getByRole('link', { name: /Home/ }).click();
+  await expect(page.getByRole('link', { name: 'New experiment on Walker Pi', exact: true })).toHaveAttribute('href', /view=walker-new-experiment/);
+  await page.goBack();
+  await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   const pots = page.getByRole('button', {name:'Pots', exact:true});
   if (await pots.getAttribute('aria-expanded') !== 'true') await pots.click();
   await expect(page.getByRole('button', {name:'Show all', exact:true})).toBeVisible();

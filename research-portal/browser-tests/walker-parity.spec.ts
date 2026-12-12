@@ -88,8 +88,9 @@ test('a Walker study shows its entire period and the standard page', async ({ pa
   const header = page.locator('.px-exp-head .px-toolbar');
   await expect(header.getByRole('button', { name: 'Export', exact: true })).toBeVisible();
   await header.locator('.px-more-actions > summary').click();
-  await expect(header.locator('.px-menu-panel').locator('a,button')).toHaveText(['Experiment history', 'Create experiment', 'Edit experiment', 'Duplicate experiment',
-    'Pause · Unavailable in portal', 'Stop', 'Pause recording', 'Stop recording', 'Complete experiment', 'Archive experiment', 'Copy link']);
+  await expect(header.locator('.px-menu-panel').locator('a,button')).toHaveText(['History', 'Edit', 'Duplicate', 'Copy link', 'Pause recording', 'Stop', 'Complete']);
+  // The lifecycle rows come last, under one rule.
+  await expect(header.locator('.px-menu-panel > hr ~ button')).toHaveText(['Pause recording', 'Stop', 'Complete']);
   await header.locator('.px-more-actions > summary').click();
 
   // No status strip and no last-recorded switch: Rhee has neither.
@@ -334,15 +335,24 @@ test('Walker shows one linked study and excludes its matched and pending pots in
   await expect(page.getByText('1 selected · 97 available')).toBeVisible();
 });
 
-test('Create experiment from More opens the editor over the study, as on Rhee', async ({ page }) => {
+test('More on a Walker study has no Create experiment; New experiment is on Home, as on Rhee', async ({ page }) => {
   await open(page);
   await page.goto(`/portal?view=walker&study=${studyId}`);
+  await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
   const header = page.locator('.px-exp-head .px-toolbar');
   await header.locator('.px-more-actions > summary').click();
-  await header.locator('.px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: 'New experiment' })).toBeVisible();
-  await page.getByRole('dialog', { name: 'New experiment' }).getByRole('button', { name: 'Close' }).click();
-  await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
+  // The menu is open, and nothing in it starts a new experiment.
+  await expect(header.locator('.px-menu-panel').getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
+  await expect(header.locator('.px-menu-panel').locator('a,button').filter({ hasText: /create|new experiment/i })).toHaveCount(0);
+  await header.locator('.px-more-actions > summary').click();
+  // Home is where one starts: Walker's card opens the new-experiment page, not an editor over the study.
+  await page.getByRole('link', { name: /Home/ }).click();
+  const creation = page.getByRole('group', { name: 'Walker Pi', exact: true }).getByRole('link', { name: 'New experiment on Walker Pi', exact: true });
+  await expect(creation).toBeVisible();
+  await creation.click();
+  await expect(page).toHaveURL(/view=walker-new-experiment/);
+  await expect(page.getByRole('region', { name: 'New experiment' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('whole machine stays visible with an active study and shows silent probes', async ({page}) => {

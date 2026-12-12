@@ -38,30 +38,40 @@ describe("an experiment's actual state", () => {
 });
 
 describe("the lifecycle menu", () => {
-  it("offers the same actions in the same order, with the recording-only ones named apart", () => {
-    expect(choices({ wateringState: "controller_managed" })).toEqual(["Pause", "Stop", "Pause recording", "Stop recording", "Complete experiment", "Archive experiment"]);
-    expect(choices()).toEqual(["Pause (Watering off)", "Stop", "Pause recording", "Stop recording", "Complete experiment", "Archive experiment"]);
-    expect(choices({ wateringPausedAt: "2026-12-02T13:05:00Z" })).toEqual(["Resume", "Stop", "Pause recording", "Stop recording", "Complete experiment", "Archive experiment"]);
-    expect(choices({ recordingState: "paused", recordingPauses: [{ from: "2026-12-02T13:00:00Z" }] })).toContain("Resume recording");
-    expect(choices({ status: "activating" })).toEqual(["Pause (Applying)", "Stop (Applying)", "Pause recording", "Stop recording", "Complete experiment", "Archive experiment"]);
+  it("lists only what can be used, in the same order, with the recording-only ones named apart", () => {
+    // Watering starts and stops with the page's own button, so the list has no Pause, whether watering is on or off.
+    expect(choices({ wateringState: "controller_managed" })).toEqual(["Pause recording", "Stop", "Complete"]);
+    expect(choices()).toEqual(["Pause recording", "Stop", "Complete"]);
+    // Resume is listed first, and only for an experiment that is paused.
+    expect(choices({ wateringPausedAt: "2026-12-02T13:05:00Z" })).toEqual(["Resume", "Pause recording", "Stop", "Complete"]);
+    expect(choices({ recordingState: "paused", recordingPauses: [{ from: "2026-12-02T13:00:00Z" }] })).toEqual(["Resume recording", "Stop", "Complete"]);
+    expect(choices({ status: "activating" })).toEqual(["Pause recording", "Stop (Applying)", "Complete"]);
+    expect(choices({ status: "activating", wateringPausedAt: "2026-12-02T13:05:00Z" })).toEqual(["Resume (Applying)", "Pause recording", "Stop (Applying)", "Complete"]);
+    // Nothing running lists Pause, Stop recording or Archive.
+    for (const facts of [{}, { wateringState: "controller_managed" as const }, { wateringPausedAt: "2026-12-02T13:05:00Z" }, { status: "activating" as const }]) {
+      const labels = lifecycleItems(study(facts)).map(item => item.label);
+      for (const gone of ["Pause", "Stop recording", "Archive"]) expect(labels).not.toContain(gone);
+    }
   });
   it("has nothing left to stop once recording stopped and watering is off, and can still stop watering otherwise", () => {
-    expect(choices({ recordingState: "stopped" })).toEqual(["Pause (Watering off)", "Complete experiment", "Archive experiment"]);
-    expect(choices({ recordingState: "stopped", wateringState: "controller_managed" })).toEqual(["Pause", "Stop", "Complete experiment", "Archive experiment"]);
+    expect(choices({ recordingState: "stopped" })).toEqual(["Complete"]);
+    expect(choices({ recordingState: "stopped", wateringState: "controller_managed" })).toEqual(["Stop", "Complete"]);
   });
-  it("shows a system without valves the same menu, with Pause unavailable for that reason", () => {
-    expect(choices({}, false)).toEqual(["Pause (No valves)", "Stop", "Pause recording", "Stop recording", "Complete experiment", "Archive experiment"]);
-    expect(choices({ recordingState: "stopped" }, false)).toEqual(["Pause (No valves)", "Complete experiment", "Archive experiment"]);
+  it("shows a system without valves the same menu, with no watering action in it", () => {
+    expect(choices({}, false)).toEqual(["Pause recording", "Stop", "Complete"]);
+    expect(choices({ recordingState: "stopped" }, false)).toEqual(["Complete"]);
+    // A watering pause cannot exist there, so there is nothing to resume, whatever a row says.
+    expect(choices({ wateringPausedAt: "2026-12-02T13:05:00Z" }, false)).toEqual(["Pause recording", "Stop", "Complete"]);
   });
   it("leaves a finished experiment only Archive or Restore", () => {
-    expect(choices({ status: "completed", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Archive experiment"]);
-    expect(choices({ status: "archived", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Restore experiment"]);
-    expect(choices({ status: "archived" }, false)).toEqual(["Restore experiment"]);
+    expect(choices({ status: "completed", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Archive"]);
+    expect(choices({ status: "archived", endedAt: "2026-12-02T13:06:00Z" })).toEqual(["Restore"]);
+    expect(choices({ status: "archived" }, false)).toEqual(["Restore"]);
     // Delete is for an administrator, and only on an archived record.
     const admin = (facts: Partial<StudyFacts>) => lifecycleItems(study(facts), { canDelete: true }).map(item => item.label);
-    expect(admin({ status: "archived" })).toEqual(["Restore experiment", "Delete experiment"]);
-    expect(admin({ status: "completed" })).toEqual(["Archive experiment"]);
-    expect(admin({})).not.toContain("Delete experiment");
+    expect(admin({ status: "archived" })).toEqual(["Restore", "Delete"]);
+    expect(admin({ status: "completed" })).toEqual(["Archive"]);
+    expect(admin({})).not.toContain("Delete");
   });
   it("gives the page one watering control that follows the real watering state", () => {
     expect(wateringControl(study())).toEqual({ action: "start_watering", label: "Start automatic watering" });

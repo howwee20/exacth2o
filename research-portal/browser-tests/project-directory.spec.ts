@@ -332,7 +332,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
     await expect(page.getByLabel('Pot traces', { exact: true })).toBeVisible();
     await page.locator('.px-more-actions > summary').click();
-    await page.getByRole('button', { name: 'Edit experiment', exact: true }).click();
+    await page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Edit', exact: true }).click();
     const curveInUse = page.getByRole('region', { name: 'Experiment soil calibration' });
     await expect(curveInUse.getByText(legacyCurve, { exact: true })).toBeVisible();
     await expect(curveInUse).toContainText('Plan revision 9: 1/1 pot · Controller report: 1/1 pot');
@@ -376,8 +376,10 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('region', {name:'Watering activity',exact:true}).locator('strong').filter({hasText:/^0 openings$/})).toBeVisible();
     await page.screenshot({ path: test.info().outputPath('walker-watering-desktop.png'), fullPage: true });
     await page.getByRole('button', { name: 'VWC', exact: true }).click();
+    // More has no Create experiment: Walker's New experiment is the control on its Home card, opened above.
     await page.locator('.px-more-actions > summary').click();
-    await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Create experiment', exact: true })).toBeVisible();
+    await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
+    await expect(page.locator('.px-more-actions .px-menu-panel').locator('a,button').filter({ hasText: /create|new experiment/i })).toHaveCount(0);
     await page.reload();
     await expect(page.getByLabel('Walker VWC observation chart')).toBeVisible();
     await page.getByRole('link', { name: /Home/ }).click();

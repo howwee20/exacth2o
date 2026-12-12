@@ -139,14 +139,13 @@ function WalkerStudyPage({onBack,userId,creating,controller}:{onBack:()=>void;us
       }} /> : null}
         <button className="px-button is-small" onClick={() => setExporting(true)}>Export</button></> : undefined}
       secondaryActions={<>
-        {record?.continues_study_id && <PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Open original experiment</PortalLink>}
+        {record?.continues_study_id && <PortalLink to={{view:"walker"}} extra={{study:record.continues_study_id}}>Original</PortalLink>}
         {record && experiments.filter(x=>x.continues_study_id===record.id&&x.status!=="archived").map(x=><PortalLink key={x.id} to={{view:"walker"}} extra={{study:x.id}}>Open {x.name}</PortalLink>)}
-        <button onClick={() => open(id,"create")}>Create experiment</button>
-        {id && canEdit && <button onClick={() => open(id,"edit")}>Edit experiment</button>}
+        {id && canEdit && <button onClick={() => open(id,"edit")}>Edit</button>}
         {id && watering?.experiment_id && watering.can_operate && wateringState.watering === "on" && <button onClick={() => setWateringDialog({ id, action: "start_watering", settings: true })}>Watering settings</button>}
-        {id && <button onClick={() => open(id,"duplicate")}>Duplicate experiment</button>}
-        {id && owns && <LifecycleMenuItems state={state} onChoose={choose} canDelete={Boolean(access?.can_edit_any)} />}
-      </>}>
+        {id && <button onClick={() => open(id,"duplicate")}>Duplicate</button>}
+      </>}
+      endActions={id && owns ? <LifecycleMenuItems state={state} onChoose={choose} canDelete={Boolean(access?.can_edit_any)} /> : null}>
       {history && record && id ? <WalkerStudyHistory key={[record.id, record.plan_version, record.status, record.recording_state, record.recording_pauses?.length].join(":")}
         study={record} userId={userId} exporting={exporting} closeExport={() => setExporting(false)} /> :
         <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">

@@ -16,15 +16,24 @@ const fulfill = (route: Route, data: unknown, status = 200) =>
   route.fulfill({ status, contentType: 'application/json', headers: { 'content-range': '*/0' }, body: JSON.stringify(data) });
 const more = (page: Page) => page.locator('.px-more-actions > summary');
 const menu = (page: Page, name: string | RegExp) => page.locator('.px-more-actions').getByRole('button', { name, exact: true });
+/** Every row of More, in order. */
+const rows = (page: Page) => page.locator('.px-more-actions .px-menu-panel').locator('a,button');
+/** The lifecycle rows: what More lists last, under its rule. */
+const lifecycle = (page: Page) => page.locator('.px-more-actions .px-menu-panel > hr ~ button');
+/** Watering has no Pause row in More, in any form. "Pause recording" is a different row. */
+const pauseRow = /^Pause( ·.*)?$/;
 const pairing = (name: string, n: number, limit = -1000) => ({ name, sensorId: n, valveId: n, Sensor: { boardSerialId: 'test-sensor', address: String(n) }, Valve: { relayAddress: 'test-relay', address: String(n) }, WTCPercentLimit: limit, ValveOpenTime: 2000, MeasurementInterval: 60000 });
 
-test('recording can be paused, resumed and stopped without touching watering, and an archived link opens its record', async ({ page }) => {
+test('recording can be paused and resumed without touching watering, Stop ends watering and recording in one review, and an archived link opens its record', async ({ page }) => {
   await signIn(page);
-  // Pausing, resuming and stopping recording change the experiment's record only. Nothing here may reach a controller.
+  // Pausing and resuming recording change the experiment's record only. Nothing they do may reach a controller.
+  // Stop is the one way left to end recording: it is reviewed, and ends watering with it.
   const recording: { recording_state: string; recording_pauses: { from: string; to?: string }[]; recording_stopped_at: string | null } = { recording_state: 'recording', recording_pauses: [], recording_stopped_at: null };
+  const watering = { on: true };
   const actions: string[] = [];
   const writes: string[] = [];
-  const row = (id: string, name: string, status: string) => ({ id: `${id}-id`, slug: id, name, mode: 'controlled', status, watering_state: status === 'active' ? 'controller_managed' : 'off',
+  const stops: string[] = [];
+  const row = (id: string, name: string, status: string) => ({ id: `${id}-id`, slug: id, name, mode: 'controlled', status, watering_state: status === 'active' && watering.on ? 'controller_managed' : 'off',
     started_at: iso(-3_600_000), ended_at: status === 'active' ? null : iso(-600_000), pairing_names: ['Zone1-Pot1'], assignments: [{ pairing_name: 'Zone1-Pot1', zone: 1, pot_number: 1, measurement_interval_minutes: 1 }],
     ...(status === 'active' ? recording : { recording_state: 'recording', recording_pauses: [], recording_stopped_at: null }) });
   await page.route('https://*.supabase.co/**', async route => {
@@ -53,14 +62,32 @@ test('recording can be paused, resumed and stopped without touching watering, an
       else if (body.requested_action === 'resume') { recording.recording_state = 'recording'; recording.recording_pauses = [{ from: iso(-1000), to: iso(0) }]; }
       else { recording.recording_state = 'stopped'; recording.recording_stopped_at = iso(0); }
       data = [{ experiment_id: 'pan-id', experiment_slug: 'pan', state: recording.recording_state }];
+    } else if (url.pathname.endsWith('/functions/v1/experiment-builder')) {
+      // The only reviewed change in this test is Stop.
+      const body = route.request().postDataJSON();
+      expect(body).toMatchObject({ project_id: project, experiment_id: 'pan-id', watering_action: 'stop' });
+      stops.push(body.action);
+      const changes = watering.on;
+      if (body.action === 'watering_preflight') data = { experiment_id: 'pan-id', experiment_slug: 'pan', experiment_name: 'Huiqiao Pan experiment', watering_action: 'stop', can_apply: true, reason: '',
+        command_count: changes ? 1 : 0, controller_pauses: changes, watering_changes: changes, recording_stops: recording.recording_state !== 'stopped', watering_after: 'off', review_token: 'stop-token',
+        pots: [{ pairing_name: 'Zone1-Pot1', pot_number: 1, watering_before: watering.on, target_before: watering.on ? 30 : null, watering_after: false, target_after: null, planned_target: 30,
+          valve_open_seconds: 2, changes, sensor: 'matched' }] };
+      else {
+        // Only the reviewed plan is applied. It ends watering and recording together.
+        expect(body).toMatchObject({ action: 'watering_apply', confirm: true, review_token: 'stop-token' });
+        watering.on = false; recording.recording_state = 'stopped'; recording.recording_stopped_at = iso(0);
+        data = { experiment_id: 'pan-id', command_count: changes ? 1 : 0, status: 'applied', recording_state: 'stopped' };
+      }
     } else if (url.pathname.includes('/rpc/')) data = false;
     await fulfill(route, data);
   });
   await page.goto('/portal?experiment=pan');
   await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment' })).toBeVisible();
   await more(page).click();
-  // Pause and Stop are the lifecycle actions. The recording-only ones carry "recording" in their names.
-  await expect(menu(page, 'Pause')).toBeEnabled();
+  // Stop is the lifecycle action. The recording-only ones carry "recording" in their names, and watering has no Pause here.
+  await expect(menu(page, pauseRow)).toHaveCount(0);
+  await expect(menu(page, 'Resume')).toHaveCount(0);
+  await expect(menu(page, 'Stop recording')).toHaveCount(0);
   await expect(menu(page, 'Stop')).toBeEnabled();
   await expect(menu(page, 'Resume recording')).toHaveCount(0);
   await menu(page, 'Pause recording').click();
@@ -70,25 +97,45 @@ test('recording can be paused, resumed and stopped without touching watering, an
   await expect(menu(page, 'Pause recording')).toHaveCount(0);
   await menu(page, 'Resume recording').click();
   await expect(page.getByText(/^Recording paused/)).toHaveCount(0);
-  await more(page).click();
-  await menu(page, 'Stop recording').click();
-  const review = page.getByRole('dialog', { name: 'Stop recording' });
-  await expect(review.getByText('Active · watering on · recording')).toBeVisible();
-  await expect(review.getByRole('list', { name: 'What changes' }).getByRole('listitem')).toHaveText(['Cannot be resumed', 'Pots stay reserved until Complete', 'Watering not changed']);
+  // Pausing and resuming recording wrote nothing but the record.
   expect(actions).toEqual(['pause', 'resume']);
-  await review.getByRole('checkbox').check();
-  await review.getByRole('button', { name: 'Stop recording', exact: true }).click();
-  await review.getByRole('button', { name: 'Done', exact: true }).click();
-  await expect(page.getByText(/^Recording stopped .* · watering on$/)).toBeVisible();
+  expect(writes).toEqual([]);
+  // Stop: the one row that ends recording. It is reviewed first, and says it ends watering too.
   await more(page).click();
-  // A stopped record cannot be paused or resumed. Watering is still on, so Pause and Stop remain, and so does Complete.
+  await menu(page, 'Stop').click();
+  const review = page.getByRole('dialog', { name: 'Stop', exact: true });
+  await expect(review.getByText('Huiqiao Pan experiment')).toBeVisible();
+  await expect(review.getByRole('list', { name: 'What changes' }).getByRole('listitem'))
+    .toHaveText(['Watering off · 1 pot', 'Recording stops · cannot be resumed', 'Pots stay reserved until Complete', '1 pot changes on the controller', 'Shared controller pauses while settings apply']);
+  // Nothing is applied until it is confirmed.
+  expect(stops).toEqual(['watering_preflight']);
+  expect(recording.recording_state).toBe('recording');
+  await review.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await expect(page.getByText(/^Stopped .* · watering off$/)).toBeVisible();
+  await more(page).click();
+  // A stopped record cannot be paused or resumed, and with watering off there is nothing left to stop. Complete remains.
   await expect(menu(page, 'Pause recording')).toHaveCount(0);
   await expect(menu(page, 'Resume recording')).toHaveCount(0);
   await expect(menu(page, 'Stop recording')).toHaveCount(0);
+  await expect(menu(page, 'Stop')).toHaveCount(0);
+  await expect(menu(page, 'Complete')).toBeVisible();
+  await expect(menu(page, 'Archive')).toHaveCount(0);
+  // Stop went through the review alone: the recording-only path was not used for it, and nothing else was written.
+  expect(actions).toEqual(['pause', 'resume']);
+  expect(stops).toEqual(['watering_preflight', 'watering_apply']);
+  expect(writes).toEqual(['/functions/v1/experiment-builder', '/functions/v1/experiment-builder']);
+  writes.length = 0;
+
+  // Watering started again on a record that has stopped: recording stays stopped, and Stop is back to end the watering.
+  watering.on = true;
+  await page.reload();
+  await expect(page.getByText(/^Recording stopped .* · watering on$/)).toBeVisible();
+  await more(page).click();
+  await expect(menu(page, 'Pause recording')).toHaveCount(0);
+  await expect(menu(page, 'Resume recording')).toHaveCount(0);
   await expect(menu(page, 'Stop')).toBeEnabled();
-  await expect(menu(page, 'Complete experiment')).toBeVisible();
-  expect(actions).toEqual(['pause', 'resume', 'stop']);
-  expect(writes).toEqual([]);
+  await expect(menu(page, 'Complete')).toBeVisible();
 
   // A saved link to an archived experiment opens its record, read only, with a way to restore it.
   await page.goto('/portal?experiment=old-study');
@@ -96,15 +143,16 @@ test('recording can be paused, resumed and stopped without touching watering, an
   await expect(page.getByText(/^Archived · completed .* · watering off · read only$/)).toBeVisible();
   await expect(page.getByRole('button', { name: /automatic watering/ })).toHaveCount(0);
   await more(page).click();
-  await expect(menu(page, 'Restore experiment')).toBeVisible();
-  await expect(menu(page, 'Edit experiment')).toHaveCount(0);
-  await expect(menu(page, 'Archive experiment')).toHaveCount(0);
+  await expect(menu(page, 'Restore')).toBeVisible();
+  await expect(menu(page, 'Edit')).toHaveCount(0);
+  await expect(menu(page, 'Archive')).toHaveCount(0);
   await expect(menu(page, 'Pause recording')).toHaveCount(0);
-  await expect(menu(page, 'Pause')).toHaveCount(0);
+  await expect(menu(page, 'Stop')).toHaveCount(0);
+  await expect(menu(page, 'Complete')).toHaveCount(0);
   expect(writes).toEqual([]);
 });
 
-test('watering starts, pauses, resumes and stops through a review, and a restored record stays completed and found in the archive', async ({ page }) => {
+test('watering starts, stops, starts again, resumes from an earlier pause and stops through a review, and a restored record stays completed and found in the archive', async ({ page }) => {
   await signIn(page);
   // "Calibration Test": twelve pots, watering off. Pots 1-7 have a measured sensor match, 8-12 were assigned by order.
   const pots = Array.from({ length: 12 }, (_, index) => `Zone1-Pot${index + 1}`);
@@ -195,8 +243,10 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await expect(start).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.setViewportSize({ width: 1280, height: 720 });
+  // More lists only what can be used: no Pause for watering, and no Resume or Archive on an experiment that is running.
   await more(page).click();
-  await expect(menu(page, /^Pause · Watering off$/)).toBeDisabled();
+  await expect(menu(page, pauseRow)).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
   await more(page).click();
   await start.click();
   const startReview = page.getByRole('dialog', { name: 'Start automatic watering' });
@@ -238,21 +288,56 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   expect(sent.at(-1)).toMatchObject({ action: 'watering_apply', watering_action: 'start_watering', pulse_seconds: 1.5, targets: Object.fromEntries(pots.map(name => [name, 30])) });
   await expect(stopWatering).toBeEnabled();
 
-  // Pause, by pointer: watering off through the same review, recording continues.
+  // More, in order: History, the experiment's own rows, Copy link, then the lifecycle rows under one rule.
   await more(page).click();
-  await menu(page, 'Pause').click();
-  const pauseReview = page.getByRole('dialog', { name: 'Pause' });
-  await expect(pauseReview.getByRole('list', { name: 'What changes' }).getByRole('listitem'))
-    .toHaveText(['Watering off · 12 pots', 'Recording continues', '12 pots change on the controller', 'Shared controller pauses while settings apply']);
-  await expect(pauseReview.locator('tbody tr').first().locator('td')).toHaveText(['1', '30%', 'Off', '1.5 s', 'Matched']);
-  await pauseReview.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(rows(page)).toHaveText(['History', 'Edit', 'Settings', 'Watering settings', 'Duplicate', 'Copy link', 'Pause recording', 'Stop', 'Complete']);
+  await expect(page.locator('.px-more-actions .px-menu-panel > hr')).toHaveCount(1);
+  await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
+  await more(page).click();
+
+  // Watering off, by pointer: More has no Pause, so it is the button beside Export, through the same review. Recording continues.
+  await stopWatering.click();
+  const offReview = page.getByRole('dialog', { name: 'Stop automatic watering' });
+  await expect(offReview.getByRole('list', { name: 'What changes' }).getByRole('listitem'))
+    .toHaveText(['Watering off · 12 pots', '12 pots change on the controller', 'Shared controller pauses while settings apply']);
+  await expect(offReview.locator('tbody tr').first().locator('td')).toHaveText(['1', '30%', 'Off', '1.5 s', 'Matched']);
+  await offReview.getByRole('button', { name: 'Stop automatic watering', exact: true }).click();
+  await expect(offReview).toHaveCount(0);
+  expect(sent.at(-1)).toMatchObject({ action: 'watering_apply', watering_action: 'stop_watering' });
+  await expect(start).toBeEnabled();
+  // Recording went on, and watering that was stopped this way is not a pause: there is nothing to resume.
+  expect(study.recording_state).toBe('recording');
+  await expect(page.getByText(/^(Paused|Stopped|Recording (paused|stopped))/)).toHaveCount(0);
+  await more(page).click();
+  await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
+  await more(page).click();
+
+  // Watering on again, by keyboard: the same button, with the targets and pulse it had.
+  await start.focus();
+  await page.keyboard.press('Enter');
+  const againReview = page.getByRole('dialog', { name: 'Start automatic watering' });
+  await expect(againReview.getByRole('spinbutton', { name: 'Target for pot 1', exact: true })).toHaveValue('30');
+  await expect(againReview.getByRole('spinbutton', { name: 'Pulse, seconds' })).toHaveValue('1.5');
+  await expect(againReview.getByRole('list', { name: 'What changes' }).getByRole('listitem'))
+    .toHaveText(['Watering on · 12 of 12 pots', '12 pots change on the controller', 'Shared controller pauses while settings apply']);
+  await againReview.getByRole('button', { name: 'Start automatic watering', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await expect(againReview).toHaveCount(0);
+  expect(sent.at(-1)).toMatchObject({ action: 'watering_apply', watering_action: 'start_watering', pulse_seconds: 1.5, targets: Object.fromEntries(pots.map(name => [name, 30])) });
+  await expect(stopWatering).toBeEnabled();
+
+  // An experiment paused earlier: the server still keeps a pause, though More no longer offers one. The record here is
+  // set as the server leaves it after a pause, and the page is read again.
+  study.kept = study.target; study.watering = false; study.paused_at = iso(0);
+  await page.reload();
   await expect(page.getByText(/^Paused .* · watering off · recording$/)).toBeVisible();
   await expect(start).toBeEnabled();
 
-  // Resume, by keyboard: the same action from the same menu.
+  // Resume, by keyboard: listed first, and only now that the experiment is paused.
   await more(page).focus();
   await page.keyboard.press('Enter');
-  await expect(menu(page, 'Pause')).toHaveCount(0);
+  await expect(menu(page, pauseRow)).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Resume', 'Pause recording', 'Stop', 'Complete']);
   await menu(page, 'Resume').focus();
   await page.keyboard.press('Enter');
   const resumeReview = page.getByRole('dialog', { name: 'Resume' });
@@ -263,9 +348,10 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await expect(stopWatering).toBeEnabled();
   expect(sent.at(-1)).toMatchObject({ action: 'watering_apply', watering_action: 'resume' });
 
-  // Completing is refused while the pots are watered, in a short label.
+  // Completing is refused while the pots are watered, in a short label. Resume left the list with the pause.
   await more(page).click();
-  await menu(page, 'Complete experiment').click();
+  await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
+  await menu(page, 'Complete').click();
   const refused = page.getByRole('dialog', { name: 'Complete experiment' });
   await expect(refused.getByText('Active · watering on · recording')).toBeVisible();
   await expect(refused.getByText('Watering on · stop it first · no change')).toBeVisible();
@@ -285,9 +371,11 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   await more(page).click();
   await expect(menu(page, 'Stop')).toHaveCount(0);
   await expect(menu(page, 'Stop recording')).toHaveCount(0);
+  // Archive follows Complete: it is not offered yet.
+  await expect(lifecycle(page)).toHaveText(['Complete']);
 
   // Complete, then Archive.
-  await menu(page, 'Complete experiment').click();
+  await menu(page, 'Complete').click();
   const complete = page.getByRole('dialog', { name: 'Complete experiment' });
   await expect(complete.getByRole('list', { name: 'What changes' }).getByRole('listitem')).toHaveText(['Frees the pots', 'Recording ends', 'Record kept, read only']);
   await complete.getByRole('checkbox').check();
@@ -299,8 +387,9 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   expect(completedAt).not.toBeNull();
   await expect(page.locator('.px-exp-head').getByRole('button', { name: /automatic watering/ })).toHaveCount(0);
   await more(page).click();
-  await expect(menu(page, 'Edit experiment')).toHaveCount(0);
-  await menu(page, 'Archive experiment').click();
+  await expect(menu(page, 'Edit')).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Archive']);
+  await menu(page, 'Archive').click();
   const archive = page.getByRole('dialog', { name: 'Archive experiment' });
   await archive.getByRole('checkbox').check();
   await archive.getByRole('button', { name: 'Archive', exact: true }).click();
@@ -327,7 +416,8 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
 
   // Restore returns it to completed history: same completion time, still read only, watering not restarted.
   await more(page).click();
-  await menu(page, 'Restore experiment').click();
+  await expect(lifecycle(page)).toHaveText(['Restore']);
+  await menu(page, 'Restore').click();
   const restore = page.getByRole('dialog', { name: 'Restore experiment' });
   await expect(restore.getByRole('list', { name: 'What changes' }).getByRole('listitem')).toHaveText(['Returns to completed history', 'Completion time kept', 'Pots stay released', 'Watering not restarted']);
   await restore.getByRole('checkbox').check();
@@ -338,12 +428,15 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   expect(study).toMatchObject({ status: 'completed', ended_at: completedAt, watering: false, recording_state: 'stopped' });
   await expect(page.locator('.px-exp-head').getByRole('button', { name: /automatic watering/ })).toHaveCount(0);
   await more(page).click();
-  await expect(menu(page, 'Edit experiment')).toHaveCount(0);
-  await expect(menu(page, 'Pause')).toHaveCount(0);
-  await expect(menu(page, 'Archive experiment')).toBeVisible();
+  await expect(menu(page, 'Edit')).toHaveCount(0);
+  // Archive is all that is left: nothing to resume, stop or complete on a completed record.
+  await expect(lifecycle(page)).toHaveText(['Archive']);
 
   // Restoring asked for no watering change, and the browser never queued a controller command itself.
-  expect(sent.filter(item => item.action === 'watering_apply').map(item => item.watering_action)).toEqual(['start_watering', 'start_watering', 'pause', 'resume', 'stop']);
+  // No pause was sent: the page has no way to ask for one.
+  expect(sent.filter(item => item.action === 'watering_apply').map(item => item.watering_action))
+    .toEqual(['start_watering', 'start_watering', 'stop_watering', 'start_watering', 'resume', 'stop']);
+  expect(sent.some(item => item.watering_action === 'pause')).toBe(false);
   expect(sent.filter(item => item.action === 'lifecycle_apply').map(item => item.lifecycle_action)).toEqual(['complete', 'restore']);
   expect(forbidden).toEqual([]);
 
@@ -404,7 +497,9 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   // The standard layout, with the reason watering is unavailable.
   await expect(page.locator('.px-exp-head').getByRole('button', { name: 'Start automatic watering · Unavailable in portal' })).toBeDisabled();
   await more(page).click();
-  await expect(menu(page, /^Pause · Unavailable in portal$/)).toBeDisabled();
+  // The same lifecycle rows as a system with valves. There is no watering to pause or resume here, so neither is listed.
+  await expect(menu(page, pauseRow)).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
   // Recording-only pause and resume, by pointer.
   await menu(page, 'Pause recording').click();
   await expect(page.getByText(/^Recording paused since [^·]*$/)).toBeVisible();
@@ -427,7 +522,8 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   await more(page).focus();
   await page.keyboard.press('Enter');
   await expect(menu(page, 'Stop')).toHaveCount(0);
-  await menu(page, 'Complete experiment').focus();
+  await expect(lifecycle(page)).toHaveText(['Complete']);
+  await menu(page, 'Complete').focus();
   await page.keyboard.press('Enter');
   const complete = page.getByRole('dialog', { name: 'Complete experiment' });
   await expect(complete.getByRole('listitem')).toHaveText(['Recording ends', 'Record kept, read only', 'No more edits']);
@@ -437,8 +533,9 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   const completedAt = first.ended_at;
   // Archive, by pointer.
   await more(page).click();
-  await expect(menu(page, 'Edit experiment')).toHaveCount(0);
-  await menu(page, 'Archive experiment').click();
+  await expect(menu(page, 'Edit')).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Archive']);
+  await menu(page, 'Archive').click();
   await page.getByRole('dialog', { name: 'Archive experiment' }).getByRole('button', { name: 'Archive', exact: true }).click();
   await expect(page.getByText(/^Archived · completed .* · read only$/)).toBeVisible();
 
@@ -454,7 +551,8 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   // Restore, by keyboard: back to completed, read only, with its completion time.
   await more(page).focus();
   await page.keyboard.press('Enter');
-  await menu(page, 'Restore experiment').focus();
+  await expect(lifecycle(page)).toHaveText(['Restore']);
+  await menu(page, 'Restore').focus();
   await page.keyboard.press('Enter');
   const restore = page.getByRole('dialog', { name: 'Restore experiment' });
   await expect(restore.getByRole('listitem')).toHaveText(['Returns to completed history', 'Completion time kept', 'Read only']);
@@ -462,8 +560,8 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   await page.keyboard.press('Enter');
   await expect(page.getByText(/^Completed .* · read only$/)).toBeVisible();
   await more(page).click();
-  await expect(menu(page, 'Edit experiment')).toHaveCount(0);
-  await expect(menu(page, 'Archive experiment')).toBeVisible();
+  await expect(menu(page, 'Edit')).toHaveCount(0);
+  await expect(lifecycle(page)).toHaveText(['Archive']);
   expect(actions).toEqual(['pause', 'resume', 'stop', 'complete', 'archive', 'restore']);
   expect(first).toMatchObject({ status: 'completed', ended_at: completedAt, recording_state: 'stopped' });
   // The other study on the same probes was never touched.

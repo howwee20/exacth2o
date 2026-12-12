@@ -77,20 +77,18 @@ export type LifecycleItem = { choice: LifecycleChoice; label: string; disabled?:
 /** The lifecycle actions in the More menu, in the same order on every system. */
 export function lifecycleItems(state: StudyState, { canDelete = false }: { canDelete?: boolean } = {}): LifecycleItem[] {
   // Delete is offered only on an archived record, so nothing running or on Home can be deleted by one click.
-  if (state.phase === "archived") return [{ choice: "restore", label: "Restore experiment" }, ...(canDelete ? [{ choice: "delete" as const, label: "Delete experiment" }] : [])];
-  if (state.phase === "completed") return [{ choice: "archive", label: "Archive experiment" }];
+  if (state.phase === "archived") return [{ choice: "restore", label: "Restore" }, ...(canDelete ? [{ choice: "delete" as const, label: "Delete" }] : [])];
+  if (state.phase === "completed") return [{ choice: "archive", label: "Archive" }];
+  // Only what can be used is listed. Watering starts and stops with the button beside Export, so the list has no
+  // Pause; an experiment paused earlier keeps Resume. Stop ends watering and recording together.
   const items: LifecycleItem[] = [];
   const applying = state.watering === "applying";
-  if (state.watering === "none") items.push({ choice: "pause", label: "Pause", disabled: true, hint: state.unavailableReason ?? "No valves" });
-  else if (state.phase === "paused") items.push({ choice: "resume", label: "Resume", disabled: applying, hint: applying ? "Applying" : undefined });
-  else items.push({ choice: "pause", label: "Pause", disabled: state.watering !== "on", hint: applying ? "Applying" : state.watering === "off" ? "Watering off" : undefined });
+  if (state.phase === "paused" && state.watering !== "none") items.push({ choice: "resume", label: "Resume", disabled: applying, hint: applying ? "Applying" : undefined });
+  if (state.recording !== "stopped") items.push(state.recording === "paused" ? { choice: "resume_recording", label: "Resume recording" } : { choice: "pause_recording", label: "Pause recording" });
   // Stop has nothing left to end once recording has stopped and no pot is watering.
   if (state.recording !== "stopped" || state.watering === "on" || applying) items.push({ choice: "stop", label: "Stop", disabled: applying, hint: applying ? "Applying" : undefined });
-  if (state.recording !== "stopped") {
-    items.push(state.recording === "paused" ? { choice: "resume_recording", label: "Resume recording" } : { choice: "pause_recording", label: "Pause recording" });
-    items.push({ choice: "stop_recording", label: "Stop recording" });
-  }
-  items.push({ choice: "complete", label: "Complete experiment" }, { choice: "archive", label: "Archive experiment" });
+  // Archive follows Complete: a running experiment is completed first.
+  items.push({ choice: "complete", label: "Complete" });
   return items;
 }
 

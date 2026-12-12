@@ -139,8 +139,16 @@ test('a tab left open cannot claim pot 49 after another study took it', async ({
   await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment' })).toBeVisible();
   // Another session creates the QA study on pot 49. This tab is not reloaded.
   state.qaTookPot49 = true;
+  await page.evaluate(() => { (window as unknown as { tabLeftOpen?: boolean }).tabLeftOpen = true; });
+  // More has no Create experiment. A new experiment starts from the system's card on Home, in the same open tab.
   await page.locator('.px-more-actions > summary').click();
-  await page.locator('.px-more-actions').getByRole('button', { name: 'Create experiment', exact: true }).click();
+  await expect(page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Copy link', exact: true })).toBeVisible();
+  await expect(page.locator('.px-more-actions .px-menu-panel').locator('a,button').filter({ hasText: /create|new experiment/i })).toHaveCount(0);
+  await page.locator('.px-more-actions > summary').click();
+  await page.getByRole('link', { name: /Home/ }).click();
+  await page.getByRole('link', { name: /^New experiment on / }).click();
+  await expect(page).toHaveURL(/view=new-experiment/);
+  expect(await page.evaluate(() => (window as unknown as { tabLeftOpen?: boolean }).tabLeftOpen)).toBe(true);
   // The picker reads the saved studies again as it opens.
   await expect(mapPot(page, 49)).toHaveAccessibleName(`Pot 49, In use by ${qaName}`);
   await expect(mapPot(page, 49)).toHaveAttribute('aria-disabled', 'true');
@@ -153,7 +161,7 @@ test("Pan's editor lists each pot once, and the server refuses a pot taken while
   const { state, submitted, controllerWrites } = await open(page, '/portal?experiment=pan');
   await expect(page.getByRole('heading', { name: 'Huiqiao Pan experiment' })).toBeVisible();
   await page.locator('.px-more-actions > summary').click();
-  await page.locator('.px-more-actions').getByRole('button', { name: 'Edit experiment', exact: true }).click();
+  await page.locator('.px-more-actions').getByRole('button', { name: 'Edit', exact: true }).click();
   const pots = page.locator('.xb-pots button');
   // Twelve of Pan's own, plus free pots 13 and 49. The six older names are not second choices.
   await expect(page.getByText('12 selected · 14 available')).toBeVisible();

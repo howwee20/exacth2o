@@ -34,6 +34,7 @@ export function ExperimentPage({
   recordAvailable,
   actions,
   secondaryActions,
+  endActions,
   shareRoute,
   tabRoute,
   notice,
@@ -48,6 +49,8 @@ export function ExperimentPage({
   recordAvailable: boolean;
   actions?: ReactNode;
   secondaryActions?: ReactNode;
+  /** Pause recording, Stop, Complete and the like: shown last in More, under a rule. */
+  endActions?: ReactNode;
   shareRoute?: { route: PortalRoute; extra: Record<string, string | null> };
   /** Where the traces and the history of this experiment live, for a system that keeps them under its own view. */
   tabRoute?: (tab: "pots" | "record") => { to: PortalRoute; extra?: Record<string, string | null> };
@@ -93,9 +96,11 @@ export function ExperimentPage({
             <DisclosureMenu className="px-menu px-more-actions">
               <summary>More</summary><div className="px-menu-panel" onClick={(event) => { if ((event.target as HTMLElement).closest("a,button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
               {tab === "record" ? <PortalLink {...(tabRoute?.("pots") ?? { to: { view: "experiment", experiment: experiment.id, tab: "pots", pot: null } })}>Back to traces</PortalLink>
-                : recordAvailable ? <PortalLink {...(tabRoute?.("record") ?? { to: { view: "experiment", experiment: experiment.id, tab: "record", pot: null } })}>Experiment history</PortalLink> : null}
+                : recordAvailable ? <PortalLink {...(tabRoute?.("record") ?? { to: { view: "experiment", experiment: experiment.id, tab: "record", pot: null } })}>History</PortalLink> : null}
               {secondaryActions}
               <button type="button" onClick={() => void copy(shareRoute?.route ?? { view: "experiment", experiment: experiment.id, tab, pot: null }, "Link copied", shareRoute?.extra)}>{copied ?? "Copy link"}</button>
+              {/* What ends the experiment sits apart, under one rule. */}
+              {endActions ? <><hr />{endActions}</> : null}
               </div>
             </DisclosureMenu>
           </div>
