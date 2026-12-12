@@ -1,5 +1,6 @@
 import { ArrowRight, ChevronDown, Plus } from "lucide-react";
-import type { ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { PortalRoute } from "../portalRoute";
 import { PortalLink } from "./PortalLink";
 import "./product.css";
@@ -18,6 +19,12 @@ export type MachineExperiment = {
   meta?: string;
   pairingNames?: readonly string[];
 };
+
+/**
+ * Home keeps every system's finished experiments in one Archive under the cards, so a card lists only what is running.
+ * A card hands its archive to that place; the archive reports how many records it holds and reads them when opened.
+ */
+export const HomeArchiveContext = createContext<{ slot: HTMLElement | null; open: boolean; report: (system: string, count: number | null | undefined) => void } | null>(null);
 
 export function MachineTile({ name, detail, status, statusTone = "unknown", to, extra, traceExtra, tracesTo, healthTo, creation, onPrepare, experiments, setup, archive }: {
   name: string;
@@ -41,6 +48,7 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
   onPrepare?: () => void;
 }) {
   const reload = Boolean(extra?.project);
+  const home = useContext(HomeArchiveContext);
   const title = <>
     <span className="px-system-tile-name">{name}</span>
     {status ? <span className={`px-system-status is-${statusTone}`}><span className="px-system-status-dot" aria-hidden="true"/>{status}</span> : null}
@@ -78,17 +86,35 @@ export function MachineTile({ name, detail, status, statusTone = "unknown", to, 
           <ArrowRight size={15} aria-hidden="true"/>
         </PortalLink>}
       </div>
-      {archive}
+      {home ? null : archive}
     </div>
+    {home?.slot && archive ? createPortal(archive, home.slot) : null}
   </div>;
 }
 
 export function MachineHome({ children, tools, switcher, wide = false }: { children: ReactNode; tools?: ReactNode; /** Shown above the systems, for a choice of view. */ switcher?: ReactNode; wide?: boolean }) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [counts, setCounts] = useState<Record<string, number | null>>({});
+  const report = useCallback((system: string, count: number | null | undefined) => setCounts(old => {
+    if (count === undefined) { if (!(system in old)) return old; const next = { ...old }; delete next[system]; return next; }
+    return old[system] === count && system in old ? old : { ...old, [system]: count };
+  }), []);
+  const archive = useMemo(() => ({ slot, open, report }), [slot, open, report]);
+  const known = Object.values(counts);
+  const counted = known.length > 0 && known.every(count => count != null);
+  const total = known.reduce<number>((sum, count) => sum + (count ?? 0), 0);
   return <section className={`px-home px-machine-home ${wide ? "is-wide" : ""}`} aria-label="Your systems">
-    {switcher}
-    <div className="px-system-tile-grid">{children}</div>
-    {tools ? <details className="px-tools px-home-administration">
-      <summary>Administration <ChevronDown size={15} aria-hidden="true" /></summary>
+    <HomeArchiveContext.Provider value={archive}>
+      {switcher}
+      <div className="px-system-tile-grid">{children}</div>
+      <details className="px-tools px-home-fold px-home-archive" hidden={!known.length || (counted && total === 0)} onToggle={event => setOpen(event.currentTarget.open)}>
+        <summary>Archive{counted ? ` · ${total}` : ""}<ChevronDown size={15} aria-hidden="true" /></summary>
+        <div className="px-home-archive-body" ref={setSlot} />
+      </details>
+    </HomeArchiveContext.Provider>
+    {tools ? <details className="px-tools px-home-fold px-home-administration">
+      <summary>Administration<ChevronDown size={15} aria-hidden="true" /></summary>
       <div className="px-admin-tools-body">{tools}</div>
     </details> : null}
   </section>;

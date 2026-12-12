@@ -4,7 +4,7 @@ import { cachedWalkerExperiment, loadWalkerTraceExperiment, loadWalkerTraceSnaps
 import type { WalkerPortalExperiment } from "../walkerExperiments";
 import { deleteFacts, stateLabels, stateLine, studyState, type LifecycleChoice } from "../experimentState";
 import { ConfirmDialog, LifecycleMenuItems, WateringButton } from "../product/LifecycleMenu";
-import { WalkerExperimentView } from "./WalkerExperimentView";
+import { WalkerExperimentView, type WalkerController } from "./WalkerExperimentView";
 import { PortalHomeButton } from "../product/PortalHomeButton";
 import { PortalLink } from "../product/PortalLink";
 import { useWalkerOverview } from "../WalkerObservationView";
@@ -19,14 +19,14 @@ import { WalkerAutoPairReplay } from "./WalkerAutoPairReplay";
 import {walkerProjectId} from "../walkerObservation";
 import { WalkerCreateExperiment } from "./WalkerCreateExperiment";
 
-export function WalkerExperimentPage({ onBack, userId, creating = false }: { onBack: () => void; userId?: string; creating?: boolean }) {
+export function WalkerExperimentPage({ onBack, userId, creating = false, controller }: { onBack: () => void; userId?: string; creating?: boolean; controller?: WalkerController }) {
   const view = usePortalQueryValue("view");
   const setup = usePortalQueryValue("setup");
   const openingSetup = creating || view === "walker-new-experiment";
   if (openingSetup && setup === "rules") return <WalkerWateringRules key={userId} />;
-  return <WalkerStudyPage onBack={onBack} userId={userId} creating={openingSetup} />;
+  return <WalkerStudyPage onBack={onBack} userId={userId} creating={openingSetup} controller={controller} />;
 }
-function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:string;creating:boolean}) {
+function WalkerStudyPage({onBack,userId,creating,controller}:{onBack:()=>void;userId?:string;creating:boolean;controller?:WalkerController}) {
   const id = usePortalQueryValue("study");
   const action = usePortalQueryValue("setup");
   const history = usePortalQueryValue("tab") === "record";
@@ -150,7 +150,7 @@ function WalkerStudyPage({onBack,userId,creating}:{onBack:()=>void;userId?:strin
         study={record} userId={userId} exporting={exporting} closeExport={() => setExporting(false)} /> :
         <div className="px-pots-tab"><div className="px-pot-chart" aria-label="Pot traces">
           <WalkerExperimentView key={String(userId) + ":" + (id ?? all.id)} userId={userId} experiment={id ? record : null}
-            watering={watering} canEdit={canEdit && !watering?.experiment_id} onEdit={() => open(id,"edit")} onSaved={remember} exporting={exporting} closeExport={() => setExporting(false)} />
+            watering={watering} controller={controller} onWateringChanged={async () => { if (id) setControl({ id, status: await loadWalkerWateringStatus(id) }); }} canEdit={canEdit && !watering?.experiment_id} onEdit={() => open(id,"edit")} onSaved={remember} exporting={exporting} closeExport={() => setExporting(false)} />
         </div></div>}
     </ExperimentPage>
     {(action === "create" || (record && ((action === "edit" && canEdit) || action === "duplicate"))) &&

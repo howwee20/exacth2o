@@ -299,13 +299,13 @@ button.px-study-row { width:100%; border-width:1px 0 0; border-style:solid; bord
 button.px-study-row:first-child { border-top:0; }
 
 /* Administration is a quiet line under the machines until it is opened. */
-.px-home-administration { padding: 0; border: 0; background: transparent; box-shadow: none; }
-.px-home-administration > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; min-height: 36px; margin: 0; padding: 0 4px; border-radius: 6px; color: var(--px-muted); cursor: pointer; font-size: 13px; font-weight: 500; transition: color 140ms ease; }
-.px-home-administration > summary:hover { color: var(--px-text); }
-.px-home-administration > summary:focus-visible { outline: 2px solid var(--px-water); outline-offset: 2px; }
-.px-home-administration > summary::-webkit-details-marker { display: none; }
-.px-home-administration > summary svg { transition: transform 140ms ease; }
-.px-home-administration[open] > summary svg { transform: rotate(180deg); }
+.px-home-fold { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.px-home-fold > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; min-height: 36px; margin: 0; padding: 0 4px; border-radius: 6px; color: var(--px-muted); cursor: pointer; font-size: 13px; font-weight: 500; transition: color 140ms ease; }
+.px-home-fold > summary:hover { color: var(--px-text); }
+.px-home-fold > summary:focus-visible { outline: 2px solid var(--px-water); outline-offset: 2px; }
+.px-home-fold > summary::-webkit-details-marker { display: none; }
+.px-home-fold > summary svg { transition: transform 140ms ease; }
+.px-home-fold[open] > summary svg { transform: rotate(180deg); }
 .px-home-administration .px-admin-tools-body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 8px 0 0; }
 .px-home-administration .px-admin-tools-body .portal-launch-card { padding: 18px; border-radius: 8px; text-decoration: none; }
 .px-home-administration .px-admin-tools-body .portal-launch-title { font-size: 15px; }

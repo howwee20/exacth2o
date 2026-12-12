@@ -3,6 +3,8 @@ import { calibrationReference, usesCalibrationReferences } from '../calibrationR
 import { experimentDraftFromPortalExperiment, type ExperimentDraft } from '../experimentSpec';
 import type { PortalExperiment } from '../experimentRegistry';
 import type { PairingRow } from '../types';
+import { experimentIsCompleted } from '../experimentMeasurement';
+import { pairingWateringDisabled } from '../targetPresentation';
 
 export const TARGET_MIN = 0;
 export const TARGET_MAX = 80;
@@ -40,6 +42,16 @@ export function commandOutcome(ids: string[], rows: {id: string; status: string}
 
 /** Controller targets group by value. Calibration references retain each treatment’s editing scope. */
 export type TargetGroup = { key: string; value: number; names: string[]; crops: string[]; treatments?: string[] };
+
+/**
+ * When an experiment draws its targets: while the controller waters it, whatever type it was created as,
+ * or while a study that is not watering keeps reference targets. A finished experiment draws none.
+ */
+export function targetsLive(experiment: PortalExperiment, pairings: readonly PairingRow[]) {
+  if (experimentIsCompleted(experiment)) return false;
+  if (experiment.mode === 'controlled' || experiment.wateringState === 'controller_managed') return true;
+  return usesCalibrationReferences(experiment) && pairings.every(pairingWateringDisabled);
+}
 
 export function targetGroups(experiment: PortalExperiment, pairings: readonly PairingRow[]): TargetGroup[] {
   const reference = usesCalibrationReferences(experiment);

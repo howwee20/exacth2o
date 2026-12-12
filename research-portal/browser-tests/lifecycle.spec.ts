@@ -290,7 +290,7 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   // The archived record left Home's list and is found in the system's Archive, by keyboard.
   await expect(page.getByRole('group', { name: 'Rhee Lab' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Calibration Test', exact: true })).toHaveCount(0);
-  const archiveToggle = page.getByRole('group', { name: 'Rhee Lab' }).locator('.px-machine-archive > summary');
+  const archiveToggle = page.locator('.px-home-archive > summary');
   await archiveToggle.focus();
   await page.keyboard.press('Enter');
   const archived = page.getByRole('link', { name: /^Calibration Test, Archived · .* · 12 pots$/ });
@@ -329,7 +329,7 @@ test('watering starts, pauses, resumes and stops through a review, and a restore
   // The completed record is still in the archive list, and the page fits a phone.
   await page.setViewportSize({ width: 375, height: 800 });
   await page.goto('/portal');
-  await page.getByRole('group', { name: 'Rhee Lab' }).locator('.px-machine-archive > summary').click();
+  await page.locator('.px-home-archive > summary').click();
   await expect(page.getByRole('link', { name: /^Calibration Test, Completed · .* · 12 pots$/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -426,8 +426,8 @@ test('Walker has the same lifecycle with no valves, by pointer and by keyboard, 
   const tile = page.getByRole('group', { name: 'Walker Pi' });
   await expect(tile.getByRole('link', { name: 'Shared probes B', exact: true })).toBeVisible();
   await expect(tile.getByRole('link', { name: 'Shared probes A', exact: true })).toHaveCount(0);
-  await tile.locator('.px-machine-archive > summary').click();
-  await tile.getByRole('link', { name: /^Shared probes A, Archived · .* · 2 pots$/ }).click();
+  await page.locator('.px-home-archive > summary').click();
+  await page.getByRole('region', { name: 'Walker Pi archive' }).getByRole('link', { name: /^Shared probes A, Archived · .* · 2 pots$/ }).click();
   await expect(page.getByRole('heading', { name: 'Shared probes A' })).toBeVisible();
   await expect(page.locator('.px-exp-head').getByRole('button', { name: 'Export', exact: true })).toBeVisible();
   // Restore, by keyboard: back to completed, read only, with its completion time.

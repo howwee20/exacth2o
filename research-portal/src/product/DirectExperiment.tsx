@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { usesCalibrationReferences } from '../calibrationReference';
-import { pairingWateringDisabled } from '../targetPresentation';
-import { experimentIsCompleted } from '../experimentMeasurement';
 import { launchExperiment, preflightExperiment } from '../experimentClient';
 import { experimentDraftFromPortalExperiment, type ExperimentDraft } from '../experimentSpec';
 import type { PortalExperiment } from '../experimentRegistry';
@@ -9,7 +7,7 @@ import type { ChartTargetLine } from '../portalTypes';
 import { navigatePortal } from '../portalRoute';
 import type { PairingRow } from '../types';
 import { readDirectCommands } from '../directExperimentClient';
-import { clampTarget, commandOutcome, pillOffsets, potRanges, targetDraft, targetGroups, targetLabel, type TargetGroup } from './directExperimentModel';
+import { clampTarget, commandOutcome, pillOffsets, potRanges, targetDraft, targetGroups, targetLabel, targetsLive, type TargetGroup } from './directExperimentModel';
 import { TargetBand, TargetPill, TargetPopover, type TargetGeometry } from './TargetControl';
 import { TargetConfirmation, type TargetReview } from './TargetConfirmation';
 
@@ -57,7 +55,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
   const crops = useMemo(() => [...new Set(enabledNames.map(n => experiment.assignments?.find(a => a.pairing_name === n)?.crop).filter((c): c is string => Boolean(c)))], [enabledNames, experiment.assignments]);
   const potNumber = (name: string) => effectivePairings.find(p => p.name === name)?.pot_number ?? 0;
   const cropOf = (name: string) => experiment.assignments?.find(a => a.pairing_name === name)?.crop ?? null;
-  const live = (experiment.mode === 'controlled' || (reference && effectivePairings.every(pairingWateringDisabled))) && !experimentIsCompleted(experiment);
+  const live = targetsLive(experiment, effectivePairings);
   const editable = (canEdit || demo) && live && (experiment.status === 'active' || demo);
   const distinguish = groups.length > 1;
 

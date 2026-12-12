@@ -15,18 +15,7 @@
 .px-watering-all { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
 .px-menu-hint { color: var(--px-muted); font-size: 12px; font-weight: 400; }
 
-.px-machine-archive { border-top: 1px solid rgba(16, 31, 26, .12); background: #fff; }
-.px-machine-archive > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 8px 16px 8px 20px; list-style: none; color: var(--px-muted); font-size: 13px; cursor: pointer; }
-.px-machine-archive > summary::-webkit-details-marker { display: none; }
-.px-machine-archive > summary:hover, .px-machine-archive > summary:focus-visible { background: #f5f9f7; color: var(--px-text); }
-.px-machine-archive > summary:focus-visible { outline: 2px solid var(--px-water); outline-offset: -2px; }
-.px-machine-archive[open] > summary svg { transform: rotate(180deg); }
-.px-machine-archive .px-study-list { max-height: 320px; overflow-y: auto; }
-.px-machine-archive p.px-study-row { margin: 0; }
 @media (max-width: 520px) {
   .px-confirm-dialog > form { padding: 16px; }
   .px-confirm-actions > .px-button { flex: 1 1 auto; }
-  .px-machine-archive a.px-study-row { flex-wrap: wrap; row-gap: 2px; }
-  .px-machine-archive a.px-study-row .px-study-text { flex: 1 1 100%; }
-  .px-machine-archive a.px-study-row .px-study-meta { flex: 1 1 0; white-space: normal; }
 }

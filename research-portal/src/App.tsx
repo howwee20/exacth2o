@@ -593,6 +593,12 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   runPortalRefreshRef.current = runPortalRefresh;
   const { exportingCsv, csvDownload, setCsvDownload, csvError, setCsvError, prepareCsvDownload, downloadPairingsCsv } = usePortalCsv({ route, experimentReadings, data, pairingByName, selectedExperiment, sortedPairings });
   const { controlBusy, setControlBusy, controlNotice, setControlNotice, trackedCommand, setTrackedCommand, controlError, setControlError, queueSettingsPlan, queueControlCommand } = useControllerCommands({ canUseExperimentSettings, activeProjectId, activeDeviceId, isAdmin, prepareCsvDownload, downloadPairingsCsv, configState, runtimeState, sessionReady, loadExperimentCatalog });
+  // Walker's own experiment page reads the controller's record from here, the same one every other machine's page uses.
+  const walkerControllerPairings = useMemo(() => visibleExperimentPairings(data.pairings), [data.pairings]);
+  const walkerController = useMemo(() => activeProjectId === walkerProjectId ? {
+    experiments: availableExperiments, pairings: walkerControllerPairings, inventoryUpdatedAt: configState?.updated_at ?? null, canEdit: canUseExperimentSettings,
+    refresh: async () => { await loadExperimentCatalog(); await loadDeviceSyncState(); },
+  } : undefined, [activeProjectId, availableExperiments, walkerControllerPairings, configState?.updated_at, canUseExperimentSettings, loadExperimentCatalog, loadDeviceSyncState]);
 
 
   const resetPortalSessionUi = useCallback(() => {
@@ -979,7 +985,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     : walkerAllowed && route.view === "walker-health"
     ? <WalkerHealthView onBack={() => setPortalView("home")} />
     : walkerAllowed && (portalView === "walker" || route.view === "walker-home" || route.view === "walker-new-experiment" || walkerNewExperiment)
-      ? <FeatureBoundary name="Walker observation"><WalkerExperimentView creating={walkerNewExperiment} userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>
+      ? <FeatureBoundary name="Walker observation"><WalkerExperimentView creating={walkerNewExperiment} userId={portalAccess.userId} onBack={() => setPortalView("home")} controller={walkerController} /></FeatureBoundary>
       : null;
 
   if (!isAdmin && chamberAllowed && portalView === "chamber" && chamberAllowed) {

@@ -1,0 +1,50 @@
+/* Quiet: flat cards, one hairline, no shading. Secondary actions are plain words, and a green light alone says Online. */
+.px-home.px-machine-home .px-system-create { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--px-muted); font-weight: 400; }
+.px-home.px-machine-home .px-system-create:not(.px-system-sensors) { color: var(--px-water); font-weight: 500; }
+.px-home.px-machine-home .px-system-create:not(.px-system-sensors) svg { color: currentColor; }
+.px-home.px-machine-home .px-system-create:hover { color: var(--px-text); }
+.px-home.px-machine-home .px-system-create:active { background: none; box-shadow: none; }
+.px-home.px-machine-home .px-system-status.is-online { gap: 0; font-size: 0; }
+.px-home.px-machine-home .px-system-cap,
+.px-home.px-machine-home .px-system-cap:has(.px-system-sensors) { flex-wrap: nowrap; gap: 18px; padding-bottom: 0; background: none; box-shadow: none; }
+.px-home.px-machine-home .px-system-cap:has(.px-system-sensors + .px-system-create) .px-system-tile,
+.px-home.px-machine-home .px-system-tile { flex: 1 1 auto; flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: flex-start; margin-right: 0; }
+.px-home.px-machine-home .px-system-cap:has(.px-system-sensors + .px-system-create) .px-system-sensors { margin-left: 0; }
+.px-home.px-machine-home .px-study-row svg { display: none; }
+.px-home.px-machine-home .px-study-row { padding-right: 20px; }
+.px-home.px-machine-home .px-system-card { border: 1px solid #e5e5e7; border-radius: 14px; box-shadow: none; }
+.px-home.px-machine-home .px-system-cap { padding-right: 20px; }
+.px-home.px-machine-home .px-system-tile { gap: 10px; min-height: 54px; padding: 10px 0 10px 20px; }
+.px-home.px-machine-home .px-system-status { order: -1; }
+.px-home.px-machine-home .px-study-list { border-top-color: #ececef; }
+.px-home.px-machine-home .px-study-row { min-height: 46px; border-top-color: #f1f1f3; }
+
+/* Archive: every system's finished experiments in one place under the cards. A card lists only what is running. */
+.px-home.px-machine-home > .px-home-fold { gap: 0; }
+.px-home.px-machine-home > .px-home-archive[hidden] { display: none; }
+.px-home-archive:not([open]) + .px-home-fold { margin-top: -12px; }
+.px-home-archive-body { display: grid; gap: 14px; padding: 6px 0 4px; }
+.px-archive-group h3 { margin: 0 0 6px 4px; color: var(--px-muted); font: 500 12.5px/1.4 var(--px-sans); }
+.px-home.px-machine-home .px-archive-group .px-study-list { overflow: hidden; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
+.px-home.px-machine-home .px-archive-group .px-study-row:first-child { border-top: 0; }
+.px-archive-group p.px-study-row { margin: 0; }
+@media (max-width: 520px) {
+  .px-archive-group a.px-study-row { flex-wrap: wrap; row-gap: 2px; }
+  .px-archive-group a.px-study-row .px-study-text { flex: 1 1 100%; }
+  .px-archive-group a.px-study-row .px-study-meta { flex: 1 1 0; white-space: normal; }
+}
+
+/* New experiment, the same way. */
+.px-shell .px-new-experiment-page .experiment-builder { border: 1px solid #e5e5e7; border-radius: 14px; box-shadow: none; }
+.px-shell .px-new-experiment-page .experiment-builder-header { border-bottom-color: #ececef; }
+.px-shell .px-new-experiment-page .experiment-builder-header > button { border: 0; background: none; color: var(--px-muted); }
+.px-shell .px-new-experiment-page .experiment-builder-header > button:hover { color: var(--px-text); }
+.px-shell .px-new-experiment-page .experiment-builder-actions { border-top-color: #ececef; }
+.px-shell .px-new-experiment-page .experiment-builder-actions .is-secondary { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--px-muted); font-weight: 400; }
+.px-shell .px-new-experiment-page .experiment-builder-actions .is-secondary:hover:not(:disabled) { color: var(--px-text); }
+.px-shell .px-new-experiment-page .xb-segment { background: #f1f1f3; box-shadow: none; }
+.px-shell .px-new-experiment-page .xb-segment button.is-selected { box-shadow: 0 0 0 1px #e5e5e7; }
+.px-shell .px-new-experiment-page .xb-group { border-color: #e5e5e7; box-shadow: none; }
+.px-shell .px-new-experiment-page .xb-group.is-active { border-color: var(--px-water); box-shadow: none; }
+.px-shell .px-new-experiment-page .ac-map-pot { box-shadow: none; }
+.px-shell .px-new-experiment-page .moisture-row { border-color: #e5e5e7; box-shadow: none; }

@@ -193,11 +193,14 @@ test("machine archives show counts, place completed studies first, and omit empt
   });
   await page.goto("/portal?project="+bench.project);
   const card=page.getByRole("group",{name:bench.name,exact:true});
-  const archive=card.locator(".px-machine-archive");
-  await expect(archive.locator("summary")).toHaveText("Archive · 2");
+  // A card lists only what is running. Finished experiments are in one Archive under the cards, by system.
+  await expect(card.locator("details")).toHaveCount(0);
+  const toggle=page.locator(".px-home-archive > summary");
+  await expect(toggle).toHaveText(/^Archive · \d+$/);
   expect(reads).toBe(0);
-  await archive.locator("summary").click();
+  await toggle.click();
+  const archive=page.getByRole("region",{name:bench.name+" archive",exact:true});
   await expect(archive.locator("a strong")).toHaveText(["Finished study","QA archived"]);
   empty=true;await page.reload();await expect(card).toBeVisible();
-  await expect(archive).toHaveCount(0);
+  await expect(page.locator(".px-home-archive")).toBeHidden();
 });

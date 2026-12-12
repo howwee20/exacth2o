@@ -513,6 +513,44 @@ for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose
   });
 }
 
+test('a watered Walker experiment draws its targets as adjustable bands, whatever type it was created as', async ({ page }) => {
+  await open(page, { linkedControlPlan: true });
+  const now = new Date().toISOString();
+  const pots = [['51-X', 1, 24], ['52-X', 2, 10]] as const;
+  // Created as Calibration, then automatic watering was started: the controller now holds a target for each pot.
+  await page.route('**/rest/v1/portal_experiment_catalog*', route => route.fulfill({ json: [{
+    id: studyId, slug: 'test-control-plan', name: 'Test', description: '', mode: 'calibration', status: 'active', watering_state: 'controller_managed',
+    started_at: new Date(Date.now() - 3 * hour).toISOString(), ended_at: null, current_revision_id: 'rev-1', current_version: 1, pairing_names: pots.map(([name]) => name),
+    assignments: pots.map(([name, n, target]) => ({ pairing_name: name, zone: 3, pot_number: 50 + n, target_vwc_percent: target, measurement_interval_minutes: 5 })),
+    recording_state: 'recording', recording_pauses: [], recording_stopped_at: null }] }));
+  const pairings = pots.map(([name, n, target]) => ({ name, sensorId: n, valveId: n, Sensor: { boardSerialId: 'D30GQN2S', address: String(n) },
+    Valve: { relayAddress: '0x20', address: String(n) }, WTCPercentLimit: target, ValveOpenTime: 5000, MeasurementInterval: 300000 }));
+  await page.route('**/rest/v1/device_config_state*', route => route.fulfill({ json: { project_id: project, device_id: device, pairings, groups: [], updated_at: now, config_hash: 'test-config' } }));
+  await page.route('**/rest/v1/rpc/walker_experiment_watering_status', route => route.fulfill({ json: {
+    can_operate: true, experiment_id: studyId, status: 'active', watering_state: 'controller_managed',
+    planned_targets: Object.fromEntries(pots.map(([name, , target]) => [name, target])),
+    targets: Object.fromEntries(pots.map(([name, , target]) => [name, { vwc: target, open_ms: 5000 }])) } }));
+  // The controller's own log of valve openings is the watering history, as it is on every machine.
+  const opened = new Date(Date.now() - 20 * 60_000).toISOString();
+  await page.route('**/rest/v1/valve_events*', route => route.fulfill({ json: [1, 2].map(n => ({ id: n, event_id: `live-device:walker:${n}`, project_id: project, device_id: device,
+    pairing_name: '51-X', valve_key: '0x20:1', source_valve_id: 1, action: 'open', duration_ms: 5000, reason: null,
+    device_recorded_at: new Date(Date.parse(opened) + n * 60_000).toISOString(), server_received_at: new Date(Date.parse(opened) + n * 60_000).toISOString() })) }));
+  const writes: string[] = [];
+  page.on('request', request => { if (request.url().includes('/functions/v1/experiment-builder')) writes.push(request.postDataJSON()?.action); });
+  await page.goto(`/portal?view=walker&project=${project}&study=${studyId}`);
+  const layer = page.locator('.px-target-layer');
+  await expect(layer.locator('.px-tband')).toHaveCount(2);
+  await expect(layer.getByRole('slider', { name: /target$/ })).toHaveCount(2);
+  // A pill opens the same editor as on every machine, and nothing is sent until a change is reviewed and confirmed.
+  await layer.locator('.px-tpill').first().click();
+  await expect(page.getByLabel('Target percent')).toHaveValue('24');
+  await page.keyboard.press('Escape');
+  // Watering lists each recorded opening.
+  await page.getByRole('button', { name: 'Watering', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Watering activity' }).locator('.watering-log-row')).toHaveCount(2);
+  expect(writes).toEqual([]);
+});
+
 test('a Walker researcher can use the existing watering dialog on a study they do not own', async ({ page }) => {
   await open(page, { study: { created_by: '00000000-1111-4000-8000-000000000001' } });
   let watering = false;

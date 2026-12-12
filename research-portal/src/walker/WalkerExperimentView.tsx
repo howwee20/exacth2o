@@ -12,7 +12,7 @@ import { usePageClock } from "../pageClock";
 import { fullTimeWindow } from "../portalConstants";
 import { type HealthSelectedDetail, type HealthWateringEvent, type ChartPoint, type ChartSeries, type ExperimentGraphMode, type TimeBounds } from "../portalTypes";
 import { colorForPotNumber } from "../potColors";
-import { type SensorReading } from "../types";
+import { type PairingRow, type SensorReading, type ValveEvent } from "../types";
 import { isWalkerAccessDenied, walkerConnection, type WalkerLiveSnapshot, walkerSensorsByBoard } from "../walkerObservation";
 import { loadWalkerTraceSnapshot } from "../walkerTraceCache";
 import { walkerPairings, walkerStudyModel, walkerStudyPlan, withWalkerLiveReadings, scopeWalkerSnapshot, type WalkerPortalExperiment } from "../walkerExperiments";
@@ -21,7 +21,9 @@ import { overlayTimeBounds } from "../wateringOverlay";
 import { ExperimentGraphToolbar } from "../product/ExperimentGraphToolbar";
 import { SavedTraceViews } from "../product/SavedTraceViews";
 import { ExperimentPotGroups } from "../product/ExperimentPotGroups";
-import type { PortalExperiment } from "../experimentRegistry";
+import { pairingsForExperiment, valveEventsForExperiment, type PortalExperiment } from "../experimentRegistry";
+import { loadExperimentValveEvents } from "../experimentValveHistory";
+import { valveEventsToHealthWateringEvents } from "../wateringEvents";
 import { navigatePortal, usePortalQueryValue } from "../portalRoute";
 import { HealthSelectedDetailDrawer } from "../health/HealthPanels";
 import { ResearchWateringActivity } from "../watering/WateringActivity";
@@ -92,7 +94,10 @@ const noTargets: DirectChartState = { affected:new Set(), lines:[], freezeScale:
 const sensorIdOf = (name: string) => Number(name.slice("walker-sensor-".length));
 const hasPoints = (snapshot: WalkerLiveSnapshot) => snapshot.series.some(item => item.points.length > 0);
 
-export function WalkerExperimentView({ userId, experiment, exporting, closeExport, watering, canEdit, onEdit, onSaved }: { watering?: WalkerWateringStatus; canEdit:boolean; onEdit:()=>void; onSaved:(study:WalkerPortalExperiment)=>void; userId?: string; experiment?: WalkerPortalExperiment | null; exporting: boolean; closeExport: () => void }) {
+/** The controller's record of this machine, as the portal loads it for every system. */
+export type WalkerController = { experiments: readonly PortalExperiment[]; pairings: readonly PairingRow[]; inventoryUpdatedAt: string | null; canEdit: boolean; refresh: () => Promise<unknown> };
+
+export function WalkerExperimentView({ userId, experiment, exporting, closeExport, watering, controller, onWateringChanged, canEdit, onEdit, onSaved }: { watering?: WalkerWateringStatus; controller?: WalkerController; onWateringChanged?: () => Promise<unknown>; canEdit:boolean; onEdit:()=>void; onSaved:(study:WalkerPortalExperiment)=>void; userId?: string; experiment?: WalkerPortalExperiment | null; exporting: boolean; closeExport: () => void }) {
   const [liveSnapshot, setSnapshot] = useState<WalkerLiveSnapshot | null>(null);
   // With the system silent and no study open, the page falls back to the last window it recorded.
   const [recordedSnapshot, setRecorded] = useState<WalkerLiveSnapshot | null>(null);
@@ -189,10 +194,39 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
     return active ? { ...pairing, wtc_percent_limit: active.vwc, valve_open_time_ms: active.open_ms } : pairing;
   }), [sensors, watering, wateringActive]);
   const [detail,setDetail]=useState<HealthSelectedDetail|null>(null);
-  const wateringEvents=useMemo<HealthWateringEvent[]>(()=>(experiment?.walker_study_probe_matches??[]).flatMap(m=>{
-    const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
-    return p ? [{t:m.opened_at,physicalPot:m.pot_number,pairingName:p.name,sensor:p.sensor_key,valveOpenTimeMs:Date.parse(m.closed_at)-Date.parse(m.opened_at)}] : [];
-  }),[experiment,inventory]);
+  // Once the controller has a record of this experiment, its own log of every valve opening is the watering history,
+  // read the same way as on every other machine. AutoPair's test pulses stay beside it.
+  const standard = useMemo(() => watering?.experiment_id && controller
+    ? controller.experiments.find(item => item.databaseId === watering.experiment_id) ?? null : null, [controller, watering?.experiment_id]);
+  const standardPairings = useMemo(() => standard && controller ? pairingsForExperiment([...controller.pairings], standard) : [], [controller, standard]);
+  const [valveLog, setValveLog] = useState<ValveEvent[]>([]);
+  const recordKey = standard ? JSON.stringify([standard.databaseId, standard.startedAt, standard.endedAt, standard.pairingNames]) : "";
+  useEffect(() => {
+    if (!standard) { setValveLog([]); return; }
+    const abort = new AbortController();
+    const read = async () => {
+      try {
+        setValveLog(await loadExperimentValveEvents({ projectId: walkerProjectId, deviceId: walkerDeviceId, pairingNames: standard.pairingNames,
+          startMs: standard.startedAt ? Date.parse(standard.startedAt) : null, endMs: standard.endedAt ? Date.parse(standard.endedAt) : Date.now(), signal: abort.signal }));
+      } catch { /* Keep the last record through a brief reconnect. */ }
+    };
+    void read();
+    const stop = scheduleVisiblePolling(read, 60_000);
+    return () => { abort.abort(); stop(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- recordKey names the experiment, its window and its pots.
+  }, [recordKey]);
+  const wateringEvents=useMemo<HealthWateringEvent[]>(()=>{
+    const tested=(experiment?.walker_study_probe_matches??[]).flatMap(m=>{
+      const p=inventory.find(p=>p.source_sensor_id===m.source_sensor_id);
+      return p ? [{t:m.opened_at,physicalPot:m.pot_number,pairingName:p.name,sensor:p.sensor_key,valveOpenTimeMs:Date.parse(m.closed_at)-Date.parse(m.opened_at)}] : [];
+    });
+    if(!standard)return tested;
+    const logged=valveEventsToHealthWateringEvents(valveEventsForExperiment(valveLog,standard),standardPairings).flatMap(event=>{
+      const p=inventory.find(p=>p.name===event.pairing);
+      return p && event.t ? [{id:event.id,t:event.t,physicalPot:p.pot_number,pairingName:p.name,sensor:p.sensor_key,valveOpenTimeMs:event.valveOpenTimeMs}] : [];
+    });
+    return [...tested,...logged];
+  },[experiment,inventory,valveLog,standard,standardPairings]);
   const report = useMemo(() => {
     if (!experiment) return null;
     const model = walkerStudyModel(experiment, inventory);
@@ -205,6 +239,9 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
       })),
     };
   }, [experiment, inventory, watering, wateringActive]);
+  // While the controller waters this experiment its targets are the controller's, so they are read and changed
+  // through the same experiment record and pot inventory as on every other machine.
+  const controlled = useMemo(() => wateringActive && standard ? { experiment: standard, pairings: standardPairings } : null, [standard, standardPairings, wateringActive]);
   // The standard pot list reads an experiment; with no study open the whole system stands in for one.
   const shownExperiment = useMemo<PortalExperiment>(() => report ?? { id: "all-readings", name: walkerSystemName, shortDescription: "", mode: "observation",
     groupNames: [], pairingNames: inventory.map(pairing => pairing.name) }, [report, inventory]);
@@ -392,7 +429,10 @@ export function WalkerExperimentView({ userId, experiment, exporting, closeExpor
       {showingRecorded && snapshot ? <p className="px-loaded-range" role="status">Last recorded · {formatMeasurementTime(snapshot.range_start)} to {formatMeasurementTime(snapshot.range_end)}</p> : null}
       {archiveWindow && archive.loading ? <p className="px-loaded-range" role="status">Loading full history… {archive.progress.toLocaleString()} readings</p> : null}
       {archiveWindow && archive.error ? <p className="px-notice is-bad" role="alert">Full history unavailable <button className="px-button is-small" onClick={archive.retry}>Retry</button></p> : null}
-      {report && experiment ? <DirectExperiment experiment={report} pairings={inventory} projectId={walkerProjectId}
+      {controlled && controller ? <DirectExperiment key="controlled" experiment={controlled.experiment} pairings={controlled.pairings} projectId={walkerProjectId}
+        inventoryUpdatedAt={controller.inventoryUpdatedAt} canEdit={controller.canEdit && Boolean(watering?.can_operate)} demo={false}
+        onRefresh={async () => { await controller.refresh(); await onWateringChanged?.(); }}>{renderBody}</DirectExperiment>
+      : report && experiment ? <DirectExperiment key="reference" experiment={report} pairings={inventory} projectId={walkerProjectId}
         inventoryUpdatedAt={null} canEdit={canEdit && complete} demo={false}
         saveReference={async draft => {
           if (!complete) throw new Error("Refresh the complete sensor inventory before editing.");
