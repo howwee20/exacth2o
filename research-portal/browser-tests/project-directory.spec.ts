@@ -201,24 +201,27 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(card.locator('.px-system-status')).toBeVisible();
     // The experiment is a row inside its machine's card.
     await expect(card.locator('.px-system-card > .px-study-list').getByRole('link', { name: 'Huiqiao Pan experiment', exact: true })).toContainText('Huiqiao Pan experiment');
-    const administration = page.locator('details.px-home-administration');
-    await expect(administration).not.toHaveAttribute('open');
-    await administration.locator('summary').click();
-    await expect(administration.getByRole('button', { name: 'Open website analytics' })).toBeVisible();
-    await expect(administration.getByText('System Health', { exact: true })).toHaveCount(0);
-    await expect(administration.getByText('Autopair', { exact: true })).toHaveCount(0);
-    await administration.locator('summary').click();
+    // Administration is a view beside List, not a fold at the foot of the page.
+    await expect(page.locator('details.px-home-administration')).toHaveCount(0);
+    await expect(page.locator('.px-home-view button')).toHaveText(['List', 'Admin']);
     await page.screenshot({ path: test.info().outputPath('machine-home-desktop.png'), fullPage: true });
-    // An administrator can swap the list for a graph of systems, people and experiments, and arrange it by hand.
-    await page.getByRole('button', { name: 'Graph', exact: true }).click();
+    // Admin holds the links, a graph of systems, people and experiments that can be arranged by hand, and the tables.
+    await page.getByRole('button', { name: 'Admin', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Open website analytics' })).toBeVisible();
+    await expect(page.getByText('System Health', { exact: true })).toHaveCount(0);
     const graph = page.getByRole('region', { name: 'Systems, people and experiments' });
     await expect(graph.getByRole('button', { name: /^System Matt Greenhouse/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
-    // Each system is drawn on its own, so someone who can open all three is drawn once beside each.
+    // Each system is drawn on its own. Administrators can open everything, so they are not drawn.
     await expect(graph.getByRole('button', { name: /^Person walker-researcher@example.invalid, Researcher( · owns \d+)?$/ })).toBeVisible();
-    await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toHaveCount(3);
+    await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toHaveCount(0);
+    // Under the graph, the same thing as a table: each machine, its experiments and its people.
+    const access = graph.getByRole('table');
+    await expect(access.getByRole('columnheader')).toHaveText(['Machine', 'Experiments', 'People']);
+    await expect(access.getByRole('row', { name: /Matt Greenhouse/ })).toContainText('pan@example.invalid');
+    await expect(access).not.toContainText(account.email);
     await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · owns 1$/ })).toBeVisible();
     await expect(graph.getByRole('status')).toContainText(/^\d+ people · 3 systems · /);
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
@@ -230,6 +233,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     expect(Math.abs(after!.x - before!.x - 160)).toBeLessThan(6);
     expect(Math.abs(after!.y - before!.y - 120)).toBeLessThan(6);
     await page.reload();
+    await page.getByRole('button', { name: 'Admin', exact: true }).click();
     await expect(graph.getByRole('button', { name: /^System Matt Greenhouse/ })).toBeVisible();
     await expect.poll(async () => Math.abs((await graph.getByRole('button', { name: /^System Matt Greenhouse/ }).boundingBox())!.x - after!.x)).toBeLessThan(4);
     await graph.getByRole('button', { name: 'Reset layout' }).click();
@@ -250,7 +254,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await graph.getByRole('button', { name: /^System Walker Pi/ }).click();
     const walkerFile = graph.getByRole('complementary', { name: 'System Walker Pi' });
     await expect(walkerFile.getByRole('button', { name: 'walker-researcher@example.invalid', exact: true })).toBeVisible();
-    await expect(walkerFile.getByRole('button', { name: account.email, exact: true })).toBeVisible();
+    await expect(walkerFile.getByRole('button', { name: account.email, exact: true })).toHaveCount(0);
     // A person is linked to the studies they own: by the owner on record, not by a name or by system access.
     await graph.getByRole('button', { name: /^Experiment Huiqiao Pan experiment/ }).click();
     const study = graph.getByRole('complementary', { name: 'Experiment Huiqiao Pan experiment' });
@@ -259,7 +263,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await study.getByRole('button', { name: 'pan@example.invalid', exact: true }).click();
     const owner = graph.getByRole('complementary', { name: 'Person pan@example.invalid' });
     await expect(owner.locator('li').filter({ hasText: 'Owns' }).getByRole('button', { name: 'Huiqiao Pan experiment', exact: true })).toBeVisible();
-    await expect(graph.locator('path.ag-link.is-owner')).toHaveCount(3);
+    await expect(graph.locator('path.ag-link.is-owner')).toHaveCount(2);
     await page.getByRole('button', { name: 'List', exact: true }).click();
     await expect(page.getByRole('link', { name: 'New experiment on Matt Greenhouse', exact: true })).toBeVisible();
     const rheeCreation = page.getByRole('link', { name: 'New experiment on Matt Greenhouse', exact: true });

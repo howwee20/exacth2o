@@ -1,26 +1,21 @@
 import { Download } from "lucide-react";
 import { type ReactNode } from "react";
-import { collectionStartDate, formatChange, formatCount, formatDay, formatShare, shareNote, toCsv } from "./analyticsFormat";
+import { collectionStartDate, formatChange, formatCount, formatDay, formatShare, toCsv } from "./analyticsFormat";
 import { type DayRow, type FunnelStep, type Metric, type OutcomeRow } from "./analyticsTypes";
 
 export function AnalyticsSection({
   title,
-  description,
   actions,
   children,
 }: {
   title: string;
-  description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="analytics-section">
       <header>
-        <div>
-          <h2>{title}</h2>
-          {description ? <p>{description}</p> : null}
-        </div>
+        <h2>{title}</h2>
         {actions ? <div className="analytics-section-actions">{actions}</div> : null}
       </header>
       {children}
@@ -80,23 +75,21 @@ export function OutcomeTable({
   rows,
   keyLabel,
   csvName,
-  rangeLabel,
-  empty = "No sessions in this range.",
+  empty = "None",
 }: {
   rows: OutcomeRow[];
   keyLabel: string;
   csvName: string;
-  rangeLabel: string;
   empty?: string;
 }) {
   const max = Math.max(1, ...rows.map((row) => row.sessions));
   return (
     <>
       <div className="analytics-table-tools">
-        <span>{rangeLabel}</span>
+        <span />
         <CsvButton
           name={csvName}
-          headers={[keyLabel, "Sessions", "Engaged sessions", "Sessions reaching quote page", "Sessions with accepted quote (analytics)"]}
+          headers={[keyLabel, "Sessions", "Engaged", "Reached quote", "Quote accepted"]}
           rows={rows.map((row) => [row.key, row.sessions, row.engaged, row.quoteSessions, row.inquirySessions])}
         />
       </div>
@@ -149,13 +142,12 @@ export function Funnel({ steps, note }: { steps: FunnelStep[]; note?: ReactNode 
               </span>
               <span className="analytics-funnel-count">
                 <strong>{formatCount(step.sessions)}</strong>
-                {previous != null ? <em>{previous ? `${formatShare(step.sessions, previous)} of previous step` : "previous step: 0"}</em> : <em>sessions</em>}
+                {previous != null ? <em>{previous ? `${formatShare(step.sessions, previous)} of previous` : "—"}</em> : <em>sessions</em>}
               </span>
             </li>
           );
         })}
       </ol>
-      {first > 0 && shareNote(first) ? <p className="analytics-note">Small sample: {formatCount(first)} sessions. Read the counts, not the percentages.</p> : null}
       {note ? <p className="analytics-note">{note}</p> : null}
     </>
   );
@@ -208,8 +200,8 @@ export function DailyChart({ days }: { days: DayRow[] }) {
       <figcaption>
         <span><i className="is-visitors" />Visitors</span>
         <span><i className="is-sessions" />Sessions</span>
-        <span><i className="is-inquiry" />Accepted inquiry (server record)</span>
-        {days.some((day) => day.partial) ? <span>* today so far</span> : null}
+        <span><i className="is-inquiry" />Accepted inquiry</span>
+        {days.some((day) => day.partial) ? <span>* today</span> : null}
       </figcaption>
     </figure>
   );

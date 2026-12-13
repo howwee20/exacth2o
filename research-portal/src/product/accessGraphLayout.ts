@@ -29,21 +29,39 @@ export type GraphMachineData = {
 const roleName = (role?: string) => role === "admin" ? "Administrator" : role ? role[0].toUpperCase() + role.slice(1) : "Access";
 const potCount = (count: number) => `${count} ${count === 1 ? "pot" : "pots"}`;
 
+/** Everyone who administers any system. */
+function administrators(machines: readonly GraphMachineData[]) {
+  return new Set(machines.flatMap(machine => (machine.team ?? []).filter(member => member.role === "admin").map(member => member.email.trim().toLowerCase())));
+}
+
+export type AccessRow = { id: string; name: string; experiments: { name: string; pots: number }[] | null; people: string[] | null };
+/** The same systems as a table: what runs on each and who else can open it. Null where it could not be read. */
+export function accessTable(machines: readonly GraphMachineData[]): AccessRow[] {
+  const admins = administrators(machines);
+  return machines.map(machine => ({
+    id: machine.id, name: machine.name,
+    experiments: machine.studies?.map(study => ({ name: study.name, pots: study.count })) ?? null,
+    people: machine.team ? [...new Set(machine.team.map(member => member.email.trim().toLowerCase()).filter(email => email && !admins.has(email)))].sort() : null,
+  }));
+}
+
 /**
  * Cards and links from what each system reported. A person is linked to a study only by the owner
  * record for that study's id: never by a name, and never because they can open the system.
+ * Administrators are left out: they can open everything, so drawing them says nothing.
  */
 export function buildAccessGraph(machines: readonly GraphMachineData[]) {
   const gaps: string[] = [], ownerGaps: string[] = [], edges: GraphEdge[] = [];
   const people = new Map<string, { roles: string[]; systems: string[] }>();
   const owned = new Map<string, number>();
+  const admins = administrators(machines);
   const perMachine = machines.map(machine => {
     const id = `m:${machine.id}`, experiments: GraphNode[] = [];
     if (!machine.team || !machine.studies) gaps.push(machine.name);
     let members = 0;
     for (const member of machine.team ?? []) {
       const email = member.email.trim().toLowerCase();
-      if (!email) continue;
+      if (!email || admins.has(email)) continue;
       const person = people.get(email) ?? { roles: [], systems: [] };
       person.roles.push(member.role); person.systems.push(machine.name);
       people.set(email, person); members++;
@@ -57,7 +75,7 @@ export function buildAccessGraph(machines: readonly GraphMachineData[]) {
       experiments.push({ id: node, kind: "experiment", label: study.name, detail: [potCount(study.count), adminsOnly ? "Admins only" : null].filter(Boolean).join(" · ") });
       edges.push({ from: node, to: id, kind: "runs" });
       const email = record?.owner_email?.trim().toLowerCase();
-      if (!email) continue;
+      if (!email || admins.has(email)) continue;
       if (!people.has(email)) people.set(email, { roles: [], systems: [] });
       owned.set(email, (owned.get(email) ?? 0) + 1);
       edges.push({ from: `p:${email}`, to: node, kind: "owner" });

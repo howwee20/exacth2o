@@ -11,7 +11,7 @@ export const matchText = (differences: string[] | null) =>
   differences?.length ? differences.map(key => settingName[key] ?? key).join(", ") : "Yes";
 
 export function FleetTable({ rows }: { rows: readonly FleetRow[] }) {
-  return <div className="px-table-wrap"><table className="px-table">
+  return <div className="px-table-wrap px-quiet-table"><table className="px-table">
     <thead><tr><th>Machine</th><th>Version</th><th>Last report</th><th>Match</th></tr></thead>
     <tbody>{rows.map(row => <tr key={`${row.project_id}/${row.device_id}`}>
       <td>{row.label}</td>
@@ -37,8 +37,8 @@ export function FleetStatus() {
     return () => { active = false; };
   }, []);
   if (state === "hidden") return null;
-  return <section aria-label="Machines">
-    <h2 className="px-section-label">Machines</h2>
+  return <section aria-label="Versions">
+    <h2 className="px-section-label">Versions</h2>
     {state === "ready" && rows ? <FleetTable rows={rows} /> : <p className="px-muted">{state === "failed" ? "Not loaded" : "Loading…"}</p>}
   </section>;
 }

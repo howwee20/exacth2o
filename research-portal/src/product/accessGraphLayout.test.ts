@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAccessGraph, labelWidth, layoutAccessGraph, nodeRadius, splitBySystem, type GraphMachineData, type GraphNode } from "./accessGraphLayout";
+import { accessTable, buildAccessGraph, labelWidth, layoutAccessGraph, nodeRadius, splitBySystem, type GraphMachineData, type GraphNode } from "./accessGraphLayout";
 
 const rhee: GraphMachineData = {
   id: "rhee", name: "Rhee Lab",
@@ -26,8 +26,8 @@ const ownerLinks = (graph: ReturnType<typeof buildAccessGraph>) => graph.edges.f
 describe("access graph person-to-study links", () => {
   it("links each study to the account recorded as its owner", () => {
     const graph = buildAccessGraph([rhee, walker]);
+    // An administrator is never drawn, even as the owner of a study.
     expect(ownerLinks(graph)).toEqual([
-      "p:admin@example.invalid>e:rhee:calibration-test",
       "p:hardaway@example.invalid>e:walker:w-1",
       "p:left@example.invalid>e:walker:w-2",
       "p:pan@example.invalid>e:rhee:pan-drought",
@@ -44,7 +44,7 @@ describe("access graph person-to-study links", () => {
   it("does not turn system access into study links", () => {
     const graph = buildAccessGraph([{ ...rhee, owners: [] }]);
     expect(ownerLinks(graph)).toEqual([]);
-    expect(graph.edges.filter(edge => edge.kind === "access")).toHaveLength(2);
+    expect(graph.edges.filter(edge => edge.kind === "access")).toHaveLength(1);
   });
 
   it("matches owners on the study's database id within its own system", () => {
@@ -61,15 +61,23 @@ describe("access graph person-to-study links", () => {
     expect(graph.nodes.filter(node => node.kind === "experiment")).toHaveLength(5);
   });
 
+  it("lists each system with its experiments and the people who are not administrators", () => {
+    expect(accessTable([rhee, { ...walker, team: null }])).toEqual([
+      { id: "rhee", name: "Rhee Lab", people: ["pan@example.invalid"],
+        experiments: [{ name: "Pan drought", pots: 12 }, { name: "Calibration Test", pots: 1 }, { name: "pan", pots: 4 }] },
+      { id: "walker", name: "Walker Pi", people: null, experiments: [{ name: "Hardaway_Switchgrass", pots: 6 }, { name: "Test", pots: 96 }] },
+    ]);
+  });
+
   it("describes people and studies in short labels", () => {
     const graph = buildAccessGraph([rhee, walker]);
     const detail = (id: string) => graph.nodes.find(node => node.id === id)?.detail;
-    expect(detail("p:admin@example.invalid")).toBe("Administrator · 2 systems · owns 1");
+    expect(detail("p:admin@example.invalid")).toBeUndefined();
     expect(detail("p:pan@example.invalid")).toBe("Researcher · 1 system · owns 1");
     expect(detail("p:left@example.invalid")).toBe("No system access · owns 1");
     expect(detail("e:rhee:calibration-test")).toBe("1 pot · Admins only");
     expect(detail("e:rhee:pan-drought")).toBe("12 pots");
-    expect(detail("m:rhee")).toBe("3 experiments · 2 people");
+    expect(detail("m:rhee")).toBe("3 experiments · 1 person");
   });
 
   const drawn = (machines: GraphMachineData[], columns?: number) => { const graph = splitBySystem(buildAccessGraph(machines)); return { graph, ...layoutAccessGraph(graph.nodes, graph.edges, columns) }; };
@@ -78,17 +86,17 @@ describe("access graph person-to-study links", () => {
     const graph = splitBySystem(buildAccessGraph([rhee, walker]));
     const of = (system: string) => graph.nodes.filter(node => node.system === system).map(node => `${node.kind} ${node.label}${node.kind === "person" ? `: ${node.detail}` : ""}`).sort();
     expect(of("m:rhee")).toEqual(["experiment Calibration Test", "experiment Pan drought", "experiment pan", "machine Rhee Lab",
-      "person admin@example.invalid: Administrator · owns 1", "person pan@example.invalid: Researcher · owns 1"]);
-    // Someone who can open both systems is drawn beside each; an owner who cannot open the system is still shown with their study.
+      "person pan@example.invalid: Researcher · owns 1"]);
+    // An owner who cannot open the system is still shown with their study.
     expect(of("m:walker")).toEqual(["experiment Hardaway_Switchgrass", "experiment Test", "machine Walker Pi",
-      "person admin@example.invalid: Administrator", "person hardaway@example.invalid: Researcher · owns 1", "person left@example.invalid: No system access · owns 1"]);
+      "person hardaway@example.invalid: Researcher · owns 1", "person left@example.invalid: No system access · owns 1"]);
     expect(graph.nodes.every(node => node.system)).toBe(true);
     expect(new Set(graph.nodes.map(node => node.id)).size).toBe(graph.nodes.length);
     // No line ever joins one system's picture to another's.
     const system = new Map(graph.nodes.map(node => [node.id, node.system]));
     for (const edge of graph.edges) expect(system.get(edge.from)).toBe(system.get(edge.to));
-    expect(graph.edges.filter(edge => edge.kind === "owner")).toHaveLength(4);
-    expect(graph.edges.filter(edge => edge.kind === "access")).toHaveLength(4);
+    expect(graph.edges.filter(edge => edge.kind === "owner")).toHaveLength(3);
+    expect(graph.edges.filter(edge => edge.kind === "access")).toHaveLength(2);
     expect(graph.edges.some(edge => edge.from === "p:left@example.invalid@m:walker" && edge.kind === "access")).toBe(false);
   });
 

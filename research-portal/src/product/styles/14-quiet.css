@@ -37,6 +37,30 @@
 .px-machine-name-input:focus { outline: 2px solid #0071e3; outline-offset: 1px; border-color: transparent; }
 .px-machine-unsaved { flex: none; color: #b3261e; font-size: 12.5px; }
 .px-home.px-machine-home .px-system-card.has-machine-bar .px-study-row::before { display: none; }
+/* Experiments sit one step in from their machine. The colour bar runs down beside the machine's name, hooks in,
+   and carries on as the left edge of its experiments, so a glance shows which rows belong to which machine.
+   The card itself is cut in with them: nothing white is left outside the line. The bar is the cap's own left
+   edge and the hook covers the cap's bottom rule, so the line is one unbroken stroke. */
+.px-home.px-machine-home .px-system-card.has-machine-bar:has(> .px-study-list) { overflow: visible; border: 0; border-radius: 0; background: none; }
+.px-home.px-machine-home .px-system-card.has-machine-bar:has(> .px-study-list) > .px-machine-bar { display: none; }
+.px-home.px-machine-home .px-system-card.has-machine-bar:has(> .px-study-list) > .px-system-cap { overflow: hidden; border: solid #e5e5e7; border-width: 1px 1px 1px 0; border-radius: 14px 14px 0 0; background: #fff; }
+.px-home.px-machine-home .px-system-card.has-machine-bar:has(> .px-study-list) > .px-system-cap::before { content: ""; position: absolute; z-index: 1; inset: 0 auto 0 0; width: 5px; background: var(--machine-color, #e5e5e7); pointer-events: none; }
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list { position: relative; margin-left: 16px; border: solid #e5e5e7; border-width: 0 1px 1px 0; border-radius: 0 0 14px 0; }
+/* The hook and the rail are two rings with an even border, each cut down to the part that shows. A box with a
+   border on only some sides and a rounded corner leaves a pale hairline along its bare edges. */
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list::before,
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list::after { content: ""; position: absolute; left: -16px; box-sizing: border-box; width: 16px; border: 5px solid var(--machine-color, #e5e5e7); pointer-events: none; }
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list::before { top: -8px; height: 16px; border-radius: 8px; clip-path: inset(7px 8px 0 0); }
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list::after { top: 3px; bottom: -6px; border-radius: 8px 8px 0 0; clip-path: inset(0 0 5px 8px round 0 0 3px 0); }
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list > .px-study-row { padding-left: 15px; }
+.px-home.px-machine-home .px-system-card.has-machine-bar > .px-study-list > .px-study-row:last-child { border-radius: 0 0 14px 0; }
+/* On a phone the name keeps the first line to itself, with its pencil; the two links go under it. */
+@media (max-width: 520px) {
+  .px-home.px-machine-home .px-system-card .px-system-cap.is-editable:has(.px-system-sensors + .px-system-create) { flex-wrap: wrap; row-gap: 0; padding-bottom: 10px; }
+  .px-home.px-machine-home .px-system-card .px-system-cap.is-editable:has(.px-system-sensors + .px-system-create) .px-system-tile { flex: 1 1 calc(100% - 46px); }
+  .px-home.px-machine-home .px-system-card .px-system-cap.is-editable:has(.px-system-sensors + .px-system-create) .px-machine-rename { margin: 0; }
+  .px-home.px-machine-home .px-system-card .px-system-cap.is-editable:has(.px-system-sensors + .px-system-create) .px-system-sensors { margin-left: 20px; }
+}
 /* On a phone a status in words takes the first line with the name, and the card's actions go under it. */
 @media (max-width: 520px) {
   .px-home.px-machine-home .px-system-cap:has(.px-system-status:not(.is-online)) { flex-wrap: wrap; row-gap: 0; padding-bottom: 10px; }
@@ -174,3 +198,57 @@
   .px-export-actions .px-button { flex: 1; padding: 0 8px; }
   .px-export-dialog > .px-notice { margin-inline: 16px; }
 }
+
+/* A plain table on a white card: Home's machines, experiments and people, and the versions under Admin. */
+.px-quiet-table { overflow-x: auto; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
+.px-quiet-table .px-table { font-size: 14px; }
+.px-quiet-table .px-table th { padding: 10px 16px; border-bottom-color: #ececef; background: none; color: var(--px-muted); font: 500 12.5px var(--px-sans); text-align: left; }
+.px-quiet-table .px-table td { padding: 11px 16px; border-bottom-color: #f1f1f3; line-height: 1.5; text-align: left; }
+.px-quiet-table .px-table tr:last-child td { border-bottom: 0; }
+.px-quiet-table .px-table td:first-child { font-weight: 500; white-space: nowrap; }
+.px-quiet-table small { margin-left: 6px; color: var(--px-muted); font-size: 12.5px; }
+
+
+/* Admin on Home: links as rows on one card, then the access graph and the tables. */
+.px-admin { display: grid; gap: 14px; min-width: 0; }
+.px-admin-rows { overflow: hidden; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
+.px-admin-rows > * + * { border-top: 1px solid #f1f1f3; }
+.px-admin-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 0 16px; border: 0; background: none; color: var(--px-text); font: inherit; text-align: left; cursor: pointer; }
+.px-admin-row strong, .px-admin .website-analytics-title { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.px-admin-row span { margin-left: auto; color: var(--px-muted); font-size: 13px; }
+.px-admin-row svg, .px-admin .website-analytics-open { flex: none; width: 16px; height: 16px; color: var(--px-muted); }
+.px-admin-row:hover, .px-admin .website-analytics-summary:hover { background: #fafafa; }
+.px-admin-row:focus-visible, .px-admin .website-analytics-summary:focus-visible { outline: 2px solid #0071e3; outline-offset: -2px; border-radius: 0; }
+.px-admin .is-website-analytics { display: block; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.px-admin .website-analytics-summary { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 54px; padding: 10px 44px 10px 16px; text-align: left; cursor: pointer; }
+.px-admin .website-analytics-open { position: absolute; top: 19px; right: 16px; }
+.px-admin .website-analytics-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.px-admin .website-analytics-period-label, .px-admin .website-analytics-status { font-size: 13px; }
+.px-admin .website-analytics-basic-stats { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-left: auto; }
+.px-admin .website-analytics-basic-stat { display: flex; align-items: baseline; gap: 5px; }
+.px-admin .website-analytics-basic-stat strong { font-size: 14px; font-weight: 600; letter-spacing: 0; }
+.px-admin .website-analytics-basic-stat > span { font-size: 13px; }
+.px-admin .website-analytics-trend { display: none; }
+.px-admin .website-analytics-status { margin-left: auto; }
+.px-admin .website-analytics-actions { justify-content: flex-start; gap: 18px; margin: 0; padding: 0 16px 10px; border: 0; }
+.px-admin .website-analytics-actions button { padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 12.5px var(--px-sans); cursor: pointer; }
+.px-admin .website-analytics-actions button:hover { color: var(--px-text); }
+.px-admin .px-section-label { margin: 4px 0 8px; color: var(--px-muted); font: 500 12.5px var(--px-sans); }
+
+/* An admin screen opened from there: a title, one line of counts, then plain tables. */
+.px-admin-page { display: grid; gap: 14px; align-content: start; }
+.px-admin-page > .px-page-home { margin: 0; }
+.px-admin-head .px-title { margin: 0; }
+.px-admin-head p { margin: 4px 0 0; color: var(--px-muted); font-size: 13.5px; }
+.px-admin-page .px-section-label { margin: 0 0 8px; color: var(--px-muted); font: 500 12.5px var(--px-sans); }
+.px-admin-page .px-quiet-table small { display: block; margin: 0; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.px-admin-page .px-quiet-table small.is-fault { color: #b3261e; }
+.px-admin-open { padding: 0; border: 0; background: none; color: var(--px-text); font: inherit; font-weight: 500; text-align: left; cursor: pointer; }
+.px-admin-open:hover { text-decoration: underline; }
+.px-admin-actions { white-space: nowrap; text-align: right !important; }
+.px-admin-retry { display: block; }
+.px-admin-retry, .px-admin-actions :is(a, button) { padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 13px var(--px-sans); text-decoration: none; cursor: pointer; }
+.px-admin-retry:hover { color: var(--px-text); }
+.px-admin-actions :is(a, button) { margin-left: 14px; padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 13px var(--px-sans); text-decoration: none; cursor: pointer; }
+.px-admin-actions :is(a, button):hover { color: var(--px-text); }
+.px-admin-actions button:disabled { opacity: .5; cursor: default; }

@@ -59,7 +59,7 @@ export function WebsiteAnalyticsTile({ onOpen }: { onOpen: () => void }) {
   return <div className="portal-launch-card is-website-analytics">
     <WebsiteAnalyticsSummary summary={summary} failed={failed} onOpen={onOpen} />
     <div className="website-analytics-actions">
-      <button type="button" className="website-metrics-exclusion" onClick={toggleExclusion} aria-pressed={excluded} title="Your visits in this browser are excluded when this is on. Other visitors are still counted.">{preferenceError ? "Browser preference unavailable" : excluded ? "This browser excluded" : "This browser included"}</button>
+      <button type="button" className="website-metrics-exclusion" onClick={toggleExclusion} aria-pressed={excluded}>{preferenceError ? "Browser preference unavailable" : excluded ? "This browser excluded" : "This browser included"}</button>
       <button type="button" className="website-analytics-refresh" onClick={() => void refresh()} disabled={refreshing} aria-label="Refresh website analytics">{refreshing ? "Refreshing…" : "Refresh"}</button>
     </div>
   </div>;

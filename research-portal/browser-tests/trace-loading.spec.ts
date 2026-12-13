@@ -67,8 +67,8 @@ test('active traces are prepared on Home and appear before watering history', as
   await expect.poll(() => wateringFinished).toBe(true);
   await expect(page.getByText(/Loading (?:full history|experiment data)…/)).toHaveCount(0);
   await page.getByRole('link', { name: /Home/ }).click();
-  const admin = page.locator('details.px-home-administration');
-  await admin.locator('summary').click();
+  await page.getByRole('button', { name: 'Admin', exact: true }).click();
+  const admin = page.locator('.px-admin');
   if (!baseline) {
     await expect(admin.getByText('Unique visitors', { exact: true })).toBeVisible();
     await expect(admin.getByText('Demo sessions', { exact: true }).locator('..')).toContainText('2');

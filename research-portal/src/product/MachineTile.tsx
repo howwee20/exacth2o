@@ -152,7 +152,7 @@ export function MachineTile({ name, color = null, identity, detail, status, stat
   </div>;
 }
 
-export function MachineHome({ children, tools, switcher, wide = false }: { children: ReactNode; tools?: ReactNode; /** Shown above the systems, for a choice of view. */ switcher?: ReactNode; wide?: boolean }) {
+export function MachineHome({ children, switcher, wide = false }: { children: ReactNode; /** Shown above the systems, for a choice of view. */ switcher?: ReactNode; wide?: boolean }) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [open, setOpen] = useState(false);
   const [counts, setCounts] = useState<Record<string, number | null>>({});
@@ -173,9 +173,5 @@ export function MachineHome({ children, tools, switcher, wide = false }: { child
         <div className="px-home-archive-body" ref={setSlot} />
       </details>
     </HomeArchiveContext.Provider>
-    {tools ? <details className="px-tools px-home-fold px-home-administration">
-      <summary>Administration<ChevronDown size={15} aria-hidden="true" /></summary>
-      <div className="px-admin-tools-body">{tools}</div>
-    </details> : null}
   </section>;
 }

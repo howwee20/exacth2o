@@ -1,18 +1,9 @@
 import { supabase } from "../supabase";
 import { PortalHomeButton } from "../product/PortalHomeButton";
-import { AlertTriangle, Loader2, Mail, MessageSquare, Search, Trash2 } from "lucide-react";
+import { AlertTriangle, Mail } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import { HealthMiniFact } from "../health/HealthPanels";
-import { errorMessage, formatSettingsTimestamp, mailtoUrl, supportDetailValue, supportExcerpt, supportRequestTypeLabel, supportStatusLabel, supportStatusTone } from "../portalFormat";
+import { errorMessage, formatSettingsTimestamp, mailtoUrl, supportDetailValue, supportExcerpt, supportRequestTypeLabel, supportStatusLabel } from "../portalFormat";
 import { type QuoteRequestRow, type SalesSupportData, type SupportMessageRow, type SupportThreadRow } from "../portalTypes";
-
-export function SupportStatusPill({ status }: { status?: string | null }) {
-  return (
-    <span className={`portal-status-pill is-${supportStatusTone(status)}`}>
-      {supportStatusLabel(status)}
-    </span>
-  );
-}
 
 export type SupportSelectedDetail = {
   title: string;
@@ -88,7 +79,7 @@ export function SalesSupportView({
   const deletingRef = useRef(false);
 
   async function deleteQuote(quote: QuoteRequestRow) {
-    if (deletingRef.current || !window.confirm(`Permanently delete the quote request from ${quote.name}? Its linked quote conversation will also be removed. This cannot be undone.`)) return;
+    if (deletingRef.current || !window.confirm(`Delete the quote request from ${quote.name} and its conversation? This cannot be undone.`)) return;
     deletingRef.current = true;
     setDeletingQuoteId(quote.id);
     setDeleteError(null);
@@ -109,13 +100,13 @@ export function SalesSupportView({
     if (retrying) return;
     setRetrying(quote.id);
     let sent = false;
-    let message = "Sales email could not be confirmed. Check the delivery detail before retrying.";
+    let message = "Not confirmed";
     try {
       const {data: result, error} = await supabase.functions.invoke("submit-quote", {body:{action:"retry_sales_email", requestId:quote.id}});
       sent = !error && result?.ok === true && !result.warning;
-      if (sent) message = "Sales email accepted by provider.";
+      if (sent) message = "Email sent";
     } catch {
-      message = "Could not reach the sales email service.";
+      message = "Email service not reached";
     } finally {
       setRetryResults(previous => ({...previous, [quote.id]:{sent,message}}));
       setRetrying(null);
@@ -149,8 +140,8 @@ export function SalesSupportView({
   function selectQuote(quote: QuoteRequestRow) {
     setSelectedDetail({
       title: quote.application,
-      subtitle: "Quote Request",
-      messageLabel: "Project Details",
+      subtitle: "Quote",
+      messageLabel: "Message",
       message: supportDetailValue(quote.message),
       replyHref: mailtoUrl(quote.email, `ExactH2O quote: ${quote.application}`),
       rows: [
@@ -161,7 +152,7 @@ export function SalesSupportView({
         { label: "Application", value: supportDetailValue(quote.application) },
         { label: "Timeline", value: supportDetailValue(quote.timeline) },
         { label: "Submitted", value: formatSettingsTimestamp(quote.created_at) },
-        { label: "Sales email", value: quote.notification_status === "sent" ? "Accepted by email provider" : supportDetailValue(quote.notification_status) },
+        { label: "Sales email", value: quote.notification_status === "sent" ? "Sent" : supportDetailValue(quote.notification_status) },
         ...(quote.notification_status === "failed" ? [{ label: "Delivery detail", value: supportDetailValue(quote.notification_error) }] : []),
         { label: "Updated", value: formatSettingsTimestamp(quote.updated_at) },
         { label: "Status", value: supportStatusLabel(quote.status ?? "new") },
@@ -174,7 +165,7 @@ export function SalesSupportView({
     const message = messagesByThread.get(thread.id);
     setSelectedDetail({
       title: thread.subject,
-      subtitle: "Support Request",
+      subtitle: "Email",
       messageLabel: "Message",
       message: supportDetailValue(message?.body_text ?? thread.last_message_preview),
       replyHref: mailtoUrl(thread.customer_email, thread.subject),
@@ -196,18 +187,15 @@ export function SalesSupportView({
     });
   }
 
+  const reply = (email: string, subject: string) => <a href={mailtoUrl(email, subject)}>Reply</a>;
   return (
-    <section className="sales-support-main" aria-label="Sales and support">
+    <section className="sales-support-main px-admin-page" aria-label="Sales and support">
       <SalesSupportDetailDrawer detail={selectedDetail} onClose={() => setSelectedDetail(null)} />
       <PortalHomeButton onClick={onBackHome} />
-      <header className="support-hero">
-        <div>
-          <h1 className="px-title">Sales &amp; support</h1>
-          <p>{newItems.length ? `${newItems.length} new items to review` : "No new requests"}</p>
-        </div>
-        {loading ? (
-          <Loader2 className="chart-loading-spinner" size={22} aria-label="Loading support queue" />
-        ) : null}
+      <header className="px-admin-head">
+        <h1 className="px-title">Sales &amp; support</h1>
+        <p role="status">{loading ? "Loading…" : [`${openQuotes.length} open ${openQuotes.length === 1 ? "quote" : "quotes"}`, `${openThreads.length} open ${openThreads.length === 1 ? "email" : "emails"}`,
+          `${newItems.length} new`, latestUpdated ? `Updated ${formatSettingsTimestamp(latestUpdated)}` : null].filter(Boolean).join(" · ")}</p>
       </header>
 
       {deleteError || error ? (
@@ -217,151 +205,45 @@ export function SalesSupportView({
         </div>
       ) : null}
 
-      <div className="support-summary-grid">
-        <HealthMiniFact label="Open quotes" value={String(openQuotes.length)} />
-        <HealthMiniFact label="Open support" value={String(openThreads.length)} />
-        <HealthMiniFact label="New items" value={String(newItems.length)} />
-        <HealthMiniFact label="Last update" value={formatSettingsTimestamp(latestUpdated)} />
-      </div>
+      <section aria-label="Quotes">
+        <h2 className="px-section-label">Quotes · {data.quotes.length}</h2>
+        <div className="px-table-wrap px-quiet-table"><table className="px-table">
+          <thead><tr><th>Application</th><th>Customer</th><th>Organization</th><th>Submitted</th><th>Status</th><th aria-label="Actions" /></tr></thead>
+          <tbody>{data.quotes.length ? data.quotes.map((quote) => {
+            const failed = quote.notification_status === "failed" && !retryResults[quote.id]?.sent;
+            return <tr key={quote.id}>
+              <td><button type="button" className="px-admin-open" onClick={() => selectQuote(quote)}>{quote.application}</button><small>{supportExcerpt(quote.message)}</small></td>
+              <td>{quote.name}<small>{quote.email}</small></td>
+              <td>{quote.organization || "—"}</td>
+              <td>{formatSettingsTimestamp(quote.created_at)}</td>
+              <td>{supportStatusLabel(quote.status ?? "new")}{failed ? <small className="is-fault">Email failed</small> : null}
+                {retryResults[quote.id] ? <small role="status">{retryResults[quote.id].message}</small> : null}
+                {failed ? <button type="button" className="px-admin-retry" disabled={Boolean(retrying)} onClick={() => void retrySalesEmail(quote)}>{retrying === quote.id ? "Retrying…" : "Retry email"}</button> : null}</td>
+              <td className="px-admin-actions">
+                {reply(quote.email, `ExactH2O quote: ${quote.application}`)}
+                <button type="button" disabled={deletingQuoteId !== null} onClick={() => void deleteQuote(quote)} aria-label={`Delete quote request from ${quote.name}`}>
+                  {deletingQuoteId === quote.id ? "Deleting…" : "Delete"}</button>
+              </td>
+            </tr>;
+          }) : <tr><td colSpan={6}>None</td></tr>}</tbody>
+        </table></div>
+      </section>
 
-      <div className="support-queue-grid">
-        <section className="support-panel">
-          <header>
-            <div>
-              <p>Sales</p>
-              <h2>Quote Requests</h2>
-            </div>
-            <span>{data.quotes.length}</span>
-          </header>
-          <div className="support-list">
-            {data.quotes.length ? data.quotes.map((quote) => (
-              <article className="support-item" key={quote.id}>
-                <div
-                  className="support-item-main support-item-clickable"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => selectQuote(quote)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      selectQuote(quote);
-                    }
-                  }}
-                >
-                  <div className="support-item-title">
-                    <strong>{quote.application}</strong>
-                    <SupportStatusPill status={quote.status ?? "new"} />
-                    {quote.notification_status === "failed" && !retryResults[quote.id]?.sent && <span className="px-quality-link">Sales email failed · follow up</span>}
-                  </div>
-                  <p>{supportExcerpt(quote.message)}</p>
-                  <dl>
-                    <div>
-                      <dt>Customer</dt>
-                      <dd>{quote.name} · {quote.email}</dd>
-                    </div>
-                    <div>
-                      <dt>Organization</dt>
-                      <dd>{quote.organization || "Not provided"}</dd>
-                    </div>
-                    <div>
-                      <dt>Submitted</dt>
-                      <dd>{formatSettingsTimestamp(quote.created_at)}</dd>
-                    </div>
-                  </dl>
-                </div>
-                <div className="support-item-actions">
-                  {quote.notification_status === "failed" && !retryResults[quote.id]?.sent && <button type="button" className="settings-secondary-button" disabled={Boolean(retrying)} onClick={() => void retrySalesEmail(quote)}>{retrying === quote.id ? "Retrying…" : "Retry sales email"}</button>}
-                  {retryResults[quote.id] && <span role="status">{retryResults[quote.id].message}</span>}
-                  <button type="button" className="settings-secondary-button" onClick={() => selectQuote(quote)}>
-                    <Search size={14} />
-                    Details
-                  </button>
-                  <a className="settings-secondary-button" href={mailtoUrl(quote.email, `ExactH2O quote: ${quote.application}`)}>
-                    <Mail size={14} />
-                    Reply
-                  </a>
-                  <button
-                    type="button"
-                    className="settings-secondary-button support-delete-button"
-                    disabled={deletingQuoteId !== null}
-                    onClick={() => void deleteQuote(quote)}
-                    aria-label={`Delete quote request from ${quote.name}`}
-                  >
-                    {deletingQuoteId === quote.id ? <Loader2 size={14} className="chart-loading-spinner" /> : <Trash2 size={14} />}
-                    {deletingQuoteId === quote.id ? "Deleting…" : "Delete"}
-                  </button>
-                </div>
-              </article>
-            )) : (
-              <div className="support-empty">No quote requests yet.</div>
-            )}
-          </div>
-        </section>
-
-        <section className="support-panel">
-          <header>
-            <div>
-              <p>Inbox</p>
-              <h2>Support Emails</h2>
-            </div>
-            <span>{supportThreads.length}</span>
-          </header>
-          <div className="support-list">
-            {supportThreads.length ? supportThreads.map((thread) => (
-              <article className="support-item" key={thread.id}>
-                <div
-                  className="support-item-main support-item-clickable"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => selectThread(thread)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      selectThread(thread);
-                    }
-                  }}
-                >
-                  <div className="support-item-title">
-                    <strong>{thread.subject}</strong>
-                    <SupportStatusPill status={thread.status} />
-                  </div>
-                  <p>
-                    {thread.last_message_preview
-                      ? supportExcerpt(thread.last_message_preview)
-                      : `${supportRequestTypeLabel(thread.request_type)} · ${thread.source === "email" ? "Email" : "Website"}`}
-                  </p>
-                  <dl>
-                    <div>
-                      <dt>Customer</dt>
-                      <dd>{thread.customer_name ? `${thread.customer_name} · ` : ""}{thread.customer_email}</dd>
-                    </div>
-                    <div>
-                      <dt>Organization</dt>
-                      <dd>{thread.customer_organization || "Not provided"}</dd>
-                    </div>
-                    <div>
-                      <dt>Last message</dt>
-                      <dd>{formatSettingsTimestamp(thread.last_message_at)}</dd>
-                    </div>
-                  </dl>
-                </div>
-                <div className="support-item-actions">
-                  <button type="button" className="settings-secondary-button" onClick={() => selectThread(thread)}>
-                    <Search size={14} />
-                    Details
-                  </button>
-                  <a className="settings-secondary-button" href={mailtoUrl(thread.customer_email, thread.subject)}>
-                    <MessageSquare size={14} />
-                    Reply
-                  </a>
-                </div>
-              </article>
-            )) : (
-              <div className="support-empty">No support emails captured yet.</div>
-            )}
-          </div>
-        </section>
-      </div>
+      <section aria-label="Emails">
+        <h2 className="px-section-label">Emails · {supportThreads.length}</h2>
+        <div className="px-table-wrap px-quiet-table"><table className="px-table">
+          <thead><tr><th>Subject</th><th>Customer</th><th>Organization</th><th>Last message</th><th>Status</th><th aria-label="Actions" /></tr></thead>
+          <tbody>{supportThreads.length ? supportThreads.map((thread) => <tr key={thread.id}>
+            <td><button type="button" className="px-admin-open" onClick={() => selectThread(thread)}>{thread.subject}</button>
+              <small>{thread.last_message_preview ? supportExcerpt(thread.last_message_preview) : `${supportRequestTypeLabel(thread.request_type)} · ${thread.source === "email" ? "Email" : "Website"}`}</small></td>
+            <td>{thread.customer_name || thread.customer_email}{thread.customer_name ? <small>{thread.customer_email}</small> : null}</td>
+            <td>{thread.customer_organization || "—"}</td>
+            <td>{formatSettingsTimestamp(thread.last_message_at)}</td>
+            <td>{supportStatusLabel(thread.status)}</td>
+            <td className="px-admin-actions">{reply(thread.customer_email, thread.subject)}</td>
+          </tr>) : <tr><td colSpan={6}>None</td></tr>}</tbody>
+        </table></div>
+      </section>
     </section>
   );
 }

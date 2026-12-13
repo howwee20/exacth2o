@@ -6,12 +6,11 @@ import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted } from "../experimentMeasurement";
 import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
 import { loadStudyOwners, loadWalkerStudyOwners } from "../studyOwnersClient";
-import { FleetStatus } from "./FleetStatus";
-import { buildAccessGraph, layoutAccessGraph, nodeRadius, splitBySystem, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
+import { accessTable, buildAccessGraph, layoutAccessGraph, nodeRadius, splitBySystem, type AccessRow, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
 export type GraphMachine = { id: string; name: string; walker?: boolean };
-type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[]; ownerGaps: string[]; counts: Record<GraphNode["kind"], number> };
+type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; rows: AccessRow[]; gaps: string[]; ownerGaps: string[]; counts: Record<GraphNode["kind"], number> };
 type View = { k: number; x: number; y: number };
 
 // v4: a dragged circle is stored by its distance from its own system's corner, not from the corner of the whole picture.
@@ -25,7 +24,7 @@ function savedPlaces(): Record<string, Point> {
 
 const settled = <T,>(result: PromiseSettledResult<T>) => result.status === "fulfilled" ? result.value : null;
 async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
-  const whole = buildAccessGraph(await Promise.all(machines.map(async machine => {
+  const data = await Promise.all(machines.map(async machine => {
     const teamRequest = machine.walker ? loadWalkerObservationTeam() : loadTeam(machine.id).then(team => team.members);
     const studiesRequest = machine.walker
       ? loadWalkerExperiments().then(studies => studies.filter(study => !study.status || study.status === "active")
@@ -35,10 +34,11 @@ async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
     const ownersRequest = machine.walker ? loadWalkerStudyOwners() : loadStudyOwners(machine.id);
     const [team, studies, owners] = await Promise.allSettled([teamRequest, studiesRequest, ownersRequest]);
     return { id: machine.id, name: machine.name, team: settled(team), studies: settled(studies), owners: settled(owners) };
-  })));
+  }));
+  const whole = buildAccessGraph(data);
   const count = (kind: GraphNode["kind"]) => whole.nodes.filter(node => node.kind === kind).length;
   // Each system is drawn on its own; the counts are of the whole installation, each person once.
-  return { ...splitBySystem(whole), gaps: whole.gaps, ownerGaps: whole.ownerGaps, counts: { person: count("person"), machine: count("machine"), experiment: count("experiment") } };
+  return { ...splitBySystem(whole), rows: accessTable(data), gaps: whole.gaps, ownerGaps: whole.ownerGaps, counts: { person: count("person"), machine: count("machine"), experiment: count("experiment") } };
 }
 
 /** Administrator's map of the installation, one system at a time: who can open it and what is running on it. */
@@ -212,7 +212,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
           </button>;
         })}
       </div>
-      <ul className="ag-key" aria-label="Key"><li><i className="is-admin" />Administrator</li><li><i />Researcher</li><li><i className="is-runs" />Running on</li><li><i className="is-owner" />Owner</li></ul>
+      <ul className="ag-key" aria-label="Key"><li><i />Researcher</li><li><i className="is-runs" />Running on</li><li><i className="is-owner" />Owner</li></ul>
     </div>
     {chosen ? <aside className="ag-file" aria-label={`${kindName[chosen.kind]} ${chosen.label}`}>
         <span className="ag-file-kind"><i className={`is-${chosen.kind}`} aria-hidden="true" />{kindName[chosen.kind]}</span>
@@ -223,6 +223,13 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
         </li>)}</ul> : <p>No links</p>}
     </aside> : null}
     </div>
-    <FleetStatus />
+    {graph ? <div className="px-table-wrap px-quiet-table"><table className="px-table">
+      <thead><tr><th>Machine</th><th>Experiments</th><th>People</th></tr></thead>
+      <tbody>{graph.rows.map(row => <tr key={row.id}>
+        <td>{row.name}</td>
+        <td>{!row.experiments ? "Not loaded" : row.experiments.length ? row.experiments.map((study, index) => <div key={index}>{study.name} <small>{countText(study.pots, "pot")}</small></div>) : "None"}</td>
+        <td>{!row.people ? "Not loaded" : row.people.length ? row.people.map(email => <div key={email}>{email}</div>) : "None"}</td>
+      </tr>)}</tbody>
+    </table></div> : null}
   </section>;
 }

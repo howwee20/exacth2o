@@ -2,7 +2,7 @@ import { ExperimentGraphToolbar } from "./product/ExperimentGraphToolbar";
 import { gasMixerProjectId } from "./chamberControl";
 import { scheduleVisiblePolling } from "./visiblePolling";
 import { DiscoveryStatus, DiscoveryTile } from "./RheeDiscovery";
-import { AlertTriangle,ArrowRight,Loader2,Mail,ShieldCheck } from "lucide-react";
+import { AlertTriangle,ArrowRight,Loader2,ShieldCheck } from "lucide-react";
 import { type ReactNode,useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { ChamberControlView,ChamberHealthView,GasMixerResearcherHome,GasMixerResearcherView } from "./ChamberControlView";
 import { WalkerHealthView,WalkerMachineTile } from "./WalkerObservationView";
@@ -66,6 +66,7 @@ import { type InstallationState } from "./product/QuietSpineHome";
 import { SavedTraceViews } from "./product/SavedTraceViews";
 import { type SplitGraphPanel,SplitTraceGraphs } from "./product/SplitTraceGraphs";
 import { IdentifiedMachineTile, MachineHome, MachineTile, ProjectMachineTile } from "./product/MachineHome";
+import { FleetStatus } from "./product/FleetStatus";
 import { useMachineIdentities } from "./machineIdentityStore";
 import { DemoHome } from "./product/DemoHome";
 import { toggleTraceSelection } from "./product/traceSelection";
@@ -194,7 +195,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [recordingError, setRecordingError] = useState<string | null>(null);
   // A watering change under review: Start or Stop automatic watering, Pause, Resume or Stop.
   const [wateringChange, setWateringChange] = useState<{ experiment: PortalExperiment; action: WateringAction; settings?: boolean } | null>(null);
-  const [homeGraph, setHomeGraph] = useState(() => { try { return localStorage.getItem("exacth2o.homeView") === "graph"; } catch { return false; } });
+  const [homeAdmin, setHomeAdmin] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [duplicateExperiment, setDuplicateExperiment] = useState<PortalExperiment | null>(null);
   const [editingExperiment, setEditingExperiment] = useState<PortalExperiment | null>(null);
@@ -1416,32 +1417,15 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const newSupportCount = supportThreads.filter((item) => item.status === "new").length;
   const quoteCount = salesSupportData.quotes.filter((item) => item.status !== "closed" && item.status !== "won" && item.status !== "lost").length;
 
-  const adminTools = isAdmin ? (
-    <>
-      {canUseSalesSupport ? <div className="portal-compact-row">
-        <button type="button" className="portal-launch-card is-support" onClick={() => setPortalView("support")}>
-          <span className="portal-launch-top">
-            <span className="portal-launch-icon">
-              <Mail size={20} />
-            </span>
-            {newSupportCount ? (
-              <span className="portal-status-pill is-warning">NEW</span>
-            ) : null}
-          </span>
-          <span className="portal-launch-copy">
-            <span className="portal-launch-title">Sales &amp; Support</span>
-            <strong>{salesSupportLoading ? "Loading..." : `${newSupportCount} new · ${openSupportCount + quoteCount} open`}</strong>
-          </span>
-          <span className="portal-launch-action">
-            Open <ArrowRight size={14} />
-          </span>
-        </button>
-      </div> : null}
-      <div className="portal-compact-row">
-        <WebsiteAnalyticsTile onOpen={() => setPortalView("analytics")} />
-      </div>
-    </>
-  ) : null;
+  const newQuoteCount = salesSupportData.quotes.filter((item) => (item.status ?? "new") === "new").length;
+  const adminRows = <div className="px-admin-rows">
+    {canUseSalesSupport ? <button type="button" className="px-admin-row" onClick={() => setPortalView("support")}>
+      <strong>Sales &amp; support</strong>
+      <span>{salesSupportLoading ? "Loading…" : `${newSupportCount + newQuoteCount} new · ${openSupportCount + quoteCount} open`}</span>
+      <ArrowRight size={16} aria-hidden="true" />
+    </button> : null}
+    <WebsiteAnalyticsTile onOpen={() => setPortalView("analytics")} />
+  </div>;
 
   if (isDemo) return productShell(<DemoHome />);
 
@@ -1456,21 +1440,24 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     : installationState.status === "offline" ? "Offline"
     : installationState.status === "unknown" && installationState.message ? installationState.message
     : "Status unavailable";
-  // Only an administrator has the graph: it names everyone with access to each system.
-  const chooseHomeView = (graph: boolean) => { setHomeGraph(graph); try { localStorage.setItem("exacth2o.homeView", graph ? "graph" : "list"); } catch { /* The choice still applies to this visit. */ } };
+  // Only an administrator has Admin: its graph names everyone with access to each system.
   const homeSwitcher = isAdmin ? <div className="px-home-view"><div className="chart-view-toggle" aria-label="Home view">
-    <button type="button" className={homeGraph ? "" : "is-selected"} aria-pressed={!homeGraph} onClick={() => chooseHomeView(false)}>List</button>
-    <button type="button" className={homeGraph ? "is-selected" : ""} aria-pressed={homeGraph} onClick={() => chooseHomeView(true)}>Graph</button>
+    <button type="button" className={homeAdmin ? "" : "is-selected"} aria-pressed={!homeAdmin} onClick={() => setHomeAdmin(false)}>List</button>
+    <button type="button" className={homeAdmin ? "is-selected" : ""} aria-pressed={homeAdmin} onClick={() => setHomeAdmin(true)}>Admin</button>
   </div></div> : null;
-  if (isAdmin && homeGraph) {
-    return productShell(<MachineHome tools={adminTools} switcher={homeSwitcher} wide>
-      <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
-        <AccessGraph machines={[...homeProjects.filter(p=>p.id!==gasMixerProjectId || chamberAllowed), ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
-      </FeatureBoundary>
+  if (isAdmin && homeAdmin) {
+    return productShell(<MachineHome switcher={homeSwitcher} wide>
+      <div className="px-admin">
+        {adminRows}
+        <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
+          <AccessGraph machines={[...homeProjects.filter(p=>p.id!==gasMixerProjectId || chamberAllowed), ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
+        </FeatureBoundary>
+        <FleetStatus />
+      </div>
     </MachineHome>);
   }
   return productShell(
-    <MachineHome tools={adminTools} switcher={homeSwitcher}>
+    <MachineHome switcher={homeSwitcher}>
       {homeProjects.filter(project=>project.id!==gasMixerProjectId).map(project => project.id===walkerProjectId && walkerAllowed ?
         <WalkerMachineTile key={project.id} userId={portalAccess.userId} controller canEdit={project.canEdit === true} /> : project.id === activeProjectId ? (
         <IdentifiedMachineTile key={project.id} projectId={project.id} canEdit={project.canEdit ?? canCreateExperiment} name={project.name} experiments={liveHomeExperiments}

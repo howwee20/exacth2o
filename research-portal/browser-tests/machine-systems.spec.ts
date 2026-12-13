@@ -163,7 +163,7 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  if(output){await page.setViewportSize({width:1320,height:860});await page.getByLabel("Measurement",{exact:true}).selectOption("vwc");await page.screenshot({path:output});}
 });
 
-test("an irrigation admin cannot see Chamber on Home or Graph or open either direct route",async({page})=>{
+test("an irrigation admin cannot see Chamber on Home or in Admin or open either direct route",async({page})=>{
   await open(page,benchMachine,"admin");
   const chamber="44444444-4444-4444-8444-444444444441", calls:string[]=[];
   await page.route("**/rest/v1/portal_access?*",r=>r.fulfill({json:[bench.project,chamber].map(project_id=>({project_id,role:"admin",email:user.email,access_scope:"project"}))}));
@@ -172,8 +172,8 @@ test("an irrigation admin cannot see Chamber on Home or Graph or open either dir
   await page.goto("/portal?project="+bench.project);
   await expect(page.getByRole("group",{name:bench.name,exact:true})).toBeVisible();
   await expect(page.getByText(/^(Chamber|Chamber Control)$/)).toHaveCount(0);
-  await page.getByRole("button",{name:"Graph",exact:true}).click();
-  await expect(page.getByRole("button",{name:"Graph",exact:true})).toHaveAttribute("aria-pressed","true");
+  await page.getByRole("button",{name:"Admin",exact:true}).click();
+  await expect(page.getByRole("button",{name:"Admin",exact:true})).toHaveAttribute("aria-pressed","true");
   await expect(page.getByText(/^(Chamber|Chamber Control)$/)).toHaveCount(0);
   for(const route of ["view=chamber","view=chamber-health","project="+chamber]){
     await page.goto("/portal?"+route);
