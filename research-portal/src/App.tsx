@@ -165,6 +165,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [settingsMounted, setSettingsMounted] = useState(false);
   if (settingsOpen && !settingsMounted) setSettingsMounted(true);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>("overview");
+  const [autopairReturn, setAutopairReturn] = useState<{ route: PortalRoute; section: SettingsSection } | null>(null);
   const [data, setData] = useState<LoadState>(initialLoadState);
   const [portalAccess, setPortalAccess] = useState<PortalAccess>(null);
   const [accessLoading, setAccessLoading] = useState(true);
@@ -1165,6 +1166,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     ? <FeatureBoundary name="Manual water" fallback={null}><ManualWaterPanel open onClose={() => setManualWaterOpen(false)} projectId={activeProjectId} deviceId={activeDeviceId} controllerName={machineName} initial={manualWaterTarget} blocked={watering.blocked} /></FeatureBoundary>
     : null;
   const openAutocalibrate = () => {
+    // Autopair is its own page. Remember the Settings section it was opened from so it can go back there.
+    setAutopairReturn(route.view === "experiment" || route.view === "controller" ? { route, section: settingsSection } : null);
     setSettingsOpen(false);
     navigatePortal({ view: "autocalibrate" });
   };
@@ -1291,6 +1294,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       onQueueSettingsPlan={queueSettingsPlan}
       error={controlError}
       notice={controlNotice}
+      onBackToSettings={autopairReturn ? () => navigatePortal(autopairReturn.route, { extra: { settings: autopairReturn.section } }) : undefined}
     /></FeatureBoundary>);
   }
 
