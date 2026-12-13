@@ -11,24 +11,19 @@ export function RecordedPairings({ pairings, names, unpaired, potNumbers, range,
   const numberOf = (pair: PairingRow) => potNumbers?.get(pair.name) ?? pair.pot_number;
   const selected = pairings.filter(pair => names.has(pair.name));
   const missing = [...names].filter(name => !selected.some(pair => pair.name === name));
-  return <section className="xb-section" aria-label="Sensor pairing">
-    <div className="xb-heading"><h3>Sensor pairing</h3>
-      <button type="button" className="xb-link" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {open ? "Hide recorded matches" : "Match from sensor inventory"}
-      </button>
-    </div>
-    {open && <div>
+  return <section className="xb-extra" aria-label="Sensor pairing">
+    <button type="button" className="xb-extra-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>Sensors</button>
+    {open && <div className="xb-extra-body">
       <div className="xb-range"><label>Pot numbers to match<input value={range} placeholder={rangeExample}
         onChange={event => setRange(event.target.value)} /></label>
         <button type="button" className="is-secondary" disabled={!ready || !range.trim()} onClick={addMatches}>Add matches to {group}</button></div>
-      {!names.size && !unpaired.size ? <p>Select pots to look up their sensors.</p> : <p>Recorded pot assignments · no watering</p>}
-      <ul>{selected.map(pair => {
+      {names.size || unpaired.size ? <ul>{selected.map(pair => {
         const matches = pairings.filter(row => row.sensor_key === pair.sensor_key || numberOf(row) === numberOf(pair));
         const unique = pair.sensor_key && matches.every(row => row.sensor_key === pair.sensor_key && numberOf(row) === numberOf(pair));
         return <li key={pair.name}>Pot {numberOf(pair)} · {unique ? pair.sensor_key : pair.sensor_key ? "Needs verification" : "Awaiting probe ID"}</li>;
       })}
       {missing.map(name => <li key={name}>{name} · Assignment unavailable</li>)}
-      {[...unpaired].sort((a,b)=>a-b).map(pot => <li key={pot}>Pot {pot} · No recorded sensor</li>)}</ul>
+      {[...unpaired].sort((a,b)=>a-b).map(pot => <li key={pot}>Pot {pot} · No recorded sensor</li>)}</ul> : null}
     </div>}
   </section>;
 }

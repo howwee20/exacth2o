@@ -124,7 +124,7 @@ export const MoistureAlerts = forwardRef<AlertEditor, Props>(
       if (error) throw new Error(error.message);
       const result = data as Settings;
       setSaved(result);
-      setFeedback("Alert settings saved.");
+      setFeedback("Saved");
     }
     useImperativeHandle(ref, () => ({ validate, save, snapshot:()=>({enabled,following,bounds}),restore:d=>{
       setEnabled(d.enabled);setFollowing(d.following);setBounds(d.bounds);
@@ -135,104 +135,105 @@ export const MoistureAlerts = forwardRef<AlertEditor, Props>(
       </button>
     );
     return (
-      <section ref={section} className="xb-section moisture-alerts" aria-label="Moisture alerts">
-        <div className="xb-heading">
-          <h3>Moisture alerts</h3>
-          {ready && !failed && <span>{changed || !experimentId ? (enabled ? "Monitoring will use this range when you save." : "Monitoring is off in this draft.") : saved.rule?.enabled
-            ? `Monitoring ${saved.rule.min}–${saved.rule.max}% VWC · ${saved.following ? "You follow this experiment" : "You are not following"}`
-            : "Monitoring is off for this experiment."}</span>}
-        </div>
+      <section ref={section} className="xb-extra moisture-alerts" aria-label="Moisture alerts">
         {failed ? (
           <p role="alert">
-            Alert settings could not be loaded.{" "}
+            Alerts unavailable{" "}
             <button type="button" className="xb-link" onClick={() => setRevision((x) => x + 1)}>
-              Reload alerts
+              Retry
             </button>
           </p>
         ) : null}
         <fieldset disabled={!ready || busy}>
-          <div className="moisture-rows">
-            <div className="moisture-row">
-              <label className="xb-check xb-autocal">
-                <input
-                  type="checkbox"
-                  checked={enabled}
-                  onChange={(e) => {
-                    setEnabled(e.target.checked);
-                    setFeedback("");
-                  }}
-                />
-                Monitor pots in this experiment
-              </label>
-              {enabled && (
-                <div className="moisture-bounds">
-                  {(["min", "max"] as const).map((key) => (
-                    <label key={key}>
-                      {key === "min" ? "Min" : "Max"}
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        max="100"
-                        aria-label={`${key === "min" ? "Min" : "Max"} VWC (%)`}
-                        value={values[key]}
-                        onChange={(e) => {
-                          setBounds({ ...values, [key]: e.target.value });
-                          setFeedback("");
-                        }}
-                      />
-                    </label>
-                  ))}
-                  <span>% VWC</span>
-                </div>
-              )}
-            </div>
-            {(enabled || following) && (
-              <div className="moisture-row">
-                <label className="xb-check xb-autocal">
-                  <input
-                    type="checkbox"
-                    checked={following}
-                    onChange={(e) => {
-                      setFollowing(e.target.checked);
-                      setFeedback("");
-                      if (e.target.checked) setSetup(true);
-                    }}
-                  />
-                  Notify me on my phone
-                </label>
-                {setupToggle}
+          <div className="xb-extra-row">
+            <label className="xb-check">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(e) => {
+                  setEnabled(e.target.checked);
+                  setFeedback("");
+                }}
+              />
+              Moisture alerts
+            </label>
+            {enabled && (
+              <div className="moisture-bounds">
+                {(["min", "max"] as const).map((key) => (
+                  <label key={key}>
+                    {key === "min" ? "Min" : "Max"}
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      max="100"
+                      aria-label={`${key === "min" ? "Min" : "Max"} VWC (%)`}
+                      value={values[key]}
+                      onChange={(e) => {
+                        setBounds({ ...values, [key]: e.target.value });
+                        setFeedback("");
+                      }}
+                    />
+                  </label>
+                ))}
+                <span>% VWC</span>
               </div>
             )}
+            {!enabled && !following && setupLink ? setupToggle : null}
           </div>
-          {enabled && <div>
-            <p>Turn on Email in <PortalLink to={{ view: "account" }} extra={{ project: projectId }} target="_blank" rel="noopener" reloadDocument>Account &amp; access</PortalLink> to receive alerts for monitored experiments in this project.</p>
-            <TestEmailButton key={projectId} projectId={projectId} />
-          </div>}
-          {!enabled && !following && setupLink ? setupToggle : null}
+          {(enabled || following) && (
+            <div className="xb-extra-row">
+              <label className="xb-check">
+                <input
+                  type="checkbox"
+                  checked={following}
+                  onChange={(e) => {
+                    setFollowing(e.target.checked);
+                    setFeedback("");
+                    if (e.target.checked) setSetup(true);
+                  }}
+                />
+                Notify my phone
+              </label>
+              {setupToggle}
+            </div>
+          )}
+          {enabled && (
+            <div className="xb-extra-row">
+              <span>Email</span>
+              <span className="xb-extra-tools">
+                <PortalLink className="xb-link" to={{ view: "account" }} extra={{ project: projectId }} target="_blank" rel="noopener" reloadDocument>Account</PortalLink>
+                <TestEmailButton key={projectId} projectId={projectId} />
+              </span>
+            </div>
+          )}
           {setup && (enabled || following || setupLink) && (
             <PhoneSetup projectId={projectId} onConnected={connectedChanged} />
           )}
-          {experimentId && changed && (
-            <button
-              type="button"
-              className="is-secondary"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await save(experimentId);
-                } catch (e) {
-                  setFeedback(e instanceof Error ? e.message : "Could not save alerts.");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
-              Save alert settings
-            </button>
+          {((experimentId && changed) || feedback) && (
+            <div className="xb-extra-row">
+              {feedback ? <span role="status">{feedback}</span> : <span />}
+              {experimentId && changed && (
+                <button
+                  type="button"
+                  className="xb-link"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await save(experimentId);
+                    } catch (e) {
+                      setFeedback(e instanceof Error ? e.message : "Could not save alerts.");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  Save alerts
+                </button>
+              )}
+            </div>
           )}
-          {feedback && <p role="status">{feedback}</p>}
         </fieldset>
       </section>
     );

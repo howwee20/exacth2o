@@ -1072,14 +1072,14 @@ function ExperimentBuilderContent({
                     <p className="settings-muted">* Awaiting probe ID. You can include these pots in your plan.</p>}
                 </section>}
 
-                {recordingOnly && <section className="xb-section moisture-alerts" aria-label="Moisture alerts">
-                  <div className="xb-heading"><h3>Moisture alerts</h3><span>Not set up on this system</span></div>
-                  <fieldset disabled><label className="xb-check xb-autocal"><input type="checkbox" disabled />Monitor pots in this experiment</label></fieldset>
+                <div className="xb-extras">
+                {recordingOnly && <section className="xb-extra moisture-alerts" aria-label="Moisture alerts">
+                  <fieldset disabled><div className="xb-extra-row"><label className="xb-check"><input type="checkbox" disabled />Moisture alerts</label><span>Not set up</span></div></fieldset>
                 </section>}
                 {phoneAlerts && deviceId && !recordingOnly && <MoistureAlerts ref={alerts} projectId={projectId} deviceId={deviceId}
                   experimentId={experiment?.databaseId} targets={draft.assignments.flatMap(a => a.target_vwc_percent == null || a.target_vwc_percent < 0 || a.target_vwc_percent > 100 ? [] : [a.target_vwc_percent])} />}
-                <details className="experiment-builder-details">
-                  <summary>More options</summary>
+                <details className="experiment-builder-details xb-extra">
+                  <summary>Options</summary>
                   <div className="xb-more">
                     <label>
                       Description
@@ -1090,7 +1090,7 @@ function ExperimentBuilderContent({
                       />
                     </label>
                     <label>
-                      Record start date
+                      Start date
                       <input
                         disabled={recordingOnly}
                         type="date"
@@ -1100,8 +1100,8 @@ function ExperimentBuilderContent({
                     </label>
                     <label>Crop<input disabled={!draft.assignments.length} value={commonAssignmentValue(draft.assignments, "crop") ?? ""} onChange={(event) => updateAll("crop", optionalValue(event.target.value))} /></label>
                     {!recordingOnly && ([
-                      ["valve_open_seconds", "Pulse (seconds)", 1, 120, 0.5],
-                      ["measurement_interval_minutes", "Measure every (min)", 0.5, 60, 0.5],
+                      ["valve_open_seconds", "Pulse (s)", 1, 120, 0.5],
+                      ["measurement_interval_minutes", "Check every (min)", 0.5, 60, 0.5],
                     ] as const).map(([key, label, min, max, increment]) => <label key={key}>{label}<input type="number" min={min} max={max} step={increment} disabled={!draft.assignments.length || (key === "valve_open_seconds" && draft.mode === "observation")} value={commonAssignmentValue(draft.assignments, key) ?? ""} onChange={(event) => updateAll(key, event.target.value === "" ? null : Number(event.target.value))} /></label>)}
                   </div>
                   {draft.assignments.length ? <details className="experiment-builder-details"><summary>Individual pots ({draft.assignments.length})</summary>
@@ -1142,10 +1142,13 @@ function ExperimentBuilderContent({
                 <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers}
                   range={potRange} rangeExample={recordingOnly ? listRangeExample : undefined} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
                   ready={occupancyKnown} />
-                {recording?.autoPairHref && <a className="px-button" href={recording.autoPairHref}>Open controller AutoPair setup</a>}
-                {recording?.autoPairHref && recording.readinessReason && <p role="status" className="settings-muted">{recording.readinessReason}</p>}
+                {recording?.autoPairHref && <section className="xb-extra" aria-label="Autopair"><div className="xb-extra-row">
+                  <div>Autopair{recording.readinessReason && <span role="status"> · {recording.readinessReason}</span>}</div>
+                  <a className="xb-link" href={recording.autoPairHref}>Open</a>
+                </div></section>}
                 {!recordingOnly && !editing && deviceId && fieldMap && <SavedPairingReviews project={projectId} device={deviceId} run={discovery}
                   refresh={async () => setDiscovery(await discoveryRequest("status",{},scope))} open={openRun} />}
+                </div>
 
               </fieldset>
               {error ? <p className="experiment-builder-error" role="alert">{error}</p> : null}

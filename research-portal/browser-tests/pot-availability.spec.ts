@@ -207,7 +207,7 @@ test("Rhee researcher reviews a soil curve and pot sensor, and queues only the s
   });
   await page.getByRole('button',{name:'Calibration',exact:true}).click();
   await page.getByRole('button',{name:/^Pot 13,/}).click();
-  await page.getByRole('button',{name:'Match from sensor inventory'}).click();
+  await page.getByRole('button',{name:'Sensors',exact:true}).click();
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 13 · D30GQN2D:M');
   await page.getByLabel('Curve to assign').selectOption({label:'matts greenhouse pots'});
   await page.getByRole('button',{name:'Review assignment'}).click();
@@ -245,8 +245,8 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   await expect(page.getByRole('region',{name:'AutoPair live traces'})).toBeVisible();
   await expect(page.getByText('Another AutoPair run is open.')).toBeVisible();
   await page.getByRole('button',{name:'Back to experiment setup'}).click();
-  await page.getByRole('button',{name:'Set aside review'}).click();
-  await expect(page.getByRole('button',{name:'Reopen review'})).toBeVisible();
+  await page.getByRole('button',{name:'Set aside',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Reopen',exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeEnabled();
   await expect(page.getByLabel('Experiment name',{exact:true})).toHaveValue('Next trial');
   expect(controllerWrites).toEqual([]);

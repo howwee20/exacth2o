@@ -440,12 +440,12 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     const worksheet = page.getByRole('region', {name:'Soil calibration worksheet'});
     await expect(worksheet).toBeVisible();
     const alerts = page.getByRole('region',{name:'Moisture alerts'});
-    await alerts.getByLabel('Monitor pots in this experiment').check();
+    await alerts.getByLabel('Moisture alerts').check();
     await alerts.getByLabel('Min VWC (%)').fill('22');
     await alerts.getByLabel('Max VWC (%)').fill('38');
     await alerts.getByRole('button',{name:'Send test email'}).click();
     await expect(alerts.getByRole('status')).toContainText('Sent. Check your inbox.');
-    await alerts.getByLabel('Notify me on my phone').check();
+    await alerts.getByLabel('Notify my phone').check();
     await expect(alerts.getByRole('button',{name:'Send test alert'})).toBeVisible();
     await alerts.getByRole('button',{name:'Connect by QR code'}).click();
     await expect(alerts.getByRole('img',{name:'Scan to connect your phone to ExactH2O'})).toBeVisible();

@@ -47,7 +47,6 @@
 .px-shell .px-new-experiment-page .xb-group { border-color: #e5e5e7; box-shadow: none; }
 .px-shell .px-new-experiment-page .xb-group.is-active { border-color: var(--px-water); box-shadow: none; }
 .px-shell .px-new-experiment-page .ac-map-pot { box-shadow: none; }
-.px-shell .px-new-experiment-page .moisture-row { border-color: #e5e5e7; box-shadow: none; }
 
 /* The experiment page and its VWC graph, the same way. */
 .px-shell .px-page.is-wide.px-experiment-page > .px-home-button,
@@ -76,3 +75,40 @@
 .px-shell .px-experiment-page .px-pots-panel .px-comparison-menu > summary:hover { color: var(--px-text); }
 .px-shell .px-experiment-page .px-pots-panel .px-trace-actions { gap: 16px; }
 .px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-trace-row { border-color: #e5e5e7; border-radius: 9px; background: none; }
+
+/* The foot of New experiment: alerts, options, sensors and a waiting review as one flat list of rows. */
+.px-shell .experiment-builder .xb-extras { display: grid; min-width: 0; border-top: 1px solid #ececef; }
+.px-shell .experiment-builder .xb-extra { min-width: 0; margin: 0; border-bottom: 1px solid #ececef; color: var(--px-text); font-size: 14px; }
+.px-shell .experiment-builder .xb-extras > :last-child { border-bottom: 0; }
+.px-shell .experiment-builder .xb-extra fieldset { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
+.px-shell .experiment-builder .xb-extra-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 4px 0; }
+.px-shell .experiment-builder .xb-extra-row > span,
+.px-shell .experiment-builder .xb-extra-row > div > span { color: var(--px-muted); font-size: 13px; }
+.px-shell .experiment-builder .xb-extra-row > span strong { color: var(--px-text); font-weight: 500; }
+.px-shell .experiment-builder .xb-extra > p { margin: 0; padding: 12px 0; color: var(--px-muted); font-size: 13px; }
+.px-shell .experiment-builder .xb-extra > p[role="alert"] { color: #b3261e; }
+.px-shell .experiment-builder .xb-extra .xb-check { gap: 10px; color: var(--px-text); font-size: 14px; font-weight: 400; }
+.px-shell .experiment-builder .xb-extra fieldset:disabled .xb-check { color: var(--px-muted); cursor: default; }
+.px-shell .experiment-builder .xb-extra-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.px-shell .experiment-builder .xb-extra a.xb-link { text-decoration: none; }
+.px-shell .experiment-builder .xb-extra a.xb-link:hover { text-decoration: underline; }
+.px-shell .experiment-builder .xb-extra-toggle,
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > summary { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 44px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; color: var(--px-text); font: 400 14px/1.4 var(--px-sans, inherit); text-align: left; list-style: none; cursor: pointer; }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > summary::-webkit-details-marker { display: none; }
+.px-shell .experiment-builder .xb-extra-toggle::after,
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > summary::after { content: ""; flex: none; width: 7px; height: 7px; margin-right: 3px; border-right: 1.5px solid #a1a1a6; border-bottom: 1.5px solid #a1a1a6; transform: rotate(-45deg); transition: transform .15s; }
+.px-shell .experiment-builder .xb-extra-toggle[aria-expanded="true"]::after,
+.px-shell .experiment-builder .experiment-builder-details.xb-extra[open] > summary::after { transform: rotate(45deg); }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more { padding: 2px 0 16px; }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > details { padding-bottom: 12px; }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > details > summary { padding: 2px 0; color: var(--px-muted); font-size: 13px; font-weight: 400; }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra .experiment-builder-assignment { border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; box-shadow: none; }
+.px-shell .experiment-builder .xb-extra-body { padding: 2px 0 16px; }
+.px-shell .experiment-builder .xb-extra-body .xb-range { margin: 0; }
+.px-shell .experiment-builder .xb-extra-body ul { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--px-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.px-shell .experiment-builder .xb-extra .moisture-bounds input { width: 72px; min-height: 34px; }
+.px-shell .experiment-builder .xb-extra .moisture-phone { margin: 4px 0 12px; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
+.px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more input { width: 100%; min-width: 0; box-sizing: border-box; }
+@media (min-width: 721px) {
+  .px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

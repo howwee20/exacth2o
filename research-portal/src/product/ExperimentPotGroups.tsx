@@ -41,7 +41,7 @@ export function ExperimentPotGroups({ groupedPairings, hiddenPots, selectedExper
                 <div className="pot-group-head">
                   <div className="pot-group-title">
                     <h3>{label}</h3>
-                    <span className="pot-group-treatment">{groupPairings.length} pots{treatment && treatment.toLowerCase() !== "observation" && treatment.toLowerCase() !== label.toLowerCase() ? ` · ${treatment}` : ""}</span>
+                    <span className="pot-group-treatment">{groupPairings.length} {groupPairings.length === 1 ? "pot" : "pots"}{treatment && treatment.toLowerCase() !== "observation" && treatment.toLowerCase() !== label.toLowerCase() ? ` · ${treatment}` : ""}</span>
                   </div>
                   <button
                     type="button"
