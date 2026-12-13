@@ -93,9 +93,12 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
     `${available.length} available${unpairedLeft ? ` (${unpairedLeft} need AutoPair)` : ""}`,
     model.occupancy.size > model.sensorDown.size ? `${model.occupancy.size - model.sensorDown.size} in use` : "",
     model.sensorDown.size ? `${model.sensorDown.size} sensor not answering` : "",
-    model.locked.size ? `${model.locked.size} protected` : "",
+    model.locked.size ? `${model.locked.size} locked` : "",
     model.unconfirmed.size ? `${model.unconfirmed.size} valve not confirmed` : "",
   ].filter(Boolean).join(" · ");
+  // Every pot that cannot be picked says why, in the pot's own label.
+  const reasons = new Map(model.occupancy);
+  for (const pot of model.unconfirmed) reasons.set(pot, "Valve not confirmed");
   return (
     <div className="experiment-builder-pot-section experiment-builder-field-picker">
       <div className="experiment-builder-section-heading">
@@ -108,7 +111,7 @@ export function ExperimentPotPicker({ model, selected, unpairedPots, onToggle, o
           selected: selectedNumbers,
           groups: selectedGroups,
           isAvailable: pot => model.available.has(pot),
-          occupancy: model.occupancy,
+          occupancy: reasons,
           onToggle,
         }}
       />

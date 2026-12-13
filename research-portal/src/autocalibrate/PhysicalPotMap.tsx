@@ -54,7 +54,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
   // A locked pot names the study that holds it, on any machine.
   const heldBy = (row: typeof rows[number]) => experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? null
     : row.owners.map(owner => availability.get(owner.name)?.reason).find(reason => reason?.startsWith('In use by')) ?? null;
-  const reasonFor = (row: typeof rows[number]) => row.field?.status === 'unresolved' ? 'Route unresolved'
+  const reasonFor = (row: typeof rows[number]) => row.field?.status === 'unresolved' ? experimentPicker?.occupancy.get(row.pot) ?? 'Route unresolved'
     : row.field?.status === 'protected' ? heldBy(row) ?? 'Locked'
     : experimentPicker ? experimentPicker.occupancy.get(row.pot) ?? experimentPicker.groups?.get(row.pot)?.name ?? 'Available'
     : row.pairing ? availability.get(row.pairing.name)?.reason ?? (row.ready ? 'Ready' : 'Not ready')
