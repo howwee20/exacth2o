@@ -141,3 +141,37 @@
 @media (min-width: 721px) {
   .px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Export: a white sheet, labels over fields, one primary action. */
+.px-export-backdrop { position: fixed; inset: 0; z-index: 1500; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgb(0 0 0 / 28%); }
+.px-export-dialog { display: flex; flex-direction: column; overflow: hidden; width: min(1040px, 100%); height: min(900px, 94dvh); border-radius: 14px; background: #fff; color: #1d1d1f; box-shadow: 0 20px 60px rgb(0 0 0 / 18%); }
+.px-export-dialog > header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 24px 0; }
+.px-export-dialog > header > div { min-width: 0; }
+.px-export-dialog h2 { margin: 0 0 2px; font-size: 19px; font-weight: 600; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.px-export-dialog > header p { margin: 0; color: #6e6e73; font-size: 13px; overflow-wrap: anywhere; }
+.px-export-close { flex: none; padding: 4px 0; border: 0; border-radius: 4px; background: none; color: #6e6e73; font: inherit; font-size: 13.5px; cursor: pointer; }
+.px-export-close:hover { color: #1d1d1f; }
+.px-export-close:focus-visible { outline: 2px solid #0071e3; outline-offset: 3px; }
+.px-export-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 18px 24px 20px; }
+.px-export-controls > label { display: grid; gap: 6px; min-width: 0; color: #6e6e73; font-size: 12.5px; }
+.px-export-controls :is(select, input) { box-sizing: border-box; max-width: 100%; min-width: 0; height: 36px; margin: 0; padding: 0 10px; border: 1px solid #d2d2d7; border-radius: 8px; background-color: #fff; color: #1d1d1f; font: inherit; font-size: 14px; }
+.px-export-controls :is(select, input):focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; border-color: transparent; }
+.px-export-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.px-export-actions .px-button { min-height: 36px; padding: 0 14px; border-radius: 8px; box-shadow: none; font-size: 14px; font-weight: 500; }
+.px-export-actions .px-button:not(.is-primary) { border: 1px solid #d2d2d7; background: #fff; color: #1d1d1f; }
+.px-export-actions .px-button:not(.is-primary):hover:not(:disabled) { background: #f5f5f7; }
+.px-export-dialog > .px-notice { margin: 0 24px 12px; padding: 0; border: 0; background: none; color: #6e6e73; font-size: 13px; }
+.px-export-preview { display: grid; flex: 1; min-height: 0; border-top: 1px solid #e5e5e7; }
+.px-export-preview iframe { width: 100%; height: 100%; min-height: 420px; border: 0; background: #fff; }
+.px-export-preview > .px-notice { align-self: start; margin: 20px 24px; padding: 0; border: 0; background: none; color: #6e6e73; font-size: 13px; }
+@media (max-width: 700px) {
+  .px-export-backdrop { padding: 0; }
+  .px-export-dialog { width: 100%; height: 100dvh; border-radius: 0; }
+  .px-export-dialog > header { padding: 16px 16px 0; }
+  .px-export-controls { padding: 14px 16px 16px; }
+  .px-export-controls > label { width: 100%; }
+  .px-export-controls :is(select, input) { width: 100%; }
+  .px-export-actions { width: 100%; margin-left: 0; }
+  .px-export-actions .px-button { flex: 1; padding: 0 8px; }
+  .px-export-dialog > .px-notice { margin-inline: 16px; }
+}

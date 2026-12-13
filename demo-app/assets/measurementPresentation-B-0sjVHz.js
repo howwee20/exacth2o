@@ -1,0 +1,1 @@
+import{a3 as s,a as o}from"./App-TFe_i8VF.js";import{m as n}from"./waterline-eLOP8JSn.js";function m(i,r){if(i==null||!Number.isFinite(i))return"—";const t=n[r];return`${r==="vwc"?s(i,t.digits):o(i,t.digits)}${t.shortUnit}`}export{m as f};

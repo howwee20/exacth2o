@@ -54,18 +54,21 @@ export class ExperimentRequestError extends Error {
 async function invokeExperimentBuilder<T>(body: Record<string, unknown>) {
   const { data, error } = await supabase.functions.invoke<T>("experiment-builder", { body });
   if (error) {
-    const context = error.context as Response | undefined;
-    if (context) {
-      const payload = await context.clone().json().catch(() => null) as {
-        error?: string;
-        validation_messages?: string[];
-        experiment_slug?: string;
-      } | null;
-      if (payload?.validation_messages?.length) {
-        throw new Error(payload.validation_messages.join(" "));
-      }
-      if (payload?.error) throw new ExperimentRequestError(payload.error, payload.experiment_slug);
+    const context: unknown = error.context;
+    // A request that never got an answer (no connection, a blocked request) carries the failure itself here,
+    // not a reply to read.
+    if (!(typeof Response !== "undefined" && context instanceof Response)) {
+      throw new ExperimentRequestError("Could not reach ExactH2O. Check the connection and try again.");
     }
+    const payload = await context.clone().json().catch(() => null) as {
+      error?: string;
+      validation_messages?: string[];
+      experiment_slug?: string;
+    } | null;
+    if (payload?.validation_messages?.length) {
+      throw new Error(payload.validation_messages.join(" "));
+    }
+    if (payload?.error) throw new ExperimentRequestError(payload.error, payload.experiment_slug);
     throw error;
   }
   if (!data) throw new Error("Experiment builder returned no data.");
