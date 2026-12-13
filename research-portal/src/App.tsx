@@ -1418,11 +1418,14 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const quoteCount = salesSupportData.quotes.filter((item) => item.status !== "closed" && item.status !== "won" && item.status !== "lost").length;
 
   const newQuoteCount = salesSupportData.quotes.filter((item) => (item.status ?? "new") === "new").length;
-  const adminRows = <div className="px-admin-rows">
-    {canUseSalesSupport ? <button type="button" className="px-admin-row" onClick={() => setPortalView("support")}>
-      <strong>Sales &amp; support</strong>
-      <span>{salesSupportLoading ? "Loading…" : `${newSupportCount + newQuoteCount} new · ${openSupportCount + quoteCount} open`}</span>
-      <ArrowRight size={16} aria-hidden="true" />
+  const adminRows = <div className="px-admin-tiles">
+    {canUseSalesSupport ? <button type="button" className="px-admin-tile" onClick={() => setPortalView("support")} aria-label="Open sales and support">
+      <span className="px-admin-tile-head"><strong>Sales &amp; support</strong><ArrowRight size={16} aria-hidden="true" /></span>
+      <span className="px-admin-stats">
+        <span><strong>{salesSupportLoading ? "—" : newSupportCount + newQuoteCount}</strong><span>New</span></span>
+        <span><strong>{salesSupportLoading ? "—" : quoteCount}</strong><span>Open quotes</span></span>
+        <span><strong>{salesSupportLoading ? "—" : openSupportCount}</strong><span>Open emails</span></span>
+      </span>
     </button> : null}
     <WebsiteAnalyticsTile onOpen={() => setPortalView("analytics")} />
   </div>;

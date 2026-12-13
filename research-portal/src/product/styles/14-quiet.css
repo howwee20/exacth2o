@@ -211,26 +211,25 @@
 
 /* Admin on Home: links as rows on one card, then the access graph and the tables. */
 .px-admin { display: grid; gap: 14px; min-width: 0; }
-.px-admin-rows { overflow: hidden; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
-.px-admin-rows > * + * { border-top: 1px solid #f1f1f3; }
-.px-admin-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 54px; padding: 0 16px; border: 0; background: none; color: var(--px-text); font: inherit; text-align: left; cursor: pointer; }
-.px-admin-row strong, .px-admin .website-analytics-title { font-size: 15px; font-weight: 600; letter-spacing: 0; }
-.px-admin-row span { margin-left: auto; color: var(--px-muted); font-size: 13px; }
-.px-admin-row svg, .px-admin .website-analytics-open { flex: none; width: 16px; height: 16px; color: var(--px-muted); }
-.px-admin-row:hover, .px-admin .website-analytics-summary:hover { background: #fafafa; }
-.px-admin-row:focus-visible, .px-admin .website-analytics-summary:focus-visible { outline: 2px solid #0071e3; outline-offset: -2px; border-radius: 0; }
-.px-admin .is-website-analytics { display: block; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-.px-admin .website-analytics-summary { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; min-height: 54px; padding: 10px 44px 10px 16px; text-align: left; cursor: pointer; }
-.px-admin .website-analytics-open { position: absolute; top: 19px; right: 16px; }
-.px-admin .website-analytics-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
-.px-admin .website-analytics-period-label, .px-admin .website-analytics-status { font-size: 13px; }
-.px-admin .website-analytics-basic-stats { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-left: auto; }
-.px-admin .website-analytics-basic-stat { display: flex; align-items: baseline; gap: 5px; }
-.px-admin .website-analytics-basic-stat strong { font-size: 14px; font-weight: 600; letter-spacing: 0; }
-.px-admin .website-analytics-basic-stat > span { font-size: 13px; }
+.px-admin-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.px-admin-tile, .px-admin .is-website-analytics { display: grid; align-content: start; gap: 14px; min-height: 0; margin: 0; padding: 16px; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; box-shadow: none; color: var(--px-text); font: inherit; text-align: left; }
+.px-admin-tile { width: 100%; cursor: pointer; }
+.px-admin-tile:hover, .px-admin .is-website-analytics:hover { border-color: #d2d2d7; box-shadow: none; transform: none; }
+.px-admin-tile:focus-visible, .px-admin .website-analytics-summary:focus-visible { outline: 2px solid #0071e3; outline-offset: 3px; border-radius: 8px; }
+.px-admin-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.px-admin-tile-head strong, .px-admin .website-analytics-title { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.px-admin-tile-head svg, .px-admin .website-analytics-open { flex: none; width: 16px; height: 16px; color: var(--px-muted); }
+.px-admin-stats, .px-admin .website-analytics-basic-stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.px-admin-stats > span, .px-admin .website-analytics-basic-stat { display: grid; align-content: start; gap: 3px; min-width: 0; }
+.px-admin-stats strong, .px-admin .website-analytics-basic-stat strong { font-size: 26px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.px-admin-stats span span, .px-admin .website-analytics-basic-stat > span { color: var(--px-muted); font-size: 12.5px; line-height: 1.3; }
+.px-admin .website-analytics-summary { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 0; text-align: left; cursor: pointer; }
+.px-admin .website-analytics-open { position: absolute; top: 2px; right: 0; }
+.px-admin .website-analytics-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-right: 28px; }
+.px-admin .website-analytics-period-label, .px-admin .website-analytics-status { color: var(--px-muted); font-size: 12.5px; }
+.px-admin .website-analytics-status { grid-column: auto; min-height: 47px; }
 .px-admin .website-analytics-trend { display: none; }
-.px-admin .website-analytics-status { margin-left: auto; }
-.px-admin .website-analytics-actions { justify-content: flex-start; gap: 18px; margin: 0; padding: 0 16px 10px; border: 0; }
+.px-admin .website-analytics-actions { justify-content: flex-start; gap: 18px; margin: -4px 0 0; padding: 0; border: 0; }
 .px-admin .website-analytics-actions button { padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 12.5px var(--px-sans); cursor: pointer; }
 .px-admin .website-analytics-actions button:hover { color: var(--px-text); }
 .px-admin .px-section-label { margin: 4px 0 8px; color: var(--px-muted); font: 500 12.5px var(--px-sans); }
