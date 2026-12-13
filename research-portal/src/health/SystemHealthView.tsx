@@ -113,6 +113,11 @@ export function SystemHealthView({
   const upText = spanText(currentUptime);
   const stale = "at last report";
   const speedText = speed != null && speed > 0 ? `${speed} Mbps${duplex ? " · " + duplex + " duplex" : ""}` : null;
+  // Ethernet describes one interface. A fresh controller report can arrive over another.
+  const networkValue = runtimeFresh ? "Connected" : connection.status === "offline" ? "Offline" : "Not synced";
+  const networkNote = runtimeFresh
+    ? ethernetLink ? (speedText ? `Ethernet · ${speedText}` : "Ethernet") : "Reporting to portal"
+    : !recordedAt ? "No report yet" : runtimeState?.pi_online === false ? "Controller offline" : "No recent report";
   const series = (key: string) => records.map((record) => healthChartPoint(record, key));
   // Every restart in the history shown, at the moment the controller came back up.
   const restartMarks = restartEvents(records).flatMap((restart) => {
@@ -143,9 +148,8 @@ export function SystemHealthView({
         <Stat label="Temperature" value={formatHealthNumber(currentCpuTemp, 1, " °C")}
           note={!runtimeFresh ? stale : undervoltageCurrent == null ? "Power not reported" : undervoltageCurrent ? "Undervoltage now" : "Power normal"}
           tone={!runtimeFresh || undervoltageCurrent == null ? "unknown" : undervoltageCurrent ? "warning" : "ok"} />
-        <Stat label="Network" value={ethernetLink == null ? "Not synced" : ethernetLink ? "Connected" : "Disconnected"}
-          note={!runtimeFresh ? stale : speedText ?? "Speed not reported"}
-          tone={!runtimeFresh || ethernetLink == null ? "unknown" : ethernetLink ? "ok" : "bad"} />
+        <Stat label="Network" value={networkValue} note={networkNote}
+          tone={runtimeFresh ? "ok" : connection.status === "offline" ? "warning" : "unknown"} />
       </div>
 
       <Card title="Temperature">

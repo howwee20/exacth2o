@@ -341,10 +341,20 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(curveInUse.locator('.px-soil-row').filter({ hasText: /^Pots/ })).toHaveText('Pots1');
     await expect(curveInUse.locator('.px-soil-row').filter({ hasText: /^Worksheet/ })).toHaveText('WorksheetNone');
     await expect(curveInUse).not.toContainText(/Plan revision|Controller report|No bench worksheet/);
+    // Exercise a short laptop window with a real wheel event. Locator clicks alone
+    // can scroll clipped elements into view even when the user cannot scroll.
+    await page.setViewportSize({ width: 1366, height: 650 });
     await curveInUse.getByText('Details', { exact: true }).click();
     await expect(curveInUse).toContainText('VWC = 100.68 − 0.1289x + 0.00004x²');
     await expect(page.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const save = page.getByRole('button', { name: 'Save changes', exact: true });
+    await expect(save).not.toBeInViewport();
+    await page.mouse.move(670, 350);
+    await page.mouse.wheel(0, 2400);
+    await expect(save).toBeInViewport({ ratio: 0.95 });
     await page.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(page.locator('body')).not.toHaveCSS('overflow-y', 'hidden');
+    await page.setViewportSize({ width: 1440, height: 1000 });
     expect(assignmentCommands).toEqual([]);
     const profile = page.getByLabel('Profile menu', { exact: true });
     await profile.focus();
@@ -441,6 +451,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('button', { name: 'Calibration', exact: true }).click();
     const worksheet = page.getByRole('region', {name:'Soil calibration worksheet'});
     await expect(worksheet).toBeVisible();
+    await page.mouse.move(180, 425);
+    await page.mouse.wheel(0, 4000);
+    await expect(page.getByRole('button', { name: 'Create experiment', exact: true })).toBeInViewport({ ratio: 0.95 });
     const alerts = page.getByRole('region',{name:'Moisture alerts'});
     await alerts.getByLabel('Moisture alerts').check();
     await alerts.getByLabel('Min VWC (%)').fill('22');

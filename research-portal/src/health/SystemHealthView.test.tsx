@@ -25,6 +25,8 @@ describe('health observation freshness',()=>{
     vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-14T20:15:00Z'));
     const html=render();
     expect(html).toContain('Offline.');
+    expect(html).toContain('<span>Network</span><strong>Offline</strong>');
+    expect(html).not.toContain('<strong>Connected</strong>');
     expect(html).toContain('at last report');
     expect(html).toContain('Last uptime');
     expect(html).not.toContain('Up ');
@@ -35,9 +37,25 @@ describe('health observation freshness',()=>{
     vi.useFakeTimers();vi.setSystemTime(new Date('2026-11-14T19:43:00Z'));
     const html=render();
     expect(html).toContain('Online.');
+    expect(html).toContain('<span>Network</span><strong>Connected</strong><small class="is-ok">');
+    expect(html).toContain('Reporting to portal');
+    expect(html).not.toContain('Disconnected');
     expect(html).toContain('All reporting');
     expect(html).toContain('<strong>Up 51 m</strong>');
   });
+});
+
+it('does not let a wired link override an offline controller or missing telemetry', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(at));
+  const offline = renderToStaticMarkup(<SystemHealthView snapshot={snapshot} history={[]}
+    runtimeState={{ ...runtime, pi_online: false, raw_status: { ethernet_link: true } }}
+    error={null} onBackHome={()=>{}} />);
+  expect(offline).toContain('<span>Network</span><strong>Offline</strong>');
+  expect(offline).toContain('Controller offline');
+  const empty = renderToStaticMarkup(<SystemHealthView snapshot={null} history={[]}
+    runtimeState={null} error={null} onBackHome={()=>{}} />);
+  expect(empty).toContain('<span>Network</span><strong>Not synced</strong>');
 });
 
 it('uses the complete pairing report for group and node counts and keeps old summary history scoped', () => {
@@ -57,7 +75,7 @@ it('uses the complete pairing report for group and node counts and keeps old sum
     ownerStatus: { throttled_flags: { available: false } },
     api: { pairings: { ok: true, count: 4 }, pairingReadings: { ok: true, rows }, researcherMap: {} } };
   const renderReport = () => renderToStaticMarkup(<SystemHealthView snapshot={snapshot} history={[snapshot]}
-    runtimeState={{ ...runtime, raw_health: rawHealth }} error={null} onBackHome={() => {}} />);
+    runtimeState={{ ...runtime, raw_health: rawHealth, raw_status: { ethernet_link: true } }} error={null} onBackHome={() => {}} />);
   let html = renderReport();
   expect(html).toContain('<strong>2 / 4</strong>');
   expect(html).toContain('2 not reporting');

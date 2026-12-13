@@ -272,9 +272,7 @@ function ExperimentBuilderContent({
     if (presentation !== "modal") return;
     const previous = document.activeElement as HTMLElement | null;
     dialogRef.current?.querySelector<HTMLInputElement>("input, textarea")?.focus();
-    const oldOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = oldOverflow; previous?.focus(); };
+    return () => { previous?.focus(); };
   }, [presentation]);
 
   useEffect(() => {
@@ -900,7 +898,7 @@ function ExperimentBuilderContent({
 
         {savedRecord ? <div className="experiment-builder-review"><DiscoveryRecord run={savedRecord} onClose={()=>openRun(null)} /></div>
         : discovery&&showingRun ? <div className="experiment-builder-review"><DiscoveryPanel run={discovery} busy={discoveryBusy||finishing} onAction={(action,extra)=>void discoveryAction(action,extra)} onEdit={()=>void restoreSetup()} onUse={discovery.id===ownStart.current&&!error?undefined:()=>void continueWithMatches()} />{finishing&&<p role="status">Opening experiment…</p>}{error&&<p role="alert">{error}</p>}</div> : null}
-        {step!=="complete" && <div hidden={!showSetup}>
+        {step!=="complete" && <div className="experiment-builder-setup" hidden={!showSetup}>
             <div className="experiment-builder-review">
               <fieldset className="experiment-builder-editable" disabled={busy || confirming}>
                 {template ? <p className="settings-muted">Copied from {template.name} · choose pots</p> : null}

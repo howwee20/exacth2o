@@ -30,6 +30,9 @@
 .experiment-builder.is-inline {
   width: 100%;
   max-height: none;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto;
+  overflow: clip visible;
   border-radius: 14px;
   box-shadow: 0 16px 42px rgba(8, 24, 17, 0.1);
 }
@@ -137,6 +140,24 @@
 
 .experiment-archive-complete > button {
   margin-left: auto;
+}
+
+/* Full-page setup scrolls with the document. Only an open dialog locks the page. */
+body:has(.experiment-builder-backdrop) {
+  overflow: hidden;
+}
+
+/* The setup wrapper owns both the form and its actions in the bounded grid row. */
+.experiment-builder-backdrop .experiment-builder-setup {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.experiment-builder-setup > .experiment-builder-review {
+  grid-template-columns: minmax(0, 1fr);
+  overflow: visible;
 }
 
 .experiment-builder-backdrop {
