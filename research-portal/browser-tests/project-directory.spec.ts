@@ -116,7 +116,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         data = {members:[{email:account.email,role:'admin',access_scope:'project'},
           ...(requested === mainProject ? [{email:'pan@example.invalid',role:'researcher',access_scope:'project'}] : [])],invites:[]};
       } else if (url.pathname === '/rest/v1/notification_preferences') {
-        data = [{channel:'email',enabled:true,destination:email,event_types:['operation_failed']}];
+        data = [{channel:'email',enabled:true,destination:email,event_types:preferenceWrites.at(-1)?.selected_event_types ?? ['operation_failed']}];
       } else if (url.pathname === '/rest/v1/rpc/set_notification_preference') {
         preferenceWrites.push(route.request().postDataJSON());
         data = 'saved';
@@ -130,11 +130,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
       } else if (url.pathname === '/functions/v1/invite-member') {
         inviteRequests.push(route.request().postDataJSON());
         data = {ok:true};
-      } else if (url.pathname === '/functions/v1/phone-alerts') {
-        data = {connected:true, publicKey:'test-key'};
       } else if (url.pathname === '/rest/v1/rpc/save_experiment_moisture_alerts') {
         savedAlerts = route.request().postDataJSON();
-        data = {rule:{min:22,max:38,enabled:true,version:now},following:true};
+        data = {rule:{min:22,max:38,enabled:true,version:now},following:false};
       } else if (url.pathname === '/functions/v1/rhee-discovery') {
         const body = route.request().postDataJSON();
         const rhee = body.projectId === mainProject;
@@ -317,7 +315,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('button', { name: 'View AutoPair' }).click();
     await expect(page.getByRole('region', { name: 'AutoPair live traces' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Sensor chart' })).toBeVisible();
-    await expect(page.getByRole('button',{name:'Start AutoPair and create'})).toBeDisabled();
+    await expect(page.getByRole('button',{name:'AutoPair, then create'})).toBeDisabled();
     await expect(page.getByText('Watering unavailable.',{exact:true})).toBeVisible();
     await expect(page.getByText(/watchdog|check every outlet|clear the lock/i)).toHaveCount(0);
     expect(pairingWrites).toEqual([]);
@@ -461,17 +459,16 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     const worksheet = page.getByRole('region', {name:'Soil calibration worksheet'});
     await expect(worksheet).toBeVisible();
     await scrollToAction(page, page.getByRole('button', { name: 'Create experiment', exact: true }));
-    const alerts = page.getByRole('region',{name:'Moisture alerts'});
-    await alerts.getByLabel('Moisture alerts').check();
+    // Alerts are one tick: a range, and the signed-in address they go to. Nothing about phones.
+    const alerts = page.getByRole('region',{name:'Email alerts'});
+    await alerts.getByLabel('Email alerts').check();
     await alerts.getByLabel('Min VWC (%)').fill('22');
     await alerts.getByLabel('Max VWC (%)').fill('38');
-    await alerts.getByRole('button',{name:'Send test email'}).click();
-    await expect(alerts.getByRole('status')).toContainText('Sent. Check your inbox.');
-    await alerts.getByLabel('Notify my phone').check();
-    await expect(alerts.getByRole('button',{name:'Send test alert'})).toBeVisible();
-    await alerts.getByRole('button',{name:'Connect by QR code'}).click();
-    await expect(alerts.getByRole('img',{name:'Scan to connect your phone to ExactH2O'})).toBeVisible();
+    await expect(alerts.getByText(email, {exact:true})).toBeVisible();
+    await expect(alerts.getByRole('button')).toHaveCount(0);
+    await expect(page.getByText(/phone/i)).toHaveCount(0);
     expect(savedAlerts).toBeUndefined();
+    expect(preferenceWrites).toEqual([]);
     await worksheet.getByLabel('Add calibration probe').selectOption('test-sensor:1');
     await worksheet.getByLabel('Add calibration probe').selectOption('test-sensor:2');
     await worksheet.getByRole('button', {name:'Read now'}).first().click();
@@ -516,7 +513,10 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('heading', { name: 'Testbed calibration trial', exact: true })).toBeVisible();
     expect(builderRequests.map(request => [request.action, request.project_id])).toEqual([['preflight', mainProject], ['preflight', testbedProject], ['preflight', testbedProject], ['launch', testbedProject]]);
     expect(builderRequests[3].draft.mode).toBe('calibration');
-    expect(savedAlerts).toMatchObject({eid:'new-study-id',device:'testbed-device',low:22,high:38,active:true,follow:true});
+    expect(savedAlerts).toMatchObject({eid:'new-study-id',device:'testbed-device',low:22,high:38,active:true,follow:null});
+    // Creating with alerts on also turns on this person's email for pot alerts, keeping what they had.
+    expect(preferenceWrites.map(write => write.selected_channel)).toEqual(['email']);
+    expect(preferenceWrites[0]).toMatchObject({selected_enabled:true,selected_destination:email,selected_event_types:['operation_failed', 'pot_moisture']});
     expect(builderRequests[3].draft.assignments.map((assignment: { treatment: string; watering_enabled: boolean; target_vwc_percent: number }) => [assignment.treatment, assignment.watering_enabled, assignment.target_vwc_percent]).sort())
       .toEqual([['Control', true, 30], ['Drought', true, 10]]);
     expect(calibrationWrites).toEqual([]);
@@ -532,19 +532,12 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(moreMenu.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
     expect(calibrationWrites).toEqual([]);
     await page.goto('/portal?view=account&project='+testbedProject);
-    // The phone panel stays shut until it is asked for.
-    const accountPhone = page.locator('#phone-alerts');
-    await expect(accountPhone).toBeHidden();
-    await page.getByRole('button', {name:'Manage', exact:true}).click();
-    await accountPhone.getByRole('button', {name:'Connect by QR code'}).click();
-    await expect(accountPhone.getByRole('img', {name:'Scan to connect your phone to ExactH2O'})).toBeVisible();
+    // Account has email only, already on from the experiment.
+    await expect(page.getByText(/phone/i)).toHaveCount(0);
     await expect(page.getByRole('button', {name:'Send test email'})).toBeVisible();
     await expect(page.getByText('Recent', {exact:true})).toHaveCount(0);
-    await page.getByLabel('Email me when a pot goes out of range').check();
-    await page.getByRole('button', {name:'Save', exact:true}).click();
-    await expect(page.getByText('Saved', {exact:true})).toBeVisible();
-    expect(preferenceWrites.map(write => write.selected_channel)).toEqual(['email']);
-    expect(preferenceWrites[0].selected_event_types).toEqual(['operation_failed', 'pot_moisture']);
+    await expect(page.getByLabel('Email me when a pot goes out of range')).toBeChecked();
+    expect(preferenceWrites).toHaveLength(1);
     // An administrator invites someone by email; the link itself never reaches this page.
     await page.getByLabel('Email to invite').fill('New.Person@example.edu');
     await page.getByRole('button', {name:'Send invite', exact:true}).click();

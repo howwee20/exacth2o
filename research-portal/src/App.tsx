@@ -856,7 +856,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       experiment={newExperimentPage ? null : editingExperiment}
       template={newExperimentPage ? null : duplicateExperiment}
       presentation={newExperimentPage ? "inline" : "modal"}
-      phoneAlerts={!isDemo} sample={isDemo}
+      alertEmail={isDemo ? null : portalAccess?.email ?? null} sample={isDemo}
       systemName={activeProjectId === walkerProjectId ? "Walker Pi" : portalSystemName(activeProjectId, portalAccess?.projectName)}
       recordingTypeHref={newExperimentPage && activeProjectId === walkerProjectId && new URLSearchParams(location.search).get("type") === "control"
         ? mode => portalRouteHref({ view: "walker-new-experiment" }, { project: walkerProjectId, type: mode }) : undefined}

@@ -1,6 +1,6 @@
 import type {DiscoveryRun} from "./RheeDiscovery";
 import type {ExperimentDraft} from "./experimentSpec";
-import type {AlertDraft} from "./phoneAlerts/MoistureAlerts";
+import type {AlertDraft} from "./alerts/MoistureAlerts";
 
 export function completeMatches(run:DiscoveryRun){
   const pots=new Set(run.setup.pots.map(p=>p.pot));

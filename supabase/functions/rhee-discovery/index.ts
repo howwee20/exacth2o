@@ -79,6 +79,7 @@ type FieldPlan = {
   field: { pot: number; key: string; before: number; after: number }[];
 };
 type Progress = {
+  intent?: {draft: Record<string, unknown>; alerts?: {enabled:boolean; bounds:{min:string; max:string}|null}; experimentId?: string; revision?: string; phase:"pairing"|"creating"};
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // One pot at a time: the next valve opens only after this pot has a clear match.
   sequence?: boolean;
@@ -340,6 +341,9 @@ const visible = (
       system: m.label,
       pulse: { seconds: m.pulseSeconds, single: m.singlePulseSeconds },
       owner: r.owner_id === uid,
+      // Private experiment fields must never be returned to another observer or in a saved trace.
+      ...(r.owner_id === uid && r.progress.intent && !SAVED_STATUSES.includes(r.status as typeof SAVED_STATUSES[number])
+        ? {intent:r.progress.intent} : {}),
       canClose: admin || r.owner_id === uid,
       updatedAt: r.updated_at,
       workerVersion: r.worker_version,
@@ -468,6 +472,9 @@ async function sensorInventory(machine: Machine) {
 const RUNTIME_COLUMNS = "controller_state,state_fresh_until,raw_status";
 const EXECUTOR_COLUMNS = "manual_water_enabled,dry_run,local_api_reachable,observed_at";
 /** What the portal shows before a run: the same checks the server refuses with. */
+function readerHold(machine: Machine) {
+  return machine.quiet ? machine.label + " is not reporting right now." : machine.label + " needs a probe reader before AutoPair can start.";
+}
 async function readinessFor(machine: Machine) {
   const project = machine.projectId, device = machine.deviceId;
   const [rt, ex] = await Promise.all([
@@ -476,7 +483,10 @@ async function readinessFor(machine: Machine) {
     db.from("device_control_executor_status").select(EXECUTOR_COLUMNS)
       .eq("project_id", project).eq("device_id", device).maybeSingle(),
   ]);
-  return autopairReadiness({ label: machine.label, runtime: requireData(rt), executor: requireData(ex) });
+  const state = autopairReadiness({ label: machine.label, runtime: requireData(rt), executor: requireData(ex) });
+  // A machine can still have a fresh heartbeat after the reported probe reader address expires.
+  if (state.ready && !machine.reader) return {ready:false, reasons:[readerHold(machine)]};
+  return state;
 }
 async function inventory(machine: Machine) {
   const project = machine.projectId, device = machine.deviceId;
@@ -2058,7 +2068,7 @@ Deno.serve(async (req) => {
       }, 409);
     }
     if (["start", "single", "series", "retry"].includes(action) && !m.reader) {
-      return reply({ error: m.quiet ? m.label + " is not reporting right now." : m.label + " needs a probe reader before AutoPair can start." }, 409);
+      return reply({ error: readerHold(m) }, 409);
     }
     if (action === "start") {
       if (body.version !== 2) {
@@ -2084,7 +2094,24 @@ Deno.serve(async (req) => {
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
       }
+      let intent: Progress["intent"];
+      if (body.intent != null) {
+        const {draft, alerts, experimentId, revision} = body.intent;
+        if (alerts != null && (typeof alerts.enabled !== "boolean" ||
+            (alerts.bounds !== null && (typeof alerts.bounds?.min !== "string" ||
+            typeof alerts.bounds?.max !== "string" || JSON.stringify(alerts.bounds).length > 128)))) {
+          return reply({error:"Check the email alert range."},400);
+        }
+        if (!draft || typeof draft.name !== "string" || draft.name.trim() !== setup.name ||
+            draft.mode !== setup.mode || !Array.isArray(draft.assignments) ||
+            draft.assignments.length > m.map.length || JSON.stringify(draft).length > 120000 ||
+            ((experimentId != null || revision != null) && (!isRunId(experimentId) || !isRunId(revision)))) {
+          return reply({error:"Check the experiment setup."},400);
+        }
+        intent = {draft, ...(alerts ? {alerts:{enabled:alerts.enabled,bounds:alerts.bounds}} : {}), phase:"pairing", ...(experimentId ? {experimentId,revision} : {})};
+      }
       const progress: Progress = {
+        ...(intent ? {intent} : {}),
         sequence: true, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
         evidence: {},
         phase: "baseline",
@@ -2128,6 +2155,22 @@ Deno.serve(async (req) => {
       return reply({
         error: "Only the operator who started this run can change it.",
       }, 403);
+    }
+    if (action === "claim_creation") {
+      // At most one tab may submit the final launch, even when several see the same ready revision.
+      const intent = r.progress.intent;
+      if (!intent || intent.experimentId || intent.phase !== "pairing" || r.status !== "ready" ||
+          r.progress.matches.length !== r.setup.pots.length || r.progress.missing.length ||
+          r.progress.unconfirmed?.length) {
+        return reply({error:"Check your experiments before creating another one."},409);
+      }
+      const claimed = requireData(await table().update({
+        progress:{...r.progress,intent:{...intent,phase:"creating"}},revision:r.revision+1,
+        updated_at:new Date().toISOString(),
+      }).eq("project_id",m.projectId).eq("device_id",m.deviceId).eq("owner_id",user.id)
+        .eq("id",r.id).eq("revision",r.revision).eq("status","ready").select("*").maybeSingle()) as Run|null;
+      if (!claimed) return reply({error:"Another tab is finishing this experiment."},409);
+      return reply({run:visible(claimed,m,user.id)});
     }
     if (action === "close" || action === "stop") {
       const watching = r.status === "running" && r.progress.phase === "monitor";

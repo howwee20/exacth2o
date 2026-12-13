@@ -255,10 +255,10 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   await expect(types.getByRole('button', { name: 'Control' })).toBeDisabled();
   await expect(types.getByRole('button', { name: 'Control' })).toHaveAttribute('title', 'No valves on this system');
   await expect(types.getByRole('button', { name: 'Observation' })).toHaveAttribute('aria-pressed', 'true');
-  // Moisture alerts and Autopair keep their standard places, off, each with a short reason.
-  const alerts = page.getByRole('region', { name: 'Moisture alerts' });
+  // Email alerts and Autopair keep their standard places, off, each with a short reason.
+  const alerts = page.getByRole('region', { name: 'Email alerts' });
   await expect(alerts.getByText('Not set up')).toBeVisible();
-  await expect(alerts.getByRole('checkbox', { name: 'Moisture alerts' })).toBeDisabled();
+  await expect(alerts.getByRole('checkbox', { name: 'Email alerts' })).toBeDisabled();
   // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group. Sensors only lists what is recorded for them.
   await expect(page.getByRole('button', {name:'Sensors',exact:true})).toHaveCount(0);
   await page.getByLabel('Pot numbers or range').fill('51-52');

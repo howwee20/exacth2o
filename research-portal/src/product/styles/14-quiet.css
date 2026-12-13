@@ -136,7 +136,6 @@
 .px-shell .experiment-builder .xb-extra-body .xb-range { margin: 0; }
 .px-shell .experiment-builder .xb-extra-body ul { display: grid; gap: 4px; margin: 12px 0 0; padding: 0; list-style: none; color: var(--px-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 .px-shell .experiment-builder .xb-extra .moisture-bounds input { width: 72px; min-height: 34px; }
-.px-shell .experiment-builder .xb-extra .moisture-phone { margin: 4px 0 12px; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
 .px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more input { width: 100%; min-width: 0; box-sizing: border-box; }
 @media (min-width: 721px) {
   .px-shell .experiment-builder .experiment-builder-details.xb-extra > .xb-more { grid-template-columns: repeat(4, minmax(0, 1fr)); }

@@ -960,6 +960,8 @@ Deno.test("a registered machine without its own reader refuses AutoPair before s
   Object.assign(machineRows[1], { reader_secret: null });
   const result = await act({ action: "start", version: 2, projectId: BENCH.project_id, setup: benchSetup([1]) });
   check(result.error?.includes("needs a probe reader"), "explain the missing reader");
+  const shown = (await act({ action:"readiness", projectId:BENCH.project_id })).readiness;
+  check(!shown.ready && shown.reasons.includes(result.error), "the button explains the same hold as Start");
   check(others.length === 0 && commands.length === 0 && piCalls.length === 0, "no run or hardware action");
 });
 
@@ -1559,4 +1561,36 @@ Deno.test("both reader protocols score blinded addresses from two baselines and 
       check(commands.length===1, "no re-pulse");
     }
   }finally{curve.splice(0,curve.length,...original);}
+});
+
+Deno.test("an experiment draft returns only to its operator, who can claim creation once", options, async () => {
+  closedSevenMatches();
+  run.status = "ready";
+  const draft = {name:run.setup.name, mode:run.setup.mode, assignments:[], description:"private-draft"};
+  run.progress.intent = {draft, phase:"pairing", alerts:{enabled:true, bounds:{min:"20",max:"40"}}};
+  run.owner_id = "another";
+  const observed = await act({action:"status",detail:true});
+  check(observed.run?.id === RUN && !JSON.stringify(observed).includes("private-draft") && !observed.run.intent, "observer sees no draft");
+  check((await act({action:"claim_creation"})).error?.includes("operator"),"observer cannot claim");
+  run.owner_id = "owner";
+  const resumed = await act({action:"status",detail:true});
+  check(resumed.run?.intent?.draft.description === "private-draft" && resumed.run.intent.alerts.bounds.min === "20","operator can resume on another device");
+  run.status = "review";
+  check(Boolean((await act({action:"claim_creation"})).error),"review cannot launch");
+  run.status = "ready";
+  const claim = await act({action:"claim_creation"});
+  check(claim.run?.intent?.phase === "creating","operator claims a complete run: " + JSON.stringify(claim.error));
+  check(Boolean((await act({action:"claim_creation"})).error),"a second tab cannot launch again");
+  run.status = "closed";
+  check(!(await act({action:"record"})).run?.intent,"no draft in history");
+  check(!commands.length && !piCalls.length,"no command or pulse");
+});
+
+Deno.test("a healthy heartbeat cannot overrule a missing reader address", options, async () => {
+  twoMachines();
+  Object.assign(machineRows[1], { reports_address:true, reader_base_url:null });
+  const shown = (await act({ action:"readiness", projectId:BENCH.project_id })).readiness;
+  const result = await act({ action:"start", version:2, projectId:BENCH.project_id, setup:benchSetup([1]) });
+  check(!shown.ready && shown.reasons.includes(result.error) && result.error.includes("not reporting"), "same hold before and after Start");
+  check(!commands.length && !piCalls.length && !others.length,"no new run, probe read or pulse");
 });

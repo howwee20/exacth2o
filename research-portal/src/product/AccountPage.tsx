@@ -1,16 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { defaultNotificationPreference, inviteMember, loadAccountNotifications, loadTeam, saveNotificationPreference, type NotificationPreference, type PotAlert, type TeamSnapshot } from "../accountClient";
 import type { PortalAccess } from "../portalTypes";
-import "../phoneAlerts/moisture.css";
-import { PhoneSetup } from "../phoneAlerts/PhoneSetup";
-import { TestEmailButton } from "../phoneAlerts/TestEmailButton";
+import { TestEmailButton } from "../alerts/TestEmailButton";
 import { PortalLink } from "./PortalLink";
 
 const titled = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const day = (iso: string) => new Date(iso).toLocaleDateString([], { month: "short", day: "numeric" });
 const moment = (iso: string) => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-// The phone setup link (and its QR code) opens this page with the phone panel showing.
-const phoneLink = () => location.hash === "#phone-alerts" || new URLSearchParams(location.search).get("phoneSetup") === "1";
 
 /** Who is signed in, how they are told about pots, and (for a project administrator) who else has access. */
 export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
@@ -24,8 +20,6 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
   const [saved, setSaved] = useState(false);
   const [emailEdit, setEmailEdit] = useState<boolean | null>(null);
   const [potEmailEdit, setPotEmailEdit] = useState<boolean | null>(null);
-  const [phoneOpen, setPhoneOpen] = useState(phoneLink);
-  const [phoneConnected, setPhoneConnected] = useState<boolean | null>(null);
   const [invitee, setInvitee] = useState("");
   const [inviting, setInviting] = useState(false);
   const [inviteNote, setInviteNote] = useState<{ text: string; failed: boolean } | null>(null);
@@ -129,16 +123,6 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
             <span>Email me when a pot goes out of range</span>
           </label>
         </div> : null}
-        <div className="px-account-row">
-          <span>Phone</span>
-          <small>{phoneConnected === null ? "" : phoneConnected ? "Connected" : "Not connected"}</small>
-          <button type="button" className="xb-link" aria-expanded={phoneOpen} aria-controls="phone-alerts" onClick={() => setPhoneOpen((open) => !open)}>
-            {phoneOpen ? "Done" : phoneConnected ? "Manage" : "Set up"}
-          </button>
-        </div>
-      </div>
-      <div id="phone-alerts" hidden={!phoneOpen}>
-        <PhoneSetup key={access.projectId} projectId={access.projectId} setupView="account" onConnected={setPhoneConnected} />
       </div>
       {alerts.length ? <section id="pot-alerts" aria-label="Pot alerts">
         <h3>Pot alerts</h3>

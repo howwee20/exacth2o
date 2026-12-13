@@ -16,6 +16,26 @@ export function defaultNotificationPreference(channel: NotificationChannel, emai
       : ["monitor_triggered", "operation_failed", "pot_moisture"],
   };
 }
+/** This person's email setting for a project, or null when they have never set one. */
+export async function loadEmailPreference(projectId: string): Promise<NotificationPreference | null> {
+  const {data, error} = await supabase.from("notification_preferences").select("channel,enabled,destination,event_types")
+    .eq("project_id",projectId).eq("channel","email").limit(1);
+  if (error) throw error;
+  return (data?.[0] as NotificationPreference | undefined) ?? null;
+}
+/** Whether pot alerts already reach this address. */
+export function emailsPotAlerts(preference: NotificationPreference | null, email: string) {
+  return Boolean(preference?.enabled && preference.event_types.includes("pot_moisture")
+    && preference.destination?.toLowerCase() === email.toLowerCase());
+}
+/** Sends this person's pot alerts to their sign-in address, keeping their other email choices. */
+export async function emailPotAlerts(projectId: string, email: string, current: NotificationPreference | null) {
+  const base = current ?? defaultNotificationPreference("email", email);
+  const preference: NotificationPreference = {...base, enabled: true, destination: email,
+    event_types: [...new Set([...base.event_types, "pot_moisture"])]};
+  await saveNotificationPreference(projectId, preference);
+  return preference;
+}
 /** A pot that left its range: the one notification with detail the email leaves out. */
 export type PotAlert = {id: string; subject: string; body: string; created_at: string; url: string | null};
 export type TeamSnapshot = {members: {email: string; role: string; access_scope: string}[]; invites: {email: string; role: string; expires_at: string; accepted_at: string | null}[]};
