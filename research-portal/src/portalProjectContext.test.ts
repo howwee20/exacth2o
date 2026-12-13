@@ -55,13 +55,18 @@ describe("project directory", () => {
   it("never lists a project without a matching portal membership", () => {
     expect(scopedProjectDirectory(access, [
       { id: "unrelated", name: "Private project" },
-      { id: "project-b", name: " Four-pot testbed " },
+      { id: "project-b", name: " Four-pot testbed ", accent_color: "#ff9500" },
       { id: "observation", name: "Observed machine" },
       { id: "project-a", name: "Existing system" },
     ])).toEqual([
-      { id: "project-a", name: "Existing system" },
-      { id: "project-b", name: "Four-pot testbed" },
+      { id: "project-a", name: "Existing system", color: null, canEdit: true },
+      { id: "project-b", name: "Four-pot testbed", color: "#ff9500", canEdit: true },
     ]);
+  });
+
+  it("lets only a researcher or administrator on a machine change its name and colour", () => {
+    expect(scopedProjectDirectory([{ project_id: "project-a", role: "viewer", email: "a@example.com" }], [{ id: "project-a", name: "Existing system" }]))
+      .toEqual([{ id: "project-a", name: "Existing system", color: null, canEdit: false }]);
   });
 
   it("preserves the existing lab name without relabeling new systems", () => {

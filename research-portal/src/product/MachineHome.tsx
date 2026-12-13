@@ -12,11 +12,19 @@ import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted, orderHomeExperiments } from "../experimentMeasurement";
 import { MachineTile, type MachineExperiment } from "./MachineTile";
 import { ProjectArchive } from "./MachineArchive";
+import { useMachineCard } from "../machineIdentity";
 import "./product.css";
 
 export { MachineHome, MachineTile } from "./MachineTile";
 
-export function ProjectMachineTile({ projectId, name }: { projectId: string; name: string }) {
+/** A system's card with its own name and colour, and the way to change them for someone who may. */
+export function IdentifiedMachineTile({ projectId, canEdit, ...tile }: Parameters<typeof MachineTile>[0] & { projectId: string; canEdit: boolean }) {
+  const card = useMachineCard(projectId, tile.name, canEdit);
+  return <MachineTile {...tile} name={card.name} color={card.color} identity={card.identity} />;
+}
+
+export function ProjectMachineTile({ projectId, name: listedName, canEdit = false }: { projectId: string; name: string; canEdit?: boolean }) {
+  const { name, color, identity } = useMachineCard(projectId, listedName, canEdit);
   const [studies,setStudies]=useState<MachineExperiment[]>([]);
   const [detail, setDetail] = useState("Loading experiment…");
   const [runtime, setRuntime] = useState<DeviceRuntimeState | null>(null);
@@ -63,7 +71,7 @@ export function ProjectMachineTile({ projectId, name }: { projectId: string; nam
     const stop=scheduleVisiblePolling(refresh,30000);
     return () => { active = false;stop(); };
   }, [projectId]);
-  return <MachineTile name={name} detail={detail} experiments={studies} setup={<DiscoveryTile projectId={projectId} deviceId={runtime?.device_id}/>}
+  return <MachineTile name={name} color={color} identity={identity} detail={detail} experiments={studies} setup={<DiscoveryTile projectId={projectId} deviceId={runtime?.device_id}/>}
     status={!statusLoaded ? "Checking controller…" : presence.status === "never" ? "Status unavailable" : presence.label}
     statusTone={presence.status === "online" ? "online" : presence.status === "offline" ? "offline" : "unknown"}
     extra={{ project: projectId }} archive={<ProjectArchive projectId={projectId} name={name} otherProject />}

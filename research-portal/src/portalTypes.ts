@@ -80,7 +80,7 @@ export type PortalAccess = {
   email: string | null;
   projectId: string;
   projectName?: string;
-  projectDirectory?: { id: string; name: string }[];
+  projectDirectory?: { id: string; name: string; color?: string | null; canEdit?: boolean }[];
   deviceId: string | null;
   accessScope: string;
   walkerResearcher?: boolean;

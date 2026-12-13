@@ -7,6 +7,7 @@ import { type PortalExperiment } from "./experimentRegistry";
 import { parsePortalRole } from "./portalAccess";
 import { portalAccessTimeoutMs } from "./portalConstants";
 import { needsProjectDirectory,projectDirectoryIds,scopedProjectDirectory,selectPortalAccessRow,selectProjectDevice } from "./portalProjectContext";
+import { seedMachineIdentities } from "./machineIdentityStore";
 import { type PortalAccess } from "./portalTypes";
 import { supabase } from "./supabase";
 import { walkerProjectId } from "./walkerObservation";
@@ -72,15 +73,17 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
           new URLSearchParams(window.location.search).get("view")==="new-experiment")) return { data: null };
         const signedInUserId = userId;
         const directoryIds = projectDirectoryIds(accessResponse.data ?? []);
-        const directoryResponse = needsProjectDirectory(directoryIds) ? await withSupabaseTimeout(
-          supabase.from("projects").select("id,name").in("id", directoryIds),
+        const readDirectory = (columns: string) => withSupabaseTimeout(
+          supabase.from("projects").select(columns).in("id", directoryIds),
           portalAccessTimeoutMs,
           "Project directory",
-        ).catch(() => null) : null;
-        const project_directory = scopedProjectDirectory(
-          accessResponse.data ?? [],
-          directoryResponse?.error == null ? directoryResponse?.data ?? [] : [],
-        );
+        ).catch(() => null);
+        // The colour is read with the names. A backend that does not hold one yet still gives the names.
+        const coloured = needsProjectDirectory(directoryIds) ? await readDirectory("id,name,accent_color") : null;
+        const directoryResponse = coloured && coloured.error == null ? coloured : needsProjectDirectory(directoryIds) ? await readDirectory("id,name") : null;
+        const directoryRows = (directoryResponse?.error == null ? directoryResponse?.data ?? [] : []) as unknown as { id: string; name: string; accent_color?: string | null }[];
+        const project_directory = scopedProjectDirectory(accessResponse.data ?? [], directoryRows);
+        seedMachineIdentities(project_directory, directoryRows.length > 0 && directoryRows.every(row => "accent_color" in row));
         const project_name = project_directory.find(project => project.id === accessRow.project_id)?.name;
 
         const mixerAccess = await withSupabaseTimeout(

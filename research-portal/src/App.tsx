@@ -48,7 +48,7 @@ import { errorMessage,freshControllerState,runtimeStateIsFresh } from "./portalF
 import { countText } from "./countText";
 import { orderedPairings,plantGroupForPairing,treatmentForPairing } from "./portalPresentation";
 import { navigatePortal,portalRouteHref,type PortalRoute,settingsSectionFromSearch,usePortalQueryValue,usePortalRoute } from "./portalRoute";
-import { portalSystemName } from "./portalProjectContext";
+import { portalSystemName, type PortalProjectSummary } from "./portalProjectContext";
 import { initialSalesSupportData } from "./portalState";
 import { type ChartSeries,type DeviceConfigState,type DeviceHealthSnapshot,type DeviceRuntimeState,type ExperimentGraphMode,type HealthSelectedDetail,type LoadState,type PortalAccess,type PortalView,type PotPreset,type RefreshOptions,type SettingsSection,type TimeWindow } from "./portalTypes";
 import { resolvePot } from "./potIdentity";
@@ -65,7 +65,8 @@ import { ProductHeader } from "./product/ProductHeader";
 import { type InstallationState } from "./product/QuietSpineHome";
 import { SavedTraceViews } from "./product/SavedTraceViews";
 import { type SplitGraphPanel,SplitTraceGraphs } from "./product/SplitTraceGraphs";
-import { MachineHome, MachineTile, ProjectMachineTile } from "./product/MachineHome";
+import { IdentifiedMachineTile, MachineHome, MachineTile, ProjectMachineTile } from "./product/MachineHome";
+import { useMachineIdentities } from "./machineIdentityStore";
 import { DemoHome } from "./product/DemoHome";
 import { toggleTraceSelection } from "./product/traceSelection";
 import { useNoteOutbox } from "./product/useNoteOutbox";
@@ -171,6 +172,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [accessLoading, setAccessLoading] = useState(true);
   // The URL is the source of truth for what is on screen: Back, Forward, refresh and copied links work.
   const route = usePortalRoute();
+  // A machine renamed on Home is called by its new name on every screen at once.
+  useMachineIdentities();
   const discoveryId = usePortalQueryValue("discovery");
   const portalView: PortalView = route.view === "experiment" || route.view === "pot"
     ? "experiment"
@@ -1535,9 +1538,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const directory = portalAccess.projectDirectory ?? [];
   // Walker is an ordinary system once its people are in its project. Until then it keeps its recording pages.
   const walkerShared = directory.some(project => project.id === walkerProjectId) || activeProjectId === walkerProjectId;
-  const homeProjects = directory.some(project => project.id === activeProjectId)
+  const homeProjects: PortalProjectSummary[] = (directory.some(project => project.id === activeProjectId)
     ? directory
-    : [{ id: activeProjectId, name: portalSystemName(activeProjectId, portalAccess.projectName) }, ...directory];
+    : [{ id: activeProjectId, name: portalAccess.projectName ?? "" }, ...directory]).map(project => ({ ...project, name: portalSystemName(project.id, project.name) }));
   const systemStatus = installationState.status === "online" ? "Online"
     : installationState.status === "offline" ? "Offline"
     : installationState.status === "unknown" && installationState.message ? installationState.message
@@ -1558,15 +1561,15 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   return productShell(
     <MachineHome tools={adminTools} switcher={homeSwitcher}>
       {homeProjects.filter(project=>project.id!==gasMixerProjectId).map(project => project.id===walkerProjectId && walkerAllowed ?
-        <WalkerMachineTile key={project.id} userId={portalAccess.userId} controller /> : project.id === activeProjectId ? (
-        <MachineTile key={project.id} name={project.name} experiments={liveHomeExperiments}
+        <WalkerMachineTile key={project.id} userId={portalAccess.userId} controller canEdit={project.canEdit === true} /> : project.id === activeProjectId ? (
+        <IdentifiedMachineTile key={project.id} projectId={project.id} canEdit={project.canEdit ?? canCreateExperiment} name={project.name} experiments={liveHomeExperiments}
           setup={<DiscoveryTile system={project.id} deviceId={activeDeviceId}/>}
           detail={experimentCatalogError ? "Experiment unavailable" : catalogReady ? "No active experiment" : "Loading experiments…"}
           status={systemStatus} statusTone={installationState.status === "online" ? "online" : installationState.status === "offline" ? "offline" : "unknown"}
           tracesTo={{view:"machine-traces"}} to={{view:"controller"}} healthTo={{view:"health"}} archive={<ProjectArchive projectId={project.id} name={project.name} />}
           creation={canCreateExperiment ? {to:{view:"new-experiment"}} : undefined} />
       ) : (
-        <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} />
+        <ProjectMachineTile key={project.id} projectId={project.id} name={project.name} canEdit={project.canEdit === true} />
       ))}
       {walkerAllowed && !walkerShared ? <WalkerMachineTile userId={portalAccess.userId} /> : null}
       {chamberAllowed ? <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} /> : null}

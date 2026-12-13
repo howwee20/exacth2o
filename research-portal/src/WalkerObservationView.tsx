@@ -19,6 +19,7 @@ import type { ArchivedStudy } from "./product/MachineArchive";
 import { MachineArchive } from "./product/MachineArchive";
 import { PortalHomeButton } from "./product/PortalHomeButton";
 import { loadWalkerTraceSnapshot, rememberWalkerExperiments } from "./walkerTraceCache";
+import { useMachineCard } from "./machineIdentity";
 
 const walkerStatusPollMs = 60_000;
 
@@ -52,8 +53,9 @@ export function useWalkerOverview() {
   return { status, experiments, loading, visible, failed, catalogFailed };
 }
 
-export function WalkerMachineTile({ userId, controller = false }: { userId?: string; controller?: boolean }) {
+export function WalkerMachineTile({ userId, controller = false, canEdit = false }: { userId?: string; controller?: boolean; canEdit?: boolean }) {
   const machineName = "Walker Pi";
+  const { name: shownName, color, identity } = useMachineCard(walkerProjectId, machineName, canEdit);
   const { status, experiments, loading, visible, failed, catalogFailed } = useWalkerOverview();
   const connection = walkerConnection(status, usePageClock());
   const [controllerStudies,setControllerStudies]=useState<PortalExperiment[]>([]);
@@ -84,7 +86,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     return [...observed,...standard.filter(study => !recordingIds.has(study.id))].sort((a,b)=>(b.endedAt??"").localeCompare(a.endedAt??""));
   };
   return <MachineTile
-    name={machineName} extra={controller?{project:walkerProjectId}:undefined}
+    name={shownName} color={color} identity={identity} extra={controller?{project:walkerProjectId}:undefined}
     setup={controller?<DiscoveryTile projectId={walkerProjectId} deviceId={walkerDeviceId}/>:undefined}
     experiments={[...experiments.filter(study => (study.status ?? "active") === "active").map(study => ({ id: study.id, name: study.name, to: {view: "walker" as const},
       extra: {study: study.id}, meta: `${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0)} ${study.sensor_ids.length + (study.pending_pot_numbers?.length ?? 0) === 1 ? "pot" : "pots"}` })),...controllerStudies.filter(study => !recordingIds.has(study.databaseId ?? study.id))]}
@@ -96,7 +98,7 @@ export function WalkerMachineTile({ userId, controller = false }: { userId?: str
     onPrepare={() => { void loadWalkerTraceSnapshot(userId).catch(() => {}); }}
     healthTo={{ view: "walker-health" }}
     creation={{to:{view:"walker-new-experiment"}}}
-    archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings,[...recordingIds]])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId,[...recordingIds]):0)} name={machineName} reload={controller} load={archive}/>}
+    archive={<MachineArchive countKey={JSON.stringify([userId,controller,finishedRecordings,[...recordingIds]])} count={async()=>finishedRecordings+(controller?await countFinishedExperiments(walkerProjectId,[...recordingIds]):0)} name={shownName} reload={controller} load={archive}/>}
   />;
 }
 
