@@ -564,7 +564,7 @@ function ExperimentBuilderContent({
   const listRangeExample = firstListPot > 1
     ? `${firstListPot}–${lastListPot} or ${firstListPot}, ${firstListPot + 1}, ${firstListPot + 2}`
     : "1–12 or 1, 4, 7";
-  const addListRange = (inventoryOnly = false) => {
+  const addListRange = () => {
     if (!occupancyKnown) return;
     const highest = fieldPots ? potCount(fieldPots.fieldMap) : lastListPot;
     const requested = new Set<number>();
@@ -582,14 +582,10 @@ function ExperimentBuilderContent({
       const pot = fieldPots?.potNumbers.get(pairing.name) ?? pairing.pot_number;
       if (occupiedByName.has(pairing.name) || free.has(pot)) continue;
       if (fieldPots && fieldPots.available.get(pot)?.name !== pairing.name) continue;
-      if (inventoryOnly && (!pairing.sensor_key || pairings.some(other => {
-        const otherPot = fieldPots?.potNumbers.get(other.name) ?? other.pot_number;
-        return (otherPot === pot) !== (other.sensor_key === pairing.sensor_key);
-      }))) continue;
       free.set(pot, pairing);
     }
     const blocked = [...requested].filter((n) => !free.has(n));
-    if (blocked.length) { setError(inventoryOnly ? `No unique, available sensor match for pots ${blocked.join(", ")}.` : `Unavailable pots: ${blocked.join(", ")}. Edit the range to continue.`); return; }
+    if (blocked.length) { setError(`Unavailable pots: ${blocked.join(", ")}. Edit the range to continue.`); return; }
     const joining = [...requested].map((n) => free.get(n)!);
     const names = new Set(joining.map((pairing) => pairing.name));
     setGroupByPot({ ...groupByPot, ...Object.fromEntries(joining.map((pairing) => [pairing.name, activeGroup.id])) });
@@ -1137,9 +1133,7 @@ function ExperimentBuilderContent({
                   </details> : null}
                 </details>
 
-                <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers}
-                  range={potRange} rangeExample={recordingOnly ? listRangeExample : undefined} setRange={setPotRange} addMatches={() => addListRange(true)} group={activeGroup.name || "group"}
-                  ready={occupancyKnown} />
+                <RecordedPairings pairings={pairings} names={selectedNames} unpaired={unpairedPots} potNumbers={fieldPots?.potNumbers} />
                 {recording?.autoPairHref && <section className="xb-extra" aria-label="Autopair"><div className="xb-extra-row">
                   <div>Autopair{recording.readinessReason && <span role="status"> · {recording.readinessReason}</span>}</div>
                   <a className="xb-link" href={recording.autoPairHref}>Open</a>

@@ -259,15 +259,15 @@ test('New experiment on Walker opens as a page with the standard sections', asyn
   const alerts = page.getByRole('region', { name: 'Moisture alerts' });
   await expect(alerts.getByText('Not set up')).toBeVisible();
   await expect(alerts.getByRole('checkbox', { name: 'Moisture alerts' })).toBeDisabled();
+  // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group. Sensors only lists what is recorded for them.
+  await expect(page.getByRole('button', {name:'Sensors',exact:true})).toHaveCount(0);
+  await page.getByLabel('Pot numbers or range').fill('51-52');
+  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await page.getByRole('button', {name:'Sensors',exact:true}).click();
-  await page.getByLabel('Pot numbers to match').fill('51-52');
-  await page.getByRole('button',{name:'Add matches to Control'}).click();
+  await expect(page.getByLabel('Pot numbers to match')).toHaveCount(0);
   await expect(page.getByRole('region',{name:'Sensor pairing'})).toContainText('Pot 51 · D30GQN2S:1');
   await expect(page.getByRole("region",{name:"Autopair",exact:true})).toHaveCount(0);
   await expect(page.getByText(/controller service on this Pi/)).toHaveCount(0);
-  // The same range entry as Rhee: "Add to group" puts a run of pots in the chosen group.
-  await page.getByLabel('Pot numbers or range').fill('51-52');
-  await page.getByRole('button', { name: 'Add to group', exact: true }).click();
   await expect(page.getByText('2 selected · 98 available')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Pot 51, Control, selected', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('radio', { name: 'Drought', exact: true }).check();

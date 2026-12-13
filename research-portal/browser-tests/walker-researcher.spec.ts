@@ -82,7 +82,8 @@ test('Walker invite opens only the observation workspace after signup and on ref
   await expect.poll(() => first.evaluate(el => getComputedStyle(el).backgroundColor)).not.toBe(before);
   await page.getByRole('button',{name:'Pot 100, Available',exact:true}).click();
   await page.getByRole('button',{name:'Sensors',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Sensor pairing'}).getByLabel('Pot numbers to match')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Sensor pairing'}).getByRole('listitem').first()).toContainText('Pot ');
+  await expect(page.getByLabel('Pot numbers to match')).toHaveCount(0);
   await page.getByRole('button',{name:'Create experiment',exact:true}).click();
   await page.getByRole('button',{name:'Confirm and create'}).click();
   await expect(page.getByRole('heading',{name:'Walker group references'})).toBeVisible();
