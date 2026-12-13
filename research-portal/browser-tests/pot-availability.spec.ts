@@ -358,7 +358,7 @@ test('Edit offers AutoPair for free additions without testing existing assignmen
   const {controllerWrites}=await open(page,'/portal?experiment=pan');
   await page.locator('.px-more-actions > summary').click();
   await page.locator('.px-more-actions').getByRole('button',{name:'Edit',exact:true}).click();
-  await page.getByRole('button',{name:'AutoPair',exact:true}).click();
+  await page.getByRole('button',{name:'Add unpaired pots',exact:true}).click();
   await mapPot(page,14).click();
   await expect(page.getByRole('button',{name:'AutoPair new pots'})).toBeEnabled();
   await expect(page.getByText(/Pots? 14 · .* per tested outlet/)).toBeVisible();

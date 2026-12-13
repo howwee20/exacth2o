@@ -979,11 +979,9 @@ function ExperimentBuilderContent({
                 {benchOpened && renderBenchCalibration && <div hidden={draft.mode !== "calibration"}>{renderBenchCalibration(draft, name => {setDiscoveryChoice(""); updateDraft("bench_calibration_name", name);})}</div>}
 
                 {editing && !recordingOnly && machine?.calibration && draft.mode!=="observation" && !editMap && !usingRun &&
-                  <section className="xb-section"><button type="button" className="is-secondary" onClick={()=>setEditMap(true)}>AutoPair</button> <span className="settings-muted">Add unpaired pots</span></section>}
-                {editing && editMap && !usingRun && <p className="settings-muted">Choose unpaired pots. Pots already in this experiment won’t be tested.</p>}
-                {unpairedPots.size>0 && <section className="xb-section"><label>Installed soil curve for AutoPair <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}><option value="">Choose an installed curve</option>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label><p>Finds each pot's sensor by its moisture rise</p>
-                  {!editing && draft.assignments.length>0 && <label className="xb-check"><input type="checkbox" checked={retest} onChange={event=>setRetest(event.target.checked)} />Test paired pots too ({draft.assignments.length})</label>}
-                  {retest && draft.assignments.length>0 && <p className="settings-muted">Paired pots keep their saved sensor. A different answer is shown for review, never saved on its own.</p>}</section>}
+                  <section className="xb-section"><button type="button" className="is-secondary" onClick={()=>setEditMap(true)}>Add unpaired pots</button></section>}
+                {unpairedPots.size>0 && <section className="xb-section"><label>Soil curve <select value={selectedCurve} onChange={e=>{setDiscoveryChoice(e.target.value);updateDraft("bench_calibration_name",e.target.value)}}><option value="">Choose an installed curve</option>{installedCurves.map(name=><option key={name}>{name}</option>)}</select></label>
+                  {!editing && draft.assignments.length>0 && <label className="xb-check"><input type="checkbox" checked={retest} onChange={event=>setRetest(event.target.checked)} />Test paired pots too ({draft.assignments.length})</label>}</section>}
                 <section className="xb-section">
                   <div className="xb-heading">
                     <h3>Groups</h3>
@@ -1200,7 +1198,7 @@ function ExperimentBuilderContent({
 
             {!controlPlan && (!editing || (editMap && (needPairing || matchesEdit))) && !recordingOnly && nativeSetup && machine && !usingRun && (selectedNumbers.length>0 || matchesEdit) ? <footer className="experiment-builder-actions">
               {showSetup && needPairing && <p role="status">{pairBlock || `${potRanges(testPaired ? selectedNumbers : [...unpairedPots])} · ${machine.pulseSeconds} s per tested outlet · ${selectedCurve}`}</p>}
-              {showSetup && !needPairing && !editing && <p role="status">{directStart ? "Pots paired" : (wantsWater && holdReason) || (discovery && pairBlock) || "Pots paired"}</p>}
+              {showSetup && !needPairing && !editing && !directStart && ((wantsWater && holdReason) || (discovery && pairBlock)) ? <p role="status">{(wantsWater && holdReason) || pairBlock}</p> : null}
               {discovery && (!editing || matchesEdit) ?
                 <button type="button" className={needPairing || editing ? "is-primary" : "is-secondary"} disabled={busy || discoveryBusy}
                   onClick={()=>openRun(discovery.id)}>{discovery.status==="review"?"Review AutoPair":"Resume AutoPair"}</button> :
