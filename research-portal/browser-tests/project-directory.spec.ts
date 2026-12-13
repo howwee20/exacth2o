@@ -207,9 +207,11 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(graph.getByRole('button', { name: /^System Four-pot testbed/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^System Walker Pi/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: /^Experiment Current Walker trial/ })).toBeVisible();
-    await expect(graph.getByRole('button', { name: /^Person walker-researcher@example.invalid, Researcher · 1 system/ })).toBeVisible();
-    await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toBeVisible();
-    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · 1 system · owns 1$/ })).toBeVisible();
+    // Each system is drawn on its own, so someone who can open all three is drawn once beside each.
+    await expect(graph.getByRole('button', { name: /^Person walker-researcher@example.invalid, Researcher( · owns \d+)?$/ })).toBeVisible();
+    await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toHaveCount(3);
+    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · owns 1$/ })).toBeVisible();
+    await expect(graph.getByRole('status')).toContainText(/^\d+ people · 3 systems · /);
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
     const dot = graph.getByRole('button', { name: /^System Matt Greenhouse/ });
     const before = await dot.boundingBox();

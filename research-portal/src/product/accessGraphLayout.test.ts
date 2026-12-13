@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAccessGraph, layoutAccessGraph, type GraphMachineData } from "./accessGraphLayout";
+import { buildAccessGraph, labelWidth, layoutAccessGraph, nodeRadius, splitBySystem, type GraphMachineData, type GraphNode } from "./accessGraphLayout";
 
 const rhee: GraphMachineData = {
   id: "rhee", name: "Rhee Lab",
@@ -72,13 +72,63 @@ describe("access graph person-to-study links", () => {
     expect(detail("m:rhee")).toBe("3 experiments · 2 people");
   });
 
-  it("keeps systems and experiments where they were and places an owner without access beside their study", () => {
-    const withOwners = buildAccessGraph([rhee, walker]);
-    const without = buildAccessGraph([{ ...rhee, owners: [] }, { ...walker, owners: [] }]);
-    const a = layoutAccessGraph(withOwners.nodes, withOwners.edges), b = layoutAccessGraph(without.nodes, without.edges);
-    for (const node of without.nodes.filter(node => node.kind !== "person")) expect(a.places.get(node.id)).toEqual(b.places.get(node.id));
-    const people = withOwners.nodes.filter(node => node.kind === "person").map(node => a.places.get(node.id)!.y).sort((x, y) => x - y);
-    for (let index = 1; index < people.length; index++) expect(people[index] - people[index - 1]).toBeGreaterThanOrEqual(48);
-    expect(a.places.get("p:left@example.invalid")!.x).toBe(a.places.get("p:pan@example.invalid")!.x);
+  const drawn = (machines: GraphMachineData[], columns?: number) => { const graph = splitBySystem(buildAccessGraph(machines)); return { graph, ...layoutAccessGraph(graph.nodes, graph.edges, columns) }; };
+
+  it("draws each system on its own, with only its own people and experiments", () => {
+    const graph = splitBySystem(buildAccessGraph([rhee, walker]));
+    const of = (system: string) => graph.nodes.filter(node => node.system === system).map(node => `${node.kind} ${node.label}${node.kind === "person" ? `: ${node.detail}` : ""}`).sort();
+    expect(of("m:rhee")).toEqual(["experiment Calibration Test", "experiment Pan drought", "experiment pan", "machine Rhee Lab",
+      "person admin@example.invalid: Administrator · owns 1", "person pan@example.invalid: Researcher · owns 1"]);
+    // Someone who can open both systems is drawn beside each; an owner who cannot open the system is still shown with their study.
+    expect(of("m:walker")).toEqual(["experiment Hardaway_Switchgrass", "experiment Test", "machine Walker Pi",
+      "person admin@example.invalid: Administrator", "person hardaway@example.invalid: Researcher · owns 1", "person left@example.invalid: No system access · owns 1"]);
+    expect(graph.nodes.every(node => node.system)).toBe(true);
+    expect(new Set(graph.nodes.map(node => node.id)).size).toBe(graph.nodes.length);
+    // No line ever joins one system's picture to another's.
+    const system = new Map(graph.nodes.map(node => [node.id, node.system]));
+    for (const edge of graph.edges) expect(system.get(edge.from)).toBe(system.get(edge.to));
+    expect(graph.edges.filter(edge => edge.kind === "owner")).toHaveLength(4);
+    expect(graph.edges.filter(edge => edge.kind === "access")).toHaveLength(4);
+    expect(graph.edges.some(edge => edge.from === "p:left@example.invalid@m:walker" && edge.kind === "access")).toBe(false);
+  });
+
+  it("draws the same picture every time, with no circle or name on top of another", () => {
+    const a = drawn([rhee, walker]), b = drawn([rhee, walker]);
+    expect([...a.places]).toEqual([...b.places]);
+    expect(a.places.size).toBe(a.graph.nodes.length);
+    const size = (kind: GraphNode["kind"]) => ({ w: labelWidth[kind], h: nodeRadius[kind] * 2 + 24 });
+    for (const [i, first] of a.graph.nodes.entries()) for (const second of a.graph.nodes.slice(i + 1)) {
+      const p = a.places.get(first.id)!, q = a.places.get(second.id)!, s = size(first.kind), u = size(second.kind);
+      // The name hangs under the circle, so each box is measured from its own centre.
+      const dy = Math.abs((p.y - nodeRadius[first.kind] + s.h / 2) - (q.y - nodeRadius[second.kind] + u.h / 2));
+      expect(Math.abs(p.x - q.x) >= (s.w + u.w) / 2 || dy >= (s.h + u.h) / 2, `${first.label} and ${second.label}`).toBe(true);
+    }
+    for (const node of a.graph.nodes) {
+      const p = a.places.get(node.id)!;
+      expect(p.x - labelWidth[node.kind] / 2).toBeGreaterThanOrEqual(0); expect(p.x + labelWidth[node.kind] / 2).toBeLessThanOrEqual(a.width);
+      expect(p.y - nodeRadius[node.kind]).toBeGreaterThanOrEqual(0); expect(p.y + nodeRadius[node.kind] + 24).toBeLessThanOrEqual(a.height);
+    }
+  });
+
+  it("sets the systems side by side or in rows without changing any system's own picture", () => {
+    const row = drawn([rhee, walker]), stacked = drawn([rhee, walker], 1);
+    expect(stacked.height).toBeGreaterThan(row.height);
+    expect(stacked.width).toBeLessThan(row.width);
+    // Side by side, everything of Rhee's is left of everything of Walker's.
+    const xs = (layout: typeof row, system: string) => layout.graph.nodes.filter(node => node.system === system).map(node => layout.places.get(node.id)!.x);
+    expect(Math.max(...xs(row, "m:rhee"))).toBeLessThan(Math.min(...xs(row, "m:walker")));
+    // Measured from its own system's corner, each circle is in the same place either way.
+    for (const node of row.graph.nodes) {
+      const a = row.places.get(node.id)!, b = stacked.places.get(node.id)!, ca = row.origins.get(node.id)!, cb = stacked.origins.get(node.id)!;
+      expect({ x: a.x - ca.x, y: a.y - ca.y }).toEqual({ x: b.x - cb.x, y: b.y - cb.y });
+    }
+  });
+
+  it("lays out one system, many people and nothing at all", () => {
+    expect(layoutAccessGraph([], []).places.size).toBe(0);
+    const one = drawn([{ ...walker, team: Array.from({ length: 30 }, (_, index) => ({ email: `person${index}@example.invalid`, role: "researcher" })) }]);
+    expect(one.places.size).toBe(one.graph.nodes.length);
+    for (const point of one.places.values()) { expect(Number.isFinite(point.x)).toBe(true); expect(Number.isFinite(point.y)).toBe(true); }
+    expect(new Set([...one.places.values()].map(point => `${point.x},${point.y}`)).size).toBe(one.graph.nodes.length);
   });
 });

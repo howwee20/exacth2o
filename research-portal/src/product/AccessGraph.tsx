@@ -7,26 +7,25 @@ import { experimentIsCompleted } from "../experimentMeasurement";
 import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
 import { loadStudyOwners, loadWalkerStudyOwners } from "../studyOwnersClient";
 import { FleetStatus } from "./FleetStatus";
-import { buildAccessGraph, cardSize, columns, layoutAccessGraph, worldWidth, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
+import { buildAccessGraph, layoutAccessGraph, nodeRadius, splitBySystem, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
 export type GraphMachine = { id: string; name: string; walker?: boolean };
-type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[]; ownerGaps: string[] };
+type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[]; ownerGaps: string[]; counts: Record<GraphNode["kind"], number> };
 type View = { k: number; x: number; y: number };
 
-const storageKey = "exacth2o.accessGraph.v2";
+// v4: a dragged circle is stored by its distance from its own system's corner, not from the corner of the whole picture.
+const storageKey = "exacth2o.accessGraph.v4";
 const kindName = { machine: "System", person: "Person", experiment: "Experiment" } as const;
 const roleName = (role?: string) => role === "admin" ? "Administrator" : role ? role[0].toUpperCase() + role.slice(1) : "Access";
 const clampZoom = (k: number) => Math.min(4, Math.max(0.3, k));
-/** Every card has its own colour, spaced the way trace colours are, so neighbours never look alike. */
-const cardColor = (index: number) => `hsl(${((index * 137.50776405) % 360).toFixed(1)} ${58 + (index % 3) * 8}% ${38 + (index % 2) * 6}%)`;
 function savedPlaces(): Record<string, Point> {
   try { return JSON.parse(localStorage.getItem(storageKey) ?? "{}") as Record<string, Point>; } catch { return {}; }
 }
 
 const settled = <T,>(result: PromiseSettledResult<T>) => result.status === "fulfilled" ? result.value : null;
 async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
-  return buildAccessGraph(await Promise.all(machines.map(async machine => {
+  const whole = buildAccessGraph(await Promise.all(machines.map(async machine => {
     const teamRequest = machine.walker ? loadWalkerObservationTeam() : loadTeam(machine.id).then(team => team.members);
     const studiesRequest = machine.walker
       ? loadWalkerExperiments().then(studies => studies.filter(study => !study.status || study.status === "active")
@@ -37,14 +36,16 @@ async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
     const [team, studies, owners] = await Promise.allSettled([teamRequest, studiesRequest, ownersRequest]);
     return { id: machine.id, name: machine.name, team: settled(team), studies: settled(studies), owners: settled(owners) };
   })));
+  const count = (kind: GraphNode["kind"]) => whole.nodes.filter(node => node.kind === kind).length;
+  // Each system is drawn on its own; the counts are of the whole installation, each person once.
+  return { ...splitBySystem(whole), gaps: whole.gaps, ownerGaps: whole.ownerGaps, counts: { person: count("person"), machine: count("machine"), experiment: count("experiment") } };
 }
 
-/** Administrator's map of the whole installation: who can open each system and what is running on it. */
+/** Administrator's map of the installation, one system at a time: who can open it and what is running on it. */
 export function AccessGraph({ machines }: { machines: readonly GraphMachine[] }) {
   const [graph, setGraph] = useState<Loaded | null>(null);
   // Nothing is drawn until the canvas has been measured, so the picture never appears at one size and jumps to another.
-  const [measured, setFrameSize] = useState<{ width: number; height: number } | null>(null);
-  const frameSize = measured ?? { width: 960, height: 600 };
+  const [measured, setMeasured] = useState<number | null>(null);
   const [moved, setMovedState] = useState<Record<string, Point>>(savedPlaces);
   // The newest positions, readable by the pointer handlers before the next render has happened.
   const movedNow = useRef(moved);
@@ -67,7 +68,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     if (!element) return;
     const measure = () => {
       const width = Math.floor(element.clientWidth);
-      if (width >= 240) setFrameSize(current => current?.width === width ? current : { width, height: Math.max(460, Math.min(780, Math.round(width * 0.6))) });
+      if (width >= 240) setMeasured(width);
     };
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -75,14 +76,27 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const layout = useMemo(() => graph ? layoutAccessGraph(graph.nodes, graph.edges) : { places: new Map<string, Point>(), height: 400 }, [graph]);
-  const colors = useMemo(() => new Map((graph?.nodes ?? []).map((node, index) => [node.id, cardColor(index)])), [graph]);
-  const at = useCallback((id: string): Point => moved[id] ?? layout.places.get(id) ?? { x: 0, y: 0 }, [moved, layout]);
+  // Side by side on a wide page; on a narrow one the systems fold into rows.
+  const systems = graph?.counts.machine ?? 0, columns = (measured ?? 960) >= 900 ? Math.min(4, systems) : Math.ceil(Math.sqrt(systems));
+  const layout = useMemo(() => graph ? layoutAccessGraph(graph.nodes, graph.edges, columns) : { places: new Map<string, Point>(), origins: new Map<string, Point>(), width: 400, height: 300 }, [graph, columns]);
+  // The canvas takes the picture's own shape, within limits, so a narrow page does not shrink it to fit a wide box.
+  const frameSize = useMemo(() => {
+    const width = measured ?? 960, shape = graph ? (layout.height + 52) / layout.width : 0.6;
+    return { width, height: Math.max(460, Math.min(780, Math.round(width * shape))) };
+  }, [measured, graph, layout.width, layout.height]);
+  // A dragged circle is remembered by how far it sits from its own system's corner.
+  const origin = useCallback((id: string): Point => layout.origins.get(id) ?? { x: 0, y: 0 }, [layout]);
+  const at = useCallback((id: string): Point => {
+    const place = moved[id], corner = origin(id);
+    return place ? { x: corner.x + place.x, y: corner.y + place.y } : layout.places.get(id) ?? { x: 0, y: 0 };
+  }, [moved, layout, origin]);
   // The whole picture, centred, as large as fits without going past full size.
   const fitted = useMemo<View>(() => {
-    const k = Math.min(1, (frameSize.width - 32) / worldWidth, (frameSize.height - 24) / layout.height);
-    return { k, x: (frameSize.width - worldWidth * k) / 2, y: Math.max(8, (frameSize.height - layout.height * k) / 2) };
-  }, [frameSize.width, frameSize.height, layout.height]);
+    // The key sits along the bottom edge, so the picture is fitted above it.
+    const room = frameSize.height - 36;
+    const k = Math.min(1, (frameSize.width - 24) / layout.width, (room - 16) / layout.height);
+    return { k, x: (frameSize.width - layout.width * k) / 2, y: Math.max(8, (room - layout.height * k) / 2) };
+  }, [frameSize.width, frameSize.height, layout.width, layout.height]);
   const shown = view ?? fitted;
   // Zoom about a point on screen, so what is under the pointer stays under it.
   const zoomAt = useCallback((factor: number, px: number, py: number) => setView(current => {
@@ -104,6 +118,9 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     if (!picked || !graph) return null;
     const ids = new Set([picked]);
     for (const edge of graph.edges) { if (edge.from === picked) ids.add(edge.to); if (edge.to === picked) ids.add(edge.from); }
+    // The same person beside another system stays lit, so it is plain where else they are.
+    const person = graph.nodes.find(node => node.id === picked && node.kind === "person");
+    if (person) for (const node of graph.nodes) if (node.kind === "person" && node.label === person.label) ids.add(node.id);
     return ids;
   }, [picked, graph]);
   const save = (places: Record<string, Point>) => { try { localStorage.setItem(storageKey, JSON.stringify(places)); } catch { /* The picture still holds for this visit. */ } };
@@ -127,7 +144,8 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     const next = { x: (px - shown.x) / shown.k - current.dx, y: (py - shown.y) / shown.k - current.dy };
     const from = at(current.id);
     if (Math.hypot(next.x - from.x, next.y - from.y) * shown.k > 3) current.travelled = true;
-    if (current.travelled) setMoved({ ...movedNow.current, [current.id]: next });
+    const corner = origin(current.id);
+    if (current.travelled) setMoved({ ...movedNow.current, [current.id]: { x: next.x - corner.x, y: next.y - corner.y } });
   }
   function end() {
     const current = drag.current;
@@ -137,7 +155,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     if (current.id) save(movedNow.current);
   }
   function nudge(id: string, dx: number, dy: number) {
-    const point = at(id), next = { ...movedNow.current, [id]: { x: point.x + dx, y: point.y + dy } };
+    const point = at(id), corner = origin(id), next = { ...movedNow.current, [id]: { x: point.x + dx - corner.x, y: point.y + dy - corner.y } };
     setMoved(next); save(next);
   }
   const chosen = graph?.nodes.find(node => node.id === picked);
@@ -146,7 +164,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     const relation = edge.kind === "runs" ? (chosen.kind === "machine" ? "Running" : "Running on") : edge.kind === "owner" ? (chosen.kind === "person" ? "Owns" : "Owner") : roleName(edge.label);
     return { id: other?.id ?? edge.to, relation, name: other?.label ?? "" };
   }).sort((a, b) => a.relation.localeCompare(b.relation) || a.name.localeCompare(b.name));
-  const count = (kind: GraphNode["kind"]) => graph?.nodes.filter(node => node.kind === kind).length ?? 0;
+  const count = (kind: GraphNode["kind"]) => graph?.counts[kind] ?? 0;
   const centre = { x: frameSize.width / 2, y: frameSize.height / 2 };
 
   return <section className="ag" aria-label="Systems, people and experiments">
@@ -165,22 +183,19 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     <div className={`ag-body ${chosen ? "has-file" : ""}`}>
     <div className="ag-frame" ref={frame} style={{ height: frameSize.height }}
       onPointerDown={event => start(event, null)} onPointerMove={move} onPointerUp={end} onPointerCancel={() => { drag.current = null; }}>
-      <div className="ag-world" style={{ width: worldWidth, height: layout.height, transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.k})` }}>
-        {(["person", "machine", "experiment"] as const).map(kind => <span key={kind} className="ag-column" style={{ left: columns[kind] }}>
-          {kind === "person" ? "People" : kind === "machine" ? "Systems" : "Experiments"}</span>)}
-        <svg className="ag-links" width={worldWidth} height={layout.height} aria-hidden="true">
+      <div className="ag-world" style={{ width: layout.width, height: layout.height, transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.k})` }}>
+        <svg className="ag-links" width={layout.width} height={layout.height} aria-hidden="true">
           {measured && graph?.edges.map(edge => {
             const a = at(edge.from), b = at(edge.to);
-            const bend = Math.max(40, Math.abs(b.x - a.x) * 0.45) * (b.x >= a.x ? 1 : -1);
             const lit = picked != null && (edge.from === picked || edge.to === picked);
             return <path key={`${edge.from}>${edge.to}`} className={`ag-link is-${edge.kind} ${edge.label === "admin" ? "is-admin" : ""} ${lit ? "is-lit" : ""} ${picked && !lit ? "is-dim" : ""}`}
-              style={{ stroke: colors.get(edge.from) }} d={`M ${a.x} ${a.y} C ${a.x + bend} ${a.y}, ${b.x - bend} ${b.y}, ${b.x} ${b.y}`} />;
+              d={`M ${a.x} ${a.y} L ${b.x} ${b.y}`} />;
           })}
         </svg>
         {measured && graph?.nodes.map(node => {
-          const point = at(node.id), size = cardSize[node.kind];
-          return <button key={node.id} type="button" className={`ag-card is-${node.kind} ${picked === node.id ? "is-picked" : ""} ${linked && !linked.has(node.id) ? "is-dim" : ""}`}
-            style={{ left: point.x, top: point.y, width: size.width, height: size.height, ["--card" as string]: colors.get(node.id) }}
+          const point = at(node.id), radius = nodeRadius[node.kind];
+          return <button key={node.id} type="button" className={`ag-node is-${node.kind} ${picked === node.id ? "is-picked" : ""} ${linked && !linked.has(node.id) ? "is-dim" : ""}`}
+            style={{ left: point.x, top: point.y - radius }}
             aria-pressed={picked === node.id} aria-label={`${kindName[node.kind]} ${node.label}${node.detail ? `, ${node.detail}` : ""}`} title={node.label}
             onPointerDown={event => start(event, node.id)} onPointerMove={move} onPointerUp={end}
             onKeyDown={event => {
@@ -191,20 +206,20 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
               else if (event.key === "ArrowDown") { event.preventDefault(); nudge(node.id, 0, step); }
               else if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPicked(picked === node.id ? null : node.id); }
             }}>
-            <span className="ag-mark" aria-hidden="true">{node.kind === "machine" ? <Cpu size={17} /> : node.kind === "experiment" ? <FlaskConical size={15} />
+            <span className="ag-dot" style={{ width: radius * 2, height: radius * 2 }} aria-hidden="true">{node.kind === "machine" ? <Cpu size={22} /> : node.kind === "experiment" ? <FlaskConical size={15} />
               : node.label.slice(0, 1).toUpperCase()}</span>
-            <span className="ag-text"><strong>{node.kind === "person" ? node.label.split("@")[0] : node.label}</strong>{node.detail ? <small>{node.detail}</small> : null}</span>
+            <span className="ag-name">{node.kind === "person" ? node.label.split("@")[0] : node.label}</span>
           </button>;
         })}
       </div>
       <ul className="ag-key" aria-label="Key"><li><i className="is-admin" />Administrator</li><li><i />Researcher</li><li><i className="is-runs" />Running on</li><li><i className="is-owner" />Owner</li></ul>
     </div>
     {chosen ? <aside className="ag-file" aria-label={`${kindName[chosen.kind]} ${chosen.label}`}>
-        <span className="ag-file-kind"><i style={{ background: colors.get(chosen.id) }} aria-hidden="true" />{kindName[chosen.kind]}</span>
+        <span className="ag-file-kind"><i className={`is-${chosen.kind}`} aria-hidden="true" />{kindName[chosen.kind]}</span>
         <strong>{chosen.label}</strong>
         {chosen.detail ? <p>{chosen.detail}</p> : null}
         {links.length ? <ul>{links.map(link => <li key={link.id + link.relation}>
-          <span>{link.relation}</span><button type="button" onClick={() => setPicked(link.id)}><i style={{ background: colors.get(link.id) }} aria-hidden="true" />{link.name}</button>
+          <span>{link.relation}</span><button type="button" onClick={() => setPicked(link.id)}>{link.name}</button>
         </li>)}</ul> : <p>No links</p>}
     </aside> : null}
     </div>
