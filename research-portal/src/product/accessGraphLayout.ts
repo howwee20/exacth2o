@@ -34,17 +34,6 @@ function administrators(machines: readonly GraphMachineData[]) {
   return new Set(machines.flatMap(machine => (machine.team ?? []).filter(member => member.role === "admin").map(member => member.email.trim().toLowerCase())));
 }
 
-export type AccessRow = { id: string; name: string; experiments: { name: string; pots: number }[] | null; people: string[] | null };
-/** The same systems as a table: what runs on each and who else can open it. Null where it could not be read. */
-export function accessTable(machines: readonly GraphMachineData[]): AccessRow[] {
-  const admins = administrators(machines);
-  return machines.map(machine => ({
-    id: machine.id, name: machine.name,
-    experiments: machine.studies?.map(study => ({ name: study.name, pots: study.count })) ?? null,
-    people: machine.team ? [...new Set(machine.team.map(member => member.email.trim().toLowerCase()).filter(email => email && !admins.has(email)))].sort() : null,
-  }));
-}
-
 /**
  * Cards and links from what each system reported. A person is linked to a study only by the owner
  * record for that study's id: never by a name, and never because they can open the system.

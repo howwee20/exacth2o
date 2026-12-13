@@ -217,12 +217,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     // Each system is drawn on its own. Administrators can open everything, so they are not drawn.
     await expect(graph.getByRole('button', { name: /^Person walker-researcher@example.invalid, Researcher( · owns \d+)?$/ })).toBeVisible();
     await expect(graph.getByRole('button', { name: new RegExp('^Person ' + account.email.split('@')[0]) })).toHaveCount(0);
-    // Under the graph, the same thing as a table: each machine, its experiments and its people.
-    const access = graph.getByRole('table');
-    await expect(access.getByRole('columnheader')).toHaveText(['Machine', 'Experiments', 'People']);
-    await expect(access.getByRole('row', { name: /Matt Greenhouse/ })).toContainText('pan@example.invalid');
-    await expect(access).not.toContainText(account.email);
-    await expect(graph.getByRole('button', { name: /^Person pan@example.invalid, Researcher · owns 1$/ })).toBeVisible();
+    // Admin is the tiles and the graph: no tables under it.
+    await expect(page.locator('.px-admin table')).toHaveCount(0);
     await expect(graph.getByRole('status')).toContainText(/^\d+ people · 3 systems · /);
     await page.screenshot({ path: test.info().outputPath('home-graph-desktop.png') });
     const dot = graph.getByRole('button', { name: /^System Matt Greenhouse/ });

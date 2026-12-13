@@ -1,16 +1,16 @@
 import { countText } from "../countText";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { Cpu, FlaskConical, Maximize, Minus, Plus } from "lucide-react";
 import { loadTeam } from "../accountClient";
 import { loadPortalExperimentCatalog } from "../experimentClient";
 import { experimentIsCompleted } from "../experimentMeasurement";
 import { loadWalkerExperiments, loadWalkerObservationTeam } from "../walkerExperimentClient";
 import { loadStudyOwners, loadWalkerStudyOwners } from "../studyOwnersClient";
-import { accessTable, buildAccessGraph, layoutAccessGraph, nodeRadius, splitBySystem, type AccessRow, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
+import { buildAccessGraph, layoutAccessGraph, nodeRadius, splitBySystem, type GraphEdge, type GraphNode, type Point } from "./accessGraphLayout";
 import "./access-graph.css";
 
-export type GraphMachine = { id: string; name: string; walker?: boolean };
-type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; rows: AccessRow[]; gaps: string[]; ownerGaps: string[]; counts: Record<GraphNode["kind"], number> };
+export type GraphMachine = { id: string; name: string; walker?: boolean; /** The colour chosen for the machine on Home. */ color?: string | null };
+type Loaded = { nodes: GraphNode[]; edges: GraphEdge[]; gaps: string[]; ownerGaps: string[]; counts: Record<GraphNode["kind"], number> };
 type View = { k: number; x: number; y: number };
 
 // v4: a dragged circle is stored by its distance from its own system's corner, not from the corner of the whole picture.
@@ -38,7 +38,7 @@ async function loadGraph(machines: readonly GraphMachine[]): Promise<Loaded> {
   const whole = buildAccessGraph(data);
   const count = (kind: GraphNode["kind"]) => whole.nodes.filter(node => node.kind === kind).length;
   // Each system is drawn on its own; the counts are of the whole installation, each person once.
-  return { ...splitBySystem(whole), rows: accessTable(data), gaps: whole.gaps, ownerGaps: whole.ownerGaps, counts: { person: count("person"), machine: count("machine"), experiment: count("experiment") } };
+  return { ...splitBySystem(whole), gaps: whole.gaps, ownerGaps: whole.ownerGaps, counts: { person: count("person"), machine: count("machine"), experiment: count("experiment") } };
 }
 
 /** Administrator's map of the installation, one system at a time: who can open it and what is running on it. */
@@ -93,9 +93,10 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
   // The whole picture, centred, as large as fits without going past full size.
   const fitted = useMemo<View>(() => {
     // The key sits along the bottom edge, so the picture is fitted above it.
-    const room = frameSize.height - 36;
+    // The counts and zoom keys lie over the top of the card and the key over its foot.
+    const top = 36, room = frameSize.height - 36 - top;
     const k = Math.min(1, (frameSize.width - 24) / layout.width, (room - 16) / layout.height);
-    return { k, x: (frameSize.width - layout.width * k) / 2, y: Math.max(8, (room - layout.height * k) / 2) };
+    return { k, x: (frameSize.width - layout.width * k) / 2, y: top + Math.max(8, (room - layout.height * k) / 2) };
   }, [frameSize.width, frameSize.height, layout.width, layout.height]);
   const shown = view ?? fitted;
   // Zoom about a point on screen, so what is under the pointer stays under it.
@@ -158,6 +159,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
     const point = at(id), corner = origin(id), next = { ...movedNow.current, [id]: { x: point.x + dx - corner.x, y: point.y + dy - corner.y } };
     setMoved(next); save(next);
   }
+  const colors = new Map(machines.map(machine => [`m:${machine.id}`, machine.color]));
   const chosen = graph?.nodes.find(node => node.id === picked);
   const links = !chosen || !graph ? [] : graph.edges.filter(edge => edge.from === chosen.id || edge.to === chosen.id).map(edge => {
     const other = graph.nodes.find(node => node.id === (edge.from === chosen.id ? edge.to : edge.from));
@@ -177,7 +179,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
         <span aria-label="Zoom level">{Math.round(shown.k * 100)}%</span>
         <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => zoomAt(1.3, centre.x, centre.y)}><Plus size={15} aria-hidden="true" /></button>
         <button type="button" aria-label="Fit to view" title="Fit to view" onClick={() => setView(null)}><Maximize size={14} aria-hidden="true" /></button>
-        <button type="button" className="is-text" disabled={!Object.keys(moved).length} onClick={() => { setMoved({}); try { localStorage.removeItem(storageKey); } catch { /* Nothing was saved. */ } }}>Reset layout</button>
+        {Object.keys(moved).length ? <button type="button" className="is-text" onClick={() => { setMoved({}); try { localStorage.removeItem(storageKey); } catch { /* Nothing was saved. */ } }}>Reset layout</button> : null}
       </div>
     </div>
     <div className={`ag-body ${chosen ? "has-file" : ""}`}>
@@ -195,7 +197,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
         {measured && graph?.nodes.map(node => {
           const point = at(node.id), radius = nodeRadius[node.kind];
           return <button key={node.id} type="button" className={`ag-node is-${node.kind} ${picked === node.id ? "is-picked" : ""} ${linked && !linked.has(node.id) ? "is-dim" : ""}`}
-            style={{ left: point.x, top: point.y - radius }}
+            style={{ left: point.x, top: point.y - radius, ...(node.kind === "machine" && colors.get(node.id) ? { "--machine-color": colors.get(node.id) } as CSSProperties : null) }}
             aria-pressed={picked === node.id} aria-label={`${kindName[node.kind]} ${node.label}${node.detail ? `, ${node.detail}` : ""}`} title={node.label}
             onPointerDown={event => start(event, node.id)} onPointerMove={move} onPointerUp={end}
             onKeyDown={event => {
@@ -215,7 +217,7 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
       <ul className="ag-key" aria-label="Key"><li><i />Researcher</li><li><i className="is-runs" />Running on</li><li><i className="is-owner" />Owner</li></ul>
     </div>
     {chosen ? <aside className="ag-file" aria-label={`${kindName[chosen.kind]} ${chosen.label}`}>
-        <span className="ag-file-kind"><i className={`is-${chosen.kind}`} aria-hidden="true" />{kindName[chosen.kind]}</span>
+        <span className="ag-file-kind"><i className={`is-${chosen.kind}`} style={chosen.kind === "machine" && colors.get(chosen.id) ? { borderColor: colors.get(chosen.id) ?? undefined } : undefined} aria-hidden="true" />{kindName[chosen.kind]}</span>
         <strong>{chosen.label}</strong>
         {chosen.detail ? <p>{chosen.detail}</p> : null}
         {links.length ? <ul>{links.map(link => <li key={link.id + link.relation}>
@@ -223,13 +225,5 @@ export function AccessGraph({ machines }: { machines: readonly GraphMachine[] })
         </li>)}</ul> : <p>No links</p>}
     </aside> : null}
     </div>
-    {graph ? <div className="px-table-wrap px-quiet-table"><table className="px-table">
-      <thead><tr><th>Machine</th><th>Experiments</th><th>People</th></tr></thead>
-      <tbody>{graph.rows.map(row => <tr key={row.id}>
-        <td>{row.name}</td>
-        <td>{!row.experiments ? "Not loaded" : row.experiments.length ? row.experiments.map((study, index) => <div key={index}>{study.name} <small>{countText(study.pots, "pot")}</small></div>) : "None"}</td>
-        <td>{!row.people ? "Not loaded" : row.people.length ? row.people.map(email => <div key={email}>{email}</div>) : "None"}</td>
-      </tr>)}</tbody>
-    </table></div> : null}
   </section>;
 }

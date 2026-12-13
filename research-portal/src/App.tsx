@@ -66,8 +66,7 @@ import { type InstallationState } from "./product/QuietSpineHome";
 import { SavedTraceViews } from "./product/SavedTraceViews";
 import { type SplitGraphPanel,SplitTraceGraphs } from "./product/SplitTraceGraphs";
 import { IdentifiedMachineTile, MachineHome, MachineTile, ProjectMachineTile } from "./product/MachineHome";
-import { FleetStatus } from "./product/FleetStatus";
-import { useMachineIdentities } from "./machineIdentityStore";
+import { machineIdentity, useMachineIdentities } from "./machineIdentityStore";
 import { DemoHome } from "./product/DemoHome";
 import { toggleTraceSelection } from "./product/traceSelection";
 import { useNoteOutbox } from "./product/useNoteOutbox";
@@ -1453,9 +1452,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       <div className="px-admin">
         {adminRows}
         <FeatureBoundary name="Access graph" fallback={<FeatureLoading name="Access graph" />}>
-          <AccessGraph machines={[...homeProjects.filter(p=>p.id!==gasMixerProjectId || chamberAllowed), ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true }] : [])]} />
+          <AccessGraph machines={[...homeProjects.filter(p=>p.id!==gasMixerProjectId || chamberAllowed).map(p=>({ id: p.id, name: p.name, color: machineIdentity(p.id)?.color })),
+            ...(walkerAllowed && !walkerShared ? [{ id: "walker", name: "Walker Pi", walker: true, color: machineIdentity(walkerProjectId)?.color }] : [])]} />
         </FeatureBoundary>
-        <FleetStatus />
       </div>
     </MachineHome>);
   }

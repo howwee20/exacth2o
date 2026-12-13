@@ -199,7 +199,7 @@
   .px-export-dialog > .px-notice { margin-inline: 16px; }
 }
 
-/* A plain table on a white card: Home's machines, experiments and people, and the versions under Admin. */
+/* A plain table on a white card, as on Sales & support. */
 .px-quiet-table { overflow-x: auto; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
 .px-quiet-table .px-table { font-size: 14px; }
 .px-quiet-table .px-table th { padding: 10px 16px; border-bottom-color: #ececef; background: none; color: var(--px-muted); font: 500 12.5px var(--px-sans); text-align: left; }
@@ -209,7 +209,7 @@
 .px-quiet-table small { margin-left: 6px; color: var(--px-muted); font-size: 12.5px; }
 
 
-/* Admin on Home: links as rows on one card, then the access graph and the tables. */
+/* Admin on Home: two tiles of counts, then the access graph. */
 .px-admin { display: grid; gap: 14px; min-width: 0; }
 .px-admin-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 14px; }
 .px-admin-tile, .px-admin .is-website-analytics { display: grid; align-content: start; gap: 14px; min-height: 0; margin: 0; padding: 16px; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; box-shadow: none; color: var(--px-text); font: inherit; text-align: left; }
@@ -232,7 +232,6 @@
 .px-admin .website-analytics-actions { justify-content: flex-start; gap: 18px; margin: -4px 0 0; padding: 0; border: 0; }
 .px-admin .website-analytics-actions button { padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 12.5px var(--px-sans); cursor: pointer; }
 .px-admin .website-analytics-actions button:hover { color: var(--px-text); }
-.px-admin .px-section-label { margin: 4px 0 8px; color: var(--px-muted); font: 500 12.5px var(--px-sans); }
 
 /* An admin screen opened from there: a title, one line of counts, then plain tables. */
 .px-admin-page { display: grid; gap: 14px; align-content: start; }

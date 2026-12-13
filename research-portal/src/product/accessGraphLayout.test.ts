@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { accessTable, buildAccessGraph, labelWidth, layoutAccessGraph, nodeRadius, splitBySystem, type GraphMachineData, type GraphNode } from "./accessGraphLayout";
+import { buildAccessGraph, labelWidth, layoutAccessGraph, nodeRadius, splitBySystem, type GraphMachineData, type GraphNode } from "./accessGraphLayout";
 
 const rhee: GraphMachineData = {
   id: "rhee", name: "Rhee Lab",
@@ -59,14 +59,6 @@ describe("access graph person-to-study links", () => {
     expect(graph.gaps).toEqual([]);
     expect(ownerLinks(graph)).toHaveLength(2);
     expect(graph.nodes.filter(node => node.kind === "experiment")).toHaveLength(5);
-  });
-
-  it("lists each system with its experiments and the people who are not administrators", () => {
-    expect(accessTable([rhee, { ...walker, team: null }])).toEqual([
-      { id: "rhee", name: "Rhee Lab", people: ["pan@example.invalid"],
-        experiments: [{ name: "Pan drought", pots: 12 }, { name: "Calibration Test", pots: 1 }, { name: "pan", pots: 4 }] },
-      { id: "walker", name: "Walker Pi", people: null, experiments: [{ name: "Hardaway_Switchgrass", pots: 6 }, { name: "Test", pots: 96 }] },
-    ]);
   });
 
   it("describes people and studies in short labels", () => {
