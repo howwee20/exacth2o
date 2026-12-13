@@ -47,10 +47,10 @@ import { type DataMode,rollingExperimentHistoryMs,visibleExperimentPairings } fr
 import { errorMessage,freshControllerState,runtimeStateIsFresh } from "./portalFormat";
 import { countText } from "./countText";
 import { orderedPairings,plantGroupForPairing,treatmentForPairing } from "./portalPresentation";
-import { navigatePortal,portalRouteHref,type PortalRoute,settingsSectionFromSearch,usePortalQueryValue,usePortalRoute } from "./portalRoute";
+import { navigatePortal,portalRouteHref,type PortalRoute,usePortalQueryValue,usePortalRoute } from "./portalRoute";
 import { portalSystemName, type PortalProjectSummary } from "./portalProjectContext";
 import { initialSalesSupportData } from "./portalState";
-import { type ChartSeries,type DeviceConfigState,type DeviceHealthSnapshot,type DeviceRuntimeState,type ExperimentGraphMode,type HealthSelectedDetail,type LoadState,type PortalAccess,type PortalView,type PotPreset,type RefreshOptions,type SettingsSection,type TimeWindow } from "./portalTypes";
+import { type ChartSeries,type DeviceConfigState,type DeviceHealthSnapshot,type DeviceRuntimeState,type ExperimentGraphMode,type HealthSelectedDetail,type LoadState,type PortalAccess,type PortalView,type PotPreset,type RefreshOptions,type TimeWindow } from "./portalTypes";
 import { resolvePot } from "./potIdentity";
 import { DirectExperiment } from './product/DirectExperiment';
 import { ExperimentNotFound,ExperimentPage } from "./product/ExperimentPage";
@@ -91,8 +91,6 @@ import { clearWalkerTraceCache } from "./walkerTraceCache";
 
 // Features loaded on first use: the sign-in page and home stay small, and admin-only views never
 // reach researchers' browsers unless opened.
-const loadSettingsPanel = () => import("./settings/PortalSettingsPanel").then((module) => ({ default: module.PortalSettingsPanel }));
-const PortalSettingsPanel = lazyFeature(loadSettingsPanel);
 const AutocalibratePage = lazyFeature(() => import("./autocalibrate/AutocalibratePage").then((module) => ({ default: module.AutocalibratePage })));
 const ArchiveExperimentDialog = lazyFeature(() => import("./product/ArchiveExperimentDialog").then((module) => ({ default: module.ArchiveExperimentDialog })));
 const WateringReviewDialog = lazyFeature(() => import("./product/WateringReviewDialog").then((module) => ({ default: module.WateringReviewDialog })));
@@ -111,9 +109,6 @@ const ExperimentExport = lazyFeature(() => import("./product/ExperimentExport").
 const AccountPage = lazyFeature(() => import("./product/AccountPage").then((module) => ({ default: module.AccountPage })));
 const RecordView = lazyFeature(() => import("./product/RecordView").then((module) => ({ default: module.RecordView })));
 const ManualWaterPanel = lazyFeature(() => import("./product/ManualWaterPanel").then((module) => ({ default: module.ManualWaterPanel })));
-const prefetchSettings = () => {
-  void loadSettingsPanel().catch(() => undefined);
-};
 
 const clockTickMs = 30_000;
 /** Returning to the tab reconciles at most this often. */
@@ -161,12 +156,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const [potsPanelChoice, setPotsPanelOpen] = useState<boolean | null>(null);
   const [graphsByGroup, setGraphsByGroup] = useState(() => { try { return localStorage.getItem("exacth2o.graphsByGroup") === "1"; } catch { return false; } });
   const { graphExpanded, setGraphExpanded, dashboardMainRef, toggleExpandedGraph } = useExpandedGraph();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  // The settings panel loads on first open and then stays mounted so its form state survives closing.
-  const [settingsMounted, setSettingsMounted] = useState(false);
-  if (settingsOpen && !settingsMounted) setSettingsMounted(true);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("overview");
-  const [autopairReturn, setAutopairReturn] = useState<{ route: PortalRoute; section: SettingsSection } | null>(null);
   const [data, setData] = useState<LoadState>(initialLoadState);
   const [portalAccess, setPortalAccess] = useState<PortalAccess>(null);
   const [accessLoading, setAccessLoading] = useState(true);
@@ -236,22 +225,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   useEffect(() => {
     valveEventsRef.current = valveEvents;
   }, [valveEvents]);
-
-  const closeSettings = useCallback(() => {
-    setSettingsOpen(false);
-    // Installation tools open over a transient controller route. Back returns
-    // straight to Experiments; experiment settings keep their original graph.
-    if (route.view === "controller") navigatePortal({ view: "home" }, { replace: true });
-  }, [route.view]);
-
-  useEffect(() => {
-    if (!settingsOpen) return undefined;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") closeSettings();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [closeSettings, settingsOpen]);
 
   // A saved link to an archived experiment opens its record. Archived experiments are not in the catalog, so the
   // one in the address is read on its own and joins the list only while it is the one being looked at.
@@ -412,9 +385,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     }, clockNowMs).status === "offline"
     : false;
 
-  const visiblePotCount = series.filter(
-    (item) => visibleNames.has(item.name) && item.rawPointCount > 0,
-  ).length;
   const isAdmin = portalAccess?.role === "admin";
   const chamberAllowed = portalAccess?.gasMixerAllowed === true && portalAccess.email?.trim().toLowerCase() === "alamriek@msu.edu";
   const canUseSalesSupport = !accessLoading && hasSalesSupportAccess(portalAccess?.role, portalAccess?.salesSupportAllowed);
@@ -452,32 +422,17 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     if (activeProjectId && activeDeviceId) autocalRunStore.stopUnlessFor(activeProjectId, activeDeviceId);
   }, [activeProjectId, activeDeviceId]);
 
-  // Settings links open the requested section. Old Autocalibrate links now resolve
-  // to the dedicated page and retain a reloadable URL.
+  // Settings is retired. A saved Settings link opens the page it was on; an old Autocalibrate
+  // settings link still resolves to the Autopair page.
   useEffect(() => {
-    if (!sessionReady) return;
-    const requested = settingsSectionFromSearch(window.location.search);
-    if (route.view === "autocalibrate") {
-      setSettingsOpen(false);
-      if (requested) navigatePortal({view: "autocalibrate"}, {replace: true});
-      return;
-    }
-    if (!canUseExperimentSettings) return;
-    if (!requested) return;
-    if (route.view !== "experiment" && route.view !== "controller") {
-      navigatePortal({ view: "controller" }, { replace: true, extra: { settings: requested } });
-      return;
-    }
-    setSettingsSection(requested);
-    prefetchSettings();
-    setSettingsOpen(true);
+    if (!sessionReady || !new URLSearchParams(window.location.search).has("settings")) return;
     navigatePortal(route, { replace: true, extra: { settings: null } });
-  }, [sessionReady, canUseExperimentSettings, route]);
+  }, [sessionReady, route]);
 
   useEffect(() => {
-    if (!sessionReady || !canReadProjectData || route.view !== "controller" || !defaultSystemExperiment || settingsOpen || settingsSectionFromSearch(window.location.search)) return;
+    if (!sessionReady || !canReadProjectData || route.view !== "controller" || !defaultSystemExperiment) return;
     navigatePortal({ view: "experiment", experiment: defaultSystemExperiment.id, tab: "pots", pot: null }, { replace: true });
-  }, [sessionReady, canReadProjectData, route.view, defaultSystemExperiment, settingsOpen]);
+  }, [sessionReady, canReadProjectData, route.view, defaultSystemExperiment]);
 
   useEffect(() => {
     if (!benchDataNeeded || benchData?.scope === benchScope) return undefined;
@@ -512,7 +467,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   }
 
   const openExperiment = useCallback((experimentId: ExperimentId) => {
-    setSettingsOpen(false);
     navigatePortal({ view: "experiment", experiment: experimentId, tab: "pots", pot: null });
   }, []);
 
@@ -595,8 +549,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const { runPortalRefresh, runPortalRefreshRef, refresh } = usePortalReadings({ activeProjectId, activeDeviceId, scopeKeyRef, loadTokenRef, setError, setLoading, dataRef, selectedMode, recoverPortalSession, setConfigState, setData, setLastSuccessfulCheckAt, setRefreshFailedAt, expirePortalSession, realtimeRefreshInFlightRef, refreshInFlightRef, pendingRefreshRef, sessionReady, canReadProjectData, watchdogRefreshCountRef });
 
   runPortalRefreshRef.current = runPortalRefresh;
-  const { exportingCsv, csvDownload, setCsvDownload, csvError, setCsvError, prepareCsvDownload, downloadPairingsCsv } = usePortalCsv({ route, experimentReadings, data, pairingByName, selectedExperiment, sortedPairings });
-  const { controlBusy, setControlBusy, controlNotice, setControlNotice, trackedCommand, setTrackedCommand, controlError, setControlError, queueSettingsPlan, queueControlCommand } = useControllerCommands({ canUseExperimentSettings, activeProjectId, activeDeviceId, isAdmin, prepareCsvDownload, downloadPairingsCsv, configState, runtimeState, sessionReady, loadExperimentCatalog });
+  const { setCsvDownload, setCsvError, prepareCsvDownload, downloadPairingsCsv } = usePortalCsv({ route, experimentReadings, data, pairingByName, selectedExperiment, sortedPairings });
+  const { controlBusy, setControlBusy, controlNotice, setControlNotice, trackedCommand, setTrackedCommand, controlError, setControlError, queueSettingsPlan } = useControllerCommands({ canUseExperimentSettings, activeProjectId, activeDeviceId, isAdmin, prepareCsvDownload, downloadPairingsCsv, configState, runtimeState, sessionReady, loadExperimentCatalog });
   // Walker's own experiment page reads the controller's record from here, the same one every other machine's page uses.
   const walkerControllerPairings = useMemo(() => visibleExperimentPairings(data.pairings), [data.pairings]);
   const walkerController = useMemo(() => activeProjectId === walkerProjectId ? {
@@ -606,9 +560,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
 
   const resetPortalSessionUi = useCallback(() => {
-    setSettingsOpen(false);
     setExportOpen(false);
-    setSettingsSection("overview");
     setControlBusy(false);
     setControlNotice(null);
     setControlError(null);
@@ -808,8 +760,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   useEffect(() => {
     if (!sessionReady) {
       setPortalAccess(null);
-      setSettingsOpen(false);
-      setSettingsSection("overview");
       setExperimentBuilderOpen(false);
       setEditingExperiment(null);
       setHealthSnapshot(null);
@@ -1168,12 +1118,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const manualWaterPanel = manualWaterAvailable && manualWaterOpen && !walkerPage
     ? <FeatureBoundary name="Manual water" fallback={null}><ManualWaterPanel open onClose={() => setManualWaterOpen(false)} projectId={activeProjectId} deviceId={activeDeviceId} controllerName={machineName} initial={manualWaterTarget} blocked={watering.blocked} /></FeatureBoundary>
     : null;
-  const openAutocalibrate = () => {
-    // Autopair is its own page. Remember the Settings section it was opened from so it can go back there.
-    setAutopairReturn(route.view === "experiment" || route.view === "controller" ? { route, section: settingsSection } : null);
-    setSettingsOpen(false);
-    navigatePortal({ view: "autocalibrate" });
-  };
+  const openAutocalibrate = () => navigatePortal({ view: "autocalibrate" });
   const productHeader = (
     <ProductHeader
         demo={isDemo}
@@ -1182,37 +1127,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       onSignOut={() => void signOut()}
     />
   );
-
-  const settingsPanel = canUseExperimentSettings && settingsMounted && (route.view === "experiment" || route.view === "controller") ? (
-    <FeatureBoundary name="Settings" hidden={!settingsOpen} resetKey={settingsOpen} fallback={settingsOpen ? <FeatureLoading name="Settings" /> : null}><PortalSettingsPanel
-      key={`${route.view}:${selectedExperiment.id}`}
-      open={settingsOpen}
-      scope={route.view === "controller" ? "installation" : "experiment"}
-      projectId={activeProjectId}
-      portalRole={portalAccess.role}
-      experiment={selectedExperiment}
-      activeSection={settingsSection}
-      data={data}
-      runtimeState={runtimeState}
-      configState={configState}
-      pairings={route.view === "controller" ? visiblePairings : sortedPairings}
-      visiblePotCount={visiblePotCount}
-      csvDownload={csvDownload}
-      csvError={csvError}
-      exportingCsv={exportingCsv}
-      controlBusy={controlBusy}
-      controlNotice={controlNotice}
-      commandProgress={trackedCommand ? trackedCommandProgress(trackedCommand, !controllerOffline) : null}
-      controlError={controlError}
-      operatorEmail={portalAccess.email ?? null}
-      onClose={closeSettings}
-      onSectionChange={(section) => section === "autocalibrate" ? openAutocalibrate() : setSettingsSection(section)}
-      onPrepareCsvDownload={prepareCsvDownload}
-      onDownloadPairingsCsv={downloadPairingsCsv}
-      onQueueCommand={queueControlCommand}
-      onSignOut={signOut}
-    /></FeatureBoundary>
-  ) : null;
 
   // Find pot searches the machine on screen. On Walker Pi that is Walker's own sensors, never this project's pots or valves.
   const findPotDialog = walkerPage ? (
@@ -1252,7 +1166,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         projectId={activeProjectId} experimentId={wateringChange.experiment.databaseId} action={wateringChange.action} settings={wateringChange.settings}
         onClose={() => setWateringChange(null)} onApplied={loadExperimentCatalog}
       /></FeatureBoundary> : null}
-      {settingsPanel}
       {exportOpen && routeExperiment ? <FeatureBoundary name="Experiment export"><ExperimentExport
         experiment={routeExperiment} pairings={sortedPairings} readings={experimentReadings}
         projectId={activeProjectId} deviceId={activeDeviceId}
@@ -1297,7 +1210,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       onQueueSettingsPlan={queueSettingsPlan}
       error={controlError}
       notice={controlNotice}
-      onBackToSettings={autopairReturn ? () => navigatePortal(autopairReturn.route, { extra: { settings: autopairReturn.section } }) : undefined}
     /></FeatureBoundary>);
   }
 
@@ -1460,7 +1372,6 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
           {/* A completed experiment is a record. It can be copied, not changed. */}
           {experimentIsCompleted(routeExperiment, clockNowMs) ? null : <>
           <button onClick={() => { setEditingExperiment(routeExperiment);setDuplicateExperiment(null);setExperimentBuilderOpen(true); }}>Edit</button>
-          <button onClick={() => navigatePortal({ view: "experiment", experiment: routeExperiment.id, tab: "pots", pot: null }, { extra: { settings: "overview" } })}>Settings</button>
           {canUseExperimentSettings && routeExperiment.databaseId && studyState(routeExperiment, { nowMs: clockNowMs }).watering === "on"
             ? <button onClick={() => setWateringChange({ experiment: routeExperiment, action: "start_watering", settings: true })}>Watering settings</button> : null}
           </>}

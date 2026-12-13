@@ -523,13 +523,13 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('link', { name: /Home/ }).click();
     await expect(page.getByRole('group', { name: 'Four-pot testbed', exact: true })).toContainText('Testbed calibration trial');
     await expect(rhee).toContainText('Huiqiao Pan experiment');
-    // Reopen the worksheet saved during setup, through the experiment settings route.
+    // Settings is retired: an old Settings link opens the experiment, and the menu has no Settings.
     await page.goto('/portal?experiment=new-study&settings=calibrations&project='+testbedProject);
-    const soil = page.getByRole('region', {name:'Experiment soil calibration'});
-    await expect(soil.locator('.px-soil-row').filter({ hasText: /^Soil curve/ })).toHaveText('Soil curveSimulated peat');
-    await soil.getByText('View worksheet', {exact:true}).click();
-    await expect(soil.getByRole('columnheader',{name:'Reference VWC'})).toBeVisible();
-    await expect(page.getByRole('heading',{name:'Reference studies',exact:true})).toBeVisible();
+    await expect(page).toHaveURL(url => !url.searchParams.has('settings') && url.searchParams.get('experiment') === 'new-study');
+    await expect(page.getByRole('heading',{name:'Reference studies',exact:true})).toHaveCount(0);
+    await page.locator('.px-more-actions > summary').click();
+    const moreMenu = page.locator('.px-more-actions .px-menu-panel');
+    await expect(moreMenu.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
     expect(calibrationWrites).toEqual([]);
     await page.goto('/portal?view=account&project='+testbedProject);
     // The phone panel stays shut until it is asked for.

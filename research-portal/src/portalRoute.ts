@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import type { SettingsSection } from "./portalTypes";
 
 /**
  * Portal routes live in the query string under /portal. portal.html canonicalises every path to
@@ -12,7 +11,7 @@ import type { SettingsSection } from "./portalTypes";
  *   /portal?experiment=<slug>[&tab=overview|record][&pot=<pot>] Individual traces by default
  *   /portal?pot=<pairing name | research pot id>
  *   /portal?view=health|support|walker|chamber|analytics
- *   /portal?view=controller[&settings=<section>]  Installation (and its Settings section)
+ *   /portal?view=controller                       Opens the machine's current experiment
  *   /portal?view=autocalibrate                    Autocalibrate
  *
  * `project` is carried on every link so a copied URL resolves to the same project.
@@ -43,22 +42,12 @@ const clean = (value: string | null) => {
   return trimmed ? trimmed : null;
 };
 
-const linkableSettings = new Set<SettingsSection>(["overview", "water", "pairings", "autocalibrate", "calibrations", "groups", "exports", "hardware"]);
-
-/**
- * The Settings section a link asks to open: `settings=<section>` on an experiment or
- * the installation. Legacy Autocalibrate settings links redirect to its dedicated page.
- */
-export function settingsSectionFromSearch(search: string): SettingsSection | null {
-  const value = clean(new URLSearchParams(search).get("settings"));
-  return value && linkableSettings.has(value as SettingsSection) ? (value as SettingsSection) : null;
-}
-
 export function parsePortalRoute(search: string): PortalRoute {
   const params = new URLSearchParams(search);
   const view = clean(params.get("view"));
   const experiment = clean(params.get("experiment"));
   const pot = clean(params.get("pot"));
+  // Settings is retired; its old Autocalibrate link still opens the Autopair page.
   if (params.get("settings") === "autocalibrate") return { view: "autocalibrate" };
   if (view && toolViews.has(view as ToolView)) return { view: view as ToolView };
   if (view === "trends") return { view: "trends" };

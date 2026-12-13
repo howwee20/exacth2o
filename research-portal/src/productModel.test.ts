@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultGrouping, experimentFactors, potGroups, potRangeText } from "./experimentFactors";
 import type { PortalExperiment, PortalExperimentAssignment } from "./experimentRegistry";
 import { homeExceptions, primaryExperimentException } from "./homeExceptions";
-import { parsePortalRoute, portalRouteSearch, settingsSectionFromSearch } from "./portalRoute";
+import { parsePortalRoute, portalRouteSearch } from "./portalRoute";
 import type { PairingRow, SensorReading } from "./types";
 import { availableMeasures, groupWaterline, median, potTraces, waterlineSegments } from "./waterline";
 
@@ -252,11 +252,6 @@ describe("portal routes", () => {
     expect(parsePortalRoute("?view=controller&settings=autocalibrate")).toEqual({ view: "autocalibrate" });
     expect(parsePortalRoute("?experiment=x&settings=autocalibrate")).toEqual({ view: "autocalibrate" });
     expect(portalRouteSearch(parsePortalRoute("?view=controller&settings=autocalibrate&project=p1"), "?project=p1")).toBe("?view=autocalibrate&project=p1");
-    expect(settingsSectionFromSearch("?view=controller&settings=autocalibrate")).toBe("autocalibrate");
-    expect(settingsSectionFromSearch("?experiment=x&settings=pairings&project=p1")).toBe("pairings");
-    expect(settingsSectionFromSearch("?settings=assistant")).toBeNull();
-    expect(settingsSectionFromSearch("?settings=")).toBeNull();
-    expect(settingsSectionFromSearch("?view=controller")).toBeNull();
     // The link keeps the project and the section; consuming it drops only the section.
     expect(portalRouteSearch({ view: "controller" }, "?project=p1", { settings: "autocalibrate" })).toBe("?view=controller&project=p1&settings=autocalibrate");
     expect(portalRouteSearch({ view: "controller" }, "?view=controller&project=p1&settings=autocalibrate", { settings: null })).toBe("?view=controller&project=p1");

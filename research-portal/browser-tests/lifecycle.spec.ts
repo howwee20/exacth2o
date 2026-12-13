@@ -290,7 +290,7 @@ test('watering starts, stops, starts again, resumes from an earlier pause and st
 
   // More, in order: History, the experiment's own rows, Copy link, then the lifecycle rows under one rule.
   await more(page).click();
-  await expect(rows(page)).toHaveText(['History', 'Edit', 'Settings', 'Watering settings', 'Duplicate', 'Copy link', 'Pause recording', 'Stop', 'Complete']);
+  await expect(rows(page)).toHaveText(['History', 'Edit', 'Watering settings', 'Duplicate', 'Copy link', 'Pause recording', 'Stop', 'Complete']);
   await expect(page.locator('.px-more-actions .px-menu-panel > hr')).toHaveCount(1);
   await expect(lifecycle(page)).toHaveText(['Pause recording', 'Stop', 'Complete']);
   await more(page).click();
