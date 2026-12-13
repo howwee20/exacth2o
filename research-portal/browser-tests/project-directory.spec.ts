@@ -1,5 +1,16 @@
 import { rheeShownMachine } from './rhee-machine';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
+
+// Firefox caps a single wheel gesture at roughly one viewport. Keep scrolling
+// with the pointer in the form until the action is reachable.
+async function scrollToAction(page: Page, action: Locator) {
+  const { width, height } = page.viewportSize()!;
+  await page.mouse.move(Math.floor(width / 2), Math.floor(height / 2));
+  await expect(async () => {
+    await page.mouse.wheel(0, height);
+    await expect(action).toBeInViewport({ ratio: 0.95, timeout: 500 });
+  }).toPass({ intervals: [100], timeout: 6000 });
+}
 
 const mainProject = '22222222-2222-4222-8222-222222222222';
 const mainDevice = '3100e37ee3205651fe3dd86dafd4dc0c';
@@ -349,9 +360,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
     const save = page.getByRole('button', { name: 'Save changes', exact: true });
     await expect(save).not.toBeInViewport();
-    await page.mouse.move(670, 350);
-    await page.mouse.wheel(0, 2400);
-    await expect(save).toBeInViewport({ ratio: 0.95 });
+    await scrollToAction(page, save);
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page.locator('body')).not.toHaveCSS('overflow-y', 'hidden');
     await page.setViewportSize({ width: 1440, height: 1000 });
@@ -451,9 +460,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.getByRole('button', { name: 'Calibration', exact: true }).click();
     const worksheet = page.getByRole('region', {name:'Soil calibration worksheet'});
     await expect(worksheet).toBeVisible();
-    await page.mouse.move(180, 425);
-    await page.mouse.wheel(0, 4000);
-    await expect(page.getByRole('button', { name: 'Create experiment', exact: true })).toBeInViewport({ ratio: 0.95 });
+    await scrollToAction(page, page.getByRole('button', { name: 'Create experiment', exact: true }));
     const alerts = page.getByRole('region',{name:'Moisture alerts'});
     await alerts.getByLabel('Moisture alerts').check();
     await alerts.getByLabel('Min VWC (%)').fill('22');
