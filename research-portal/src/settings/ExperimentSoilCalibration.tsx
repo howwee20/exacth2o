@@ -1,5 +1,6 @@
-import { fixed, plural } from "../countText";
-import { useEffect, useMemo, useState } from "react";
+import { fixed } from "../countText";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { formatMeasurementTime } from "../measurementFreshness";
 import { controllerLibrary, equation, isWorksheet, sameCurve, sampleMean } from "../benchCalibration/model";
 import type { Worksheet } from "../benchCalibration/model";
 import type { PortalExperiment } from "../experimentRegistry";
@@ -42,33 +43,43 @@ export function ExperimentSoilCalibration({ experiment, projectId, deviceId, con
   const names = new Set(experiment.pairingNames);
   const curves = soilCurveUse(setup, assignments, pairings, names);
   const current = library?.key === scope ? library : null;
+  const row = (label: string, value: ReactNode) => <div className="px-soil-row"><span>{label}</span><strong>{value}</strong></div>;
+  const reported = config ? formatMeasurementTime(config.observed_at) : null;
   return <section className="settings-card px-soil-summary" aria-label="Experiment soil calibration">
-    {setup && <p>Curve selected in setup: <strong>{setup}</strong></p>}
-    {config && <p className="settings-muted">Controller report {new Date(config.observed_at).toLocaleString()}</p>}
-    {!curves.size && <p className="settings-muted">No named calibration</p>}
+    {!curves.size && <p className="settings-muted">No curve</p>}
     {[...curves].map(([name, counts]) => {
       const saved = current?.curves.find(curve => curve.name === name);
       const coefficients = installed.get(name);
       const conflicting = saved && coefficients && !sameCurve(saved.coefficients, coefficients);
+      const total = names.size;
+      const of = (count: number) => `${count} of ${total}`;
+      const list = (pots: readonly number[]) => pots.filter(pot => pot != null).join(", ") || (pots.length ? String(pots.length) : "None");
+      // One line when the plan and the controller both hold every pot; otherwise each says how many it holds.
+      const agreed = counts.planned.length === total && counts.reported.length === total;
       return <div className="px-soil-curve" key={name}>
-        <strong>{name}</strong>
-        <p>Plan revision {experiment.currentVersion ?? "unknown"}: {counts.planned.length}/{names.size} {plural(names.size, "pot")} · Controller report: {counts.reported.length}/{names.size} {plural(names.size, "pot")}</p>
-        <details><summary>Pot assignments and equation</summary>
-          <p>Plan pots: {counts.planned.join(", ") || "None recorded"}</p>
-          {counts.snapshot.length > 0 && <p>On the controller when revision {experiment.currentVersion ?? "unknown"} was saved: {counts.snapshot.join(", ")}</p>}
-          <p>Controller pots: {counts.reported.join(", ") || "None reported"}</p>
-          <p>{coefficients ? "Controller curve: " + equation(coefficients) : "Controller equation unavailable."}</p>
+        <div className="px-soil-rows">
+          {row("Soil curve", name)}
+          {agreed ? row("Pots", total) : <>{row("Plan", of(counts.planned.length))}{row("Controller", of(counts.reported.length))}</>}
+          {reported ? row("Reported", reported) : null}
+          {row("Worksheet", saved ? `${saved.worksheet.mode} fit` : !current ? "Loading…" : "None")}
+        </div>
+        {conflicting && <p role="status">Worksheet and controller equations differ</p>}
+        <details><summary>Details</summary>
+          <div className="px-soil-rows">
+            {row("Plan pots", list(counts.planned))}
+            {counts.snapshot.length > 0 && row(`At revision ${experiment.currentVersion ?? "unknown"}`, list(counts.snapshot))}
+            {row("Controller pots", list(counts.reported))}
+            {row("Equation", coefficients ? equation(coefficients) : "Not reported")}
+          </div>
         </details>
-        {saved && <details><summary>View soil worksheet</summary>
-          <p>{equation(saved.coefficients)} · {saved.worksheet.mode} fit</p>
-          {conflicting && <p role="status">The saved worksheet and controller equations differ.</p>}
+        {saved && <details><summary>View worksheet</summary>
+          <p>{equation(saved.coefficients)}</p>
           <table><thead><tr><th>Reference VWC</th>{saved.worksheet.probes.map(key => <th key={key}>{key}</th>)}<th>Mean raw signal</th></tr></thead>
             <tbody>{saved.worksheet.rows.map(row => <tr key={row.id}><td>{row.vwc || "—"}%</td>{saved.worksheet.probes.map(key => <td key={key}>{row.cells[key]?.value || "—"}</td>)}<td>{((mean) => mean == null ? "—" : fixed(mean, 2))(sampleMean(row, saved.worksheet.probes))}</td></tr>)}</tbody>
           </table>
         </details>}
-        {!saved && current && !current.error && <p className="settings-muted">No bench worksheet</p>}
       </div>;
     })}
-    {!deviceId ? <p>Waiting for system identity to load the worksheet library.</p> : !current ? <p>Loading worksheets…</p> : current.error && <p role="status">{current.error}</p>}
+    {current?.error && <p role="status">{current.error}</p>}
   </section>;
 }

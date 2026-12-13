@@ -426,3 +426,12 @@
 .px-soil-curve details { margin: .6rem 0; overflow-x: auto; }
 .px-soil-curve summary { cursor: pointer; font-weight: 600; }
 .px-soil-curve th, .px-soil-curve td { padding: .35rem .6rem; text-align: left; }
+/* Quiet: the curve's name, then one hairline row for each fact, the same on the edit screen and in Settings. */
+.px-soil-rows { display: grid; }
+.px-soil-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 38px; padding: 6px 0; border-top: 1px solid #f1f1f3; color: var(--px-muted); font-size: 13.5px; }
+.px-soil-rows > .px-soil-row:first-child { border-top: 0; }
+.px-soil-row strong { margin-left: auto; color: var(--px-text); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.px-soil-summary .px-soil-curve details { margin: 2px 0 0; border-top: 1px solid #f1f1f3; }
+.px-soil-summary .px-soil-curve summary { padding: 9px 0; color: var(--px-muted); font-size: 13px; font-weight: 400; }
+.px-soil-summary .px-soil-curve:first-of-type { border-top: 0; padding-top: 0; }
+.px-soil-summary .px-soil-curve:last-of-type { padding-bottom: 0; }

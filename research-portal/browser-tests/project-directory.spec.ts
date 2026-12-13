@@ -337,10 +337,12 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await page.locator('.px-more-actions .px-menu-panel').getByRole('button', { name: 'Edit', exact: true }).click();
     const curveInUse = page.getByRole('region', { name: 'Experiment soil calibration' });
     await expect(curveInUse.getByText(legacyCurve, { exact: true })).toBeVisible();
-    await expect(curveInUse).toContainText('Plan revision 9: 1/1 pot · Controller report: 1/1 pot');
-    await curveInUse.getByText('Pot assignments and equation').click();
+    // One short row for each fact: the plan and the controller both hold the one pot, and there is no worksheet.
+    await expect(curveInUse.locator('.px-soil-row').filter({ hasText: /^Pots/ })).toHaveText('Pots1');
+    await expect(curveInUse.locator('.px-soil-row').filter({ hasText: /^Worksheet/ })).toHaveText('WorksheetNone');
+    await expect(curveInUse).not.toContainText(/Plan revision|Controller report|No bench worksheet/);
+    await curveInUse.getByText('Details', { exact: true }).click();
     await expect(curveInUse).toContainText('VWC = 100.68 − 0.1289x + 0.00004x²');
-    await expect(curveInUse).toContainText('No bench worksheet');
     await expect(page.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     expect(assignmentCommands).toEqual([]);
@@ -504,8 +506,8 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     // Reopen the worksheet saved during setup, through the experiment settings route.
     await page.goto('/portal?experiment=new-study&settings=calibrations&project='+testbedProject);
     const soil = page.getByRole('region', {name:'Experiment soil calibration'});
-    await expect(soil).toContainText('Curve selected in setup: Simulated peat');
-    await soil.getByText('View soil worksheet', {exact:true}).click();
+    await expect(soil.locator('.px-soil-row').filter({ hasText: /^Soil curve/ })).toHaveText('Soil curveSimulated peat');
+    await soil.getByText('View worksheet', {exact:true}).click();
     await expect(soil.getByRole('columnheader',{name:'Reference VWC'})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Reference studies',exact:true})).toBeVisible();
     expect(calibrationWrites).toEqual([]);
