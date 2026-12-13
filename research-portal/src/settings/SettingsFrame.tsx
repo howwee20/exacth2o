@@ -1,6 +1,6 @@
 import { ArrowLeft, LogOut, Menu, X } from "lucide-react";
 import type { Dispatch, ReactNode, SetStateAction } from "react";
-import { StatusChip } from "../SettingsChrome";
+import "./settings-quiet.css";
 import { controllerPillText, controllerPresence } from "../settingsPresentation";
 import type { SettingsNavItem, SettingsSection } from "../portalTypes";
 import type { PortalExperiment } from "../experimentRegistry";
@@ -51,12 +51,11 @@ export function SettingsFrame({ scope, experiment, navOpen, setNavOpen, activeIt
         <aside className="settings-sidebar" id="settings-sidebar" aria-label="Settings sections">
           <button type="button" className="settings-back-button" onClick={onClose}>
             <ArrowLeft size={16} aria-hidden="true" />
-            Back to portal
+            Back
           </button>
           <nav>
             {availableSettingsNavGroups.map((group) => (
               <div className="settings-sidebar-group" key={group.label}>
-                <p className="settings-sidebar-group-label">{scope === "installation" && group.label === "Experiment" ? "Controller" : group.label}</p>
                 {group.items.map((item) => (
                     <button
                       key={item.id}
@@ -82,16 +81,11 @@ export function SettingsFrame({ scope, experiment, navOpen, setNavOpen, activeIt
         </aside>
         <section className={`settings-content is-${activeSection}`}>
           {activeSection !== "autocalibrate" ? <header className="settings-content-header">
-            <div>
-              <p className="settings-content-eyebrow">{scope === "installation" ? "Installation settings" : `${experiment.name} · Experiment settings`}</p>
-              <h2>{activeItem.label}</h2>
-              <p className="settings-content-lede">
-                {activeSection === "overview" ? (scope === "installation" ? "Status and configuration for every pot on this controller." : "The saved plan and records for this experiment.") : activeItem.description}
-              </p>
-            </div>
-            <div className="settings-content-actions">
-              {scope === "installation" ? <StatusChip tone={presence.tone}>{controllerPillText(presence)}</StatusChip> : null}
-            </div>
+            <h2>{activeItem.label}</h2>
+            {scope === "installation" ? <span className={`settings-light is-${presence.status}`} role="status">
+              <i aria-hidden="true" />
+              <span className={presence.status === "online" ? "settings-visually-hidden" : undefined}>{controllerPillText(presence)}</span>
+            </span> : <span className="settings-scope">{experiment.name}</span>}
           </header> : null}
           <div className="settings-section-body">
             {children}

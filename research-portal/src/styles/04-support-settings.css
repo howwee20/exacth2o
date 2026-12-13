@@ -756,15 +756,6 @@
   gap: 3px;
 }
 
-.settings-sidebar-group-label {
-  margin: 0 0 3px;
-  padding: 0 9px;
-  color: #64748b;
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .settings-sidebar nav button {
   min-height: 44px;
   align-items: center;
@@ -846,13 +837,6 @@
   min-width: 0;
 }
 
-.settings-content-eyebrow {
-  color: var(--portal-water);
-  font-variant-numeric: tabular-nums;
-  font-size: 12px;
-  font-weight: 500;
-}
-
 .settings-content-header h2 {
   margin-top: 6px;
   color: var(--portal-ink);
@@ -860,21 +844,6 @@
   font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.015em;
-}
-
-.settings-content-lede {
-  max-width: 640px;
-  margin-top: 7px !important;
-  color: #566377;
-  font-size: 13.5px;
-  line-height: 1.45;
-}
-
-.settings-content-actions {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 9px;
 }
 
 .settings-nav-scrim {

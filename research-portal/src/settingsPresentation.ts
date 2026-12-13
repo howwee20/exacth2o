@@ -240,49 +240,41 @@ export const settingsNavItems: SettingsNavItem[] = [
   {
     id: "overview",
     label: "Overview",
-    description: "Status and configuration for the selected workspace.",
     group: "Experiment",
   },
   {
     id: "water",
     label: "Watering",
-    description: "Targets and operation for this installation.",
     group: "Experiment",
   },
   {
     id: "pairings",
     label: "Pairings",
-    description: "Connect pots to sensors and valves. Set targets and timing.",
     group: "Set up",
   },
   {
     id: "autocalibrate",
     label: "Autopair",
-    description: "Test valve-to-pot connections, then review the results before applying them.",
     group: "Set up",
   },
   {
     id: "calibrations",
     label: "Sensor calibration",
-    description: "Fit a sensor's raw signal to reference water-content measurements.",
     group: "Set up",
   },
   {
     id: "groups",
     label: "Groups",
-    description: "Plant groups used for targets, charts, and exports.",
     group: "Set up",
   },
   {
     id: "exports",
     label: "Exports",
-    description: "Download readings and configuration files.",
     group: "Data",
   },
   {
     id: "hardware",
     label: "Hardware",
-    description: "Sensors, valves, and controller configuration.",
     group: "Advanced",
   },
 ];
@@ -295,6 +287,6 @@ export const settingsNavItems: SettingsNavItem[] = [
  */
 export function settingsNavItemsFor(scope: "installation" | "experiment") {
   return scope === "experiment"
-    ? settingsNavItems.filter((item) => ["overview", "autocalibrate", "calibrations", "exports"].includes(item.id)).map(item => item.id === "calibrations" ? { ...item, label: "Soil calibration", description: "Review the saved soil curve, controller assignments and reference studies for this experiment." } : item)
+    ? settingsNavItems.filter((item) => ["overview", "autocalibrate", "calibrations", "exports"].includes(item.id)).map(item => item.id === "calibrations" ? { ...item, label: "Soil calibration" } : item)
     : settingsNavItems;
 }

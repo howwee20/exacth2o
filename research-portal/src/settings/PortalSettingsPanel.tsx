@@ -1,11 +1,11 @@
 import { SettingsFrame } from "./SettingsFrame";
 import { HardwareTable } from "./HardwareTable";
-import { AlertTriangle, ArrowRight, CheckCircle2, Clock3, Download, Lock, Radar } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { ExperimentSoilCalibration } from "./ExperimentSoilCalibration";
 import { CalibrationStudio } from "../CalibrationStudio";
-import { CopyableId, QueuedChangeNote, ReadinessTile, SettingsEmptyState, StatusChip } from "../SettingsChrome";
-import { isObservationOnlyExperiment, type PortalExperiment } from "../experimentRegistry";
+import { CopyableId, SettingsEmptyState } from "../SettingsChrome";
+import { type PortalExperiment } from "../experimentRegistry";
 import { type PortalRole } from "../portalAccess";
 import { boardConfigsFromPayload, formatIntervalFromMs, formatSecondsFromMs, formatSettingsTimestamp, pairingGroupName, runtimeStateIsFresh, syncedCount } from "../portalFormat";
 import { type CsvDownload, type DeviceConfigState, type DeviceRuntimeState, type LoadState, type QueueControlCommand, type SettingsNavItem, type SettingsSection } from "../portalTypes";
@@ -367,127 +367,65 @@ export function PortalSettingsPanel({
     </>
   );
 
+  const when = (value?: string | null, empty = "None") => (value
+    ? `${formatSettingsTimestamp(value)} · ${relativeAgeText(value)}`
+    : <span className="settings-empty-value">{empty}</span>);
+  const row = (label: string, value: ReactNode) => (
+    <div className="settings-row"><span>{label}</span><strong>{value}</strong></div>
+  );
+
   const renderSection = () => {
     if (activeSection === "overview" && scope === "experiment") {
+      const state = experiment.status?.replace(/_/g, " ");
       return <section className="settings-card">
-        <h3>{experiment.name}</h3>
         <div className="settings-rows">
-          <div className="settings-row"><span>Experiment state</span><strong>{experiment.status?.replace(/_/g, " ") ?? "Not recorded"}</strong></div>
-          <div className="settings-row"><span>Pots in the plan</span><strong>{experiment.pairingNames.length}</strong></div>
-          <div className="settings-row"><span>Mode</span><strong>{experiment.mode === "observation" ? "Sensing only" : experiment.mode === "calibration" ? "Calibration" : "Controlled"}</strong></div>
-          <div className="settings-row"><span>Plan revision</span><strong>{experiment.currentVersion ?? "Not recorded"}</strong></div>
+          {row("State", state ? state[0].toUpperCase() + state.slice(1) : "Not recorded")}
+          {row("Pots", experiment.pairingNames.length)}
+          {row("Mode", experiment.mode === "observation" ? "Sensing only" : experiment.mode === "calibration" ? "Calibration" : "Controlled")}
+          {row("Revision", experiment.currentVersion ?? "Not recorded")}
         </div>
-        <p className="settings-muted">Edit the experiment from its page to review changes to its pots and targets. Controller operation and wiring are managed in Installation settings.</p>
       </section>;
     }
     if (activeSection === "overview") {
-      const wateringEnabled = runtimeState?.watering_enabled ?? null;
-      const sensingOnly = scope === "experiment" && isObservationOnlyExperiment(experiment);
-      const canOpen = (section: SettingsSection) => availableSettingsNavItems.some((item) => item.id === section);
       const next = overviewNextAction({
         presence: presence.status,
         pairingCount: pairings.length,
         sensorsCurrent: runtimeState?.sensors_current ?? null,
         sensorsExpected: runtimeState?.sensors_expected ?? null,
-        wateringEnabled,
-        sensingOnly,
+        wateringEnabled: runtimeState?.watering_enabled ?? null,
+        sensingOnly: false,
         isAdmin,
       });
-      const lastKnown = controllerIsLive ? "" : " when last seen";
-      const missingSensors = runtimeState?.sensors_current != null && runtimeState?.sensors_expected != null
-        ? Math.max(0, Math.trunc(runtimeState.sensors_expected) - Math.trunc(runtimeState.sensors_current))
-        : null;
-      const when = (value?: string | null, empty = "Not yet") => (value
-        ? `${formatSettingsTimestamp(value)} · ${relativeAgeText(value)}`
-        : <span className="settings-empty-value">{empty}</span>);
+      const nextSection = next.section && availableSettingsNavItems.some((item) => item.id === next.section) ? next.section : null;
       return (
         <>
-          {!controllerIsLive || pairings.length === 0 ? <section className={`settings-next-step is-${next.tone}`} aria-label="Next step">
-            <div>
-              <p className="settings-next-step-eyebrow">Next step</p>
-              <h3>{next.title}</h3>
-              <p>{next.detail}</p>
-            </div>
-            {next.section && next.actionLabel && canOpen(next.section) ? (
-              <button type="button" className="settings-primary-button" onClick={() => onSectionChange(next.section as SettingsSection)}>
-                {next.actionLabel} <ArrowRight size={14} aria-hidden="true" />
-              </button>
+          {!controllerIsLive || pairings.length === 0 ? <section className="settings-next-step" aria-label="Next step">
+            <h3>{next.title}</h3>
+            {nextSection && next.actionLabel ? (
+              <button type="button" className="settings-text-action" onClick={() => onSectionChange(nextSection)}>{next.actionLabel}</button>
             ) : null}
           </section> : null}
-          <div className="settings-readiness-grid">
-            <ReadinessTile
-              title="Installation"
-              tone={!presence.controllerState ? "unknown" : controllerIsLive ? (presence.controllerState === "Running" ? "ok" : "warning") : "unknown"}
-              status={presence.controllerState ? `${presence.controllerState}${lastKnown}` : "Not reported"}
-              lines={[
-                { label: "Pots", value: pairings.length },
-                { label: "Plant groups", value: projectGroups.length },
-              ]}
-            />
-            <ReadinessTile
-              title="Valve activity"
-              tone="info"
-              status={runtimeState?.watering_last_event_at ? "Opening recorded" : "None recorded"}
-              lines={[
-                { label: "Last opening", value: when(runtimeState?.watering_last_event_at, "None recorded") },
-              ]}
-              actionLabel={canOpen("water") ? "Open Watering" : undefined}
-              onAction={() => onSectionChange("water")}
-            />
-            <ReadinessTile
-              title="Sensors"
-              tone={!controllerIsLive || missingSensors == null ? "unknown" : missingSensors === 0 ? "ok" : "warning"}
-              status={sensorsReporting ? `${sensorsReporting} reporting${lastKnown}` : "Not reported"}
-              lines={[
-                { label: "Last reading", value: when(lastReadingAt, "No readings yet") },
-              ]}
-              actionLabel={canOpen("calibrations") ? (scope === "experiment" ? "Open Soil calibration" : "Open Sensor calibration") : undefined}
-              onAction={() => onSectionChange("calibrations")}
-            />
-            <ReadinessTile
-              title="Pairings"
-              tone={pairings.length ? "info" : "warning"}
-              status={pairings.length ? `${pairings.length} paired` : "None yet"}
-              lines={[
-                { label: "Checked at the bench", value: <span className="settings-empty-value">Not yet</span> },
-              ]}
-              actionLabel={canOpen("pairings") ? "Open Pairings" : canOpen("autocalibrate") ? "Open Autopair" : undefined}
-              onAction={() => onSectionChange(canOpen("pairings") ? "pairings" : "autocalibrate")}
-            />
-          </div>
-          <details className="settings-advanced">
-            <summary>Advanced details</summary>
+          <section className="settings-card">
             <div className="settings-rows">
-              <div className="settings-row">
-                <span>Controller last seen</span>
-                <strong>{when(presence.lastSeenAt, "Never")}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Readings from the live controller</span>
-                <strong>{data.totalLiveReadings.toLocaleString()}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Readings from the imported archive</span>
-                <strong>{data.totalImportedReadings.toLocaleString()}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Watering schedules loaded</span>
-                <strong>
-                  {runtimeState?.scheduler_jobs_loaded == null
-                    ? <span className="settings-empty-value">Not reported</span>
-                    : Math.trunc(runtimeState.scheduler_jobs_loaded).toLocaleString()}
-                </strong>
-              </div>
-              <div className="settings-row">
-                <span>Pots shown on the chart</span>
-                <strong>{visiblePotCount}</strong>
-              </div>
-              {isAdmin ? (
-                <div className="settings-row">
-                  <span>Controller ID (for support)</span>
-                  <strong><CopyableId value={data.latestState?.device_id} label="controller ID" /></strong>
-                </div>
-              ) : null}
+              {row("Controller", presence.controllerState ?? <span className="settings-empty-value">Not reported</span>)}
+              {row("Pots", pairings.length)}
+              {row("Groups", projectGroups.length)}
+              {row("Sensors", sensorsReporting ?? <span className="settings-empty-value">Not reported</span>)}
+              {row("Last reading", when(lastReadingAt))}
+              {row("Last watering", when(runtimeState?.watering_last_event_at))}
+            </div>
+          </section>
+          <details className="settings-advanced">
+            <summary>Details</summary>
+            <div className="settings-rows">
+              {row("Controller last seen", when(presence.lastSeenAt, "Never"))}
+              {row("Live readings", data.totalLiveReadings.toLocaleString())}
+              {row("Imported readings", data.totalImportedReadings.toLocaleString())}
+              {row("Schedules", runtimeState?.scheduler_jobs_loaded == null
+                ? <span className="settings-empty-value">Not reported</span>
+                : Math.trunc(runtimeState.scheduler_jobs_loaded).toLocaleString())}
+              {row("Pots on chart", visiblePotCount)}
+              {isAdmin ? row("Controller ID", <CopyableId value={data.latestState?.device_id} label="controller ID" />) : null}
             </div>
           </details>
           {commandStatusPanel}
@@ -499,14 +437,15 @@ export function PortalSettingsPanel({
       return (
         <>
           {commandStatusPanel}
-          <div className="settings-section-heading">
-            <h3>Current pairings</h3>
-            <p>{pairings.length} {pairings.length === 1 ? "pot" : "pots"} · from the project records</p>
+          <div className="settings-toolbar">
+            <p>{pairings.length} {pairings.length === 1 ? "pot" : "pots"}</p>
+            <div className="settings-toolbar-actions">
+              <button type="button" className="settings-secondary-button" onClick={() => onSectionChange("autocalibrate")}>Autopair</button>
+              <button type="button" className="settings-secondary-button" onClick={onDownloadPairingsCsv}>CSV</button>
+            </div>
           </div>
           {pairings.length === 0 ? (
-            <SettingsEmptyState title="No pairings yet">
-              A pairing links one valve output to the sensor in the pot it waters. Add the first one below.
-            </SettingsEmptyState>
+            <SettingsEmptyState title="No pairings" />
           ) : (
             <div className="settings-table-wrap is-scrollable">
               <table className="settings-table">
@@ -533,36 +472,16 @@ export function PortalSettingsPanel({
                       <td>{pairingGroupName(pairing)}</td>
                       <td>{pairingTargetLabel(pairing)}</td>
                       <td>{formatSecondsFromMs(pairing.valve_open_time_ms)}</td>
-                      <td>Every {formatIntervalFromMs(pairing.measurement_interval_ms)}</td>
+                      <td>{formatIntervalFromMs(pairing.measurement_interval_ms)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
-          <div className="settings-toolbar">
-            <p>
-              Sensor and valve addresses identify each connection.
-            </p>
-            <div className="settings-toolbar-actions">
-              <button type="button" className="settings-secondary-button" onClick={() => onSectionChange("autocalibrate")}>
-                <Radar size={14} aria-hidden="true" />
-                Check with Autopair
-              </button>
-              <button type="button" className="settings-secondary-button" onClick={onDownloadPairingsCsv}>
-                <Download size={14} aria-hidden="true" />
-                Pairings CSV
-              </button>
-            </div>
-          </div>
-          <div className="settings-section-heading">
-            <h3>Change pairings</h3>
-            <p>The controller applies a change, then reports back.</p>
-          </div>
-          <QueuedChangeNote presence={presence} />
           <div className="settings-grid">
             <section className="settings-card">
-              <h3>Edit one pairing</h3>
+              <h3>Edit pairing</h3>
               <form className="settings-form" onSubmit={submitSinglePairingUpdate}>
                 <label>
                   Pairing
@@ -596,52 +515,55 @@ export function PortalSettingsPanel({
                   <label>
                     Watering
                     <select value={singleWateringEnabled ? "on" : "off"} onChange={(event) => setSingleWateringEnabled(event.target.value === "on")}>
-                      <option value="off">Off · sense only</option>
-                      <option value="on">On · water to target</option>
+                      <option value="off">Off</option>
+                      <option value="on">On</option>
                     </select>
                   </label>
                   {singleWateringEnabled ? (
                     <label>
-                      Target VWC %
+                      Target %
                       <input type="number" min="0" max="80" step="0.1" value={singleTarget} onChange={(event) => setSingleTarget(event.target.value)} required />
                     </label>
                   ) : null}
                   <label>
-                    Pulse length (sec)
+                    Pulse (s)
                     <input type="number" min="1" max="120" step="1" value={singleOpenSeconds} onChange={(event) => setSingleOpenSeconds(event.target.value)} disabled={!singleWateringEnabled} required={singleWateringEnabled} />
                   </label>
                   <label>
-                    Check every (sec)
+                    Check every (s)
                     <input type="number" min="30" max="3600" step="30" value={singleIntervalSeconds} onChange={(event) => setSingleIntervalSeconds(event.target.value)} placeholder="Keep current" />
                   </label>
                 </div>
-                <button type="submit" className="settings-primary-button" disabled={controlBusy || !selectedPairing}>
-                  Save pairing
-                </button>
-                {isAdmin ? (
-                  <>
-                    <label className="settings-check">
-                      <input
-                        type="checkbox"
-                        checked={deletePairingConfirm}
-                        onChange={(event) => setDeletePairingConfirm(event.target.checked)}
-                      />
-                      <span>Confirm deletion of {selectedPairing?.name}</span>
-                    </label>
-                    <button
-                      type="button"
-                      className="settings-danger-button"
-                      onClick={() => void submitDeletePairing()}
-                      disabled={controlBusy || !selectedPairing || !deletePairingConfirm}
-                    >
-                      Delete pairing
-                    </button>
-                  </>
-                ) : null}
+                <div className="settings-actions">
+                  <button type="submit" className="settings-primary-button" disabled={controlBusy || !selectedPairing}>
+                    Save
+                  </button>
+                  {isAdmin ? (
+                    <>
+                      <label className="settings-check">
+                        <input
+                          type="checkbox"
+                          checked={deletePairingConfirm}
+                          onChange={(event) => setDeletePairingConfirm(event.target.checked)}
+                        />
+                        <span>Confirm delete</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="settings-danger-button"
+                        onClick={() => void submitDeletePairing()}
+                        disabled={controlBusy || !selectedPairing || !deletePairingConfirm}
+                        aria-label={`Delete ${selectedPairing?.name ?? "pairing"}`}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : null}
+                </div>
               </form>
             </section>
             <section className="settings-card">
-              <h3>Set targets for a group</h3>
+              <h3>Group targets</h3>
               <form className="settings-form" onSubmit={submitBulkPairingUpdate}>
                 <label>
                   Group
@@ -657,34 +579,36 @@ export function PortalSettingsPanel({
                   <label>
                     Watering
                     <select value={bulkWateringEnabled ? "on" : "off"} onChange={(event) => setBulkWateringEnabled(event.target.value === "on")}>
-                      <option value="off">Off · sense only</option>
-                      <option value="on">On · water to target</option>
+                      <option value="off">Off</option>
+                      <option value="on">On</option>
                     </select>
                   </label>
                   {bulkWateringEnabled ? (
                     <label>
-                      Target VWC %
+                      Target %
                       <input type="number" min="0" max="80" step="0.1" value={bulkTarget} onChange={(event) => setBulkTarget(event.target.value)} required />
                     </label>
                   ) : null}
                   <label>
-                    Pulse length (sec)
+                    Pulse (s)
                     <input type="number" min="1" max="120" step="1" value={bulkOpenSeconds} onChange={(event) => setBulkOpenSeconds(event.target.value)} disabled={!bulkWateringEnabled} required={bulkWateringEnabled} />
                   </label>
                   <label>
-                    Check every (sec)
+                    Check every (s)
                     <input type="number" min="30" max="3600" step="30" value={bulkIntervalSeconds} onChange={(event) => setBulkIntervalSeconds(event.target.value)} required />
                   </label>
                 </div>
-                <button type="submit" className="settings-primary-button" disabled={controlBusy || pairingsForGroup(bulkGroup).length === 0}>
-                  Save group targets
-                </button>
+                <div className="settings-actions">
+                  <button type="submit" className="settings-primary-button" disabled={controlBusy || pairingsForGroup(bulkGroup).length === 0}>
+                    Save
+                  </button>
+                </div>
               </form>
             </section>
             <section className="settings-card">
-              <h3>Add a pairing</h3>
+              <h3>Add pairing</h3>
               <form className="settings-form" onSubmit={submitCreatePairing}>
-                <div className="settings-field-grid is-two">
+                <div className="settings-field-grid">
                   <label>
                     Name
                     <input
@@ -704,8 +628,6 @@ export function PortalSettingsPanel({
                       ))}
                     </select>
                   </label>
-                </div>
-                <div className="settings-field-grid is-two">
                   <label>
                     Sensor
                     <input value={newPairingSensor} onChange={(event) => setNewPairingSensor(event.target.value)} placeholder="D30GQN2E:y" required />
@@ -714,24 +636,24 @@ export function PortalSettingsPanel({
                     Valve
                     <input value={newPairingValve} onChange={(event) => setNewPairingValve(event.target.value)} placeholder="0x20:49" required />
                   </label>
-                </div>
-                <label>
-                  Initial target VWC %
-                  <input type="number" min="0" max="80" step="0.1" value={newPairingTarget} onChange={(event) => setNewPairingTarget(event.target.value)} required />
-                </label>
-                <div className="settings-field-grid is-two">
                   <label>
-                    Pulse length (sec)
+                    Target %
+                    <input type="number" min="0" max="80" step="0.1" value={newPairingTarget} onChange={(event) => setNewPairingTarget(event.target.value)} required />
+                  </label>
+                  <label>
+                    Pulse (s)
                     <input type="number" min="1" max="120" step="1" value={newPairingOpenSeconds} onChange={(event) => setNewPairingOpenSeconds(event.target.value)} required />
                   </label>
                   <label>
-                    Check every (sec)
+                    Check every (s)
                     <input type="number" min="30" max="3600" step="30" value={newPairingIntervalSeconds} onChange={(event) => setNewPairingIntervalSeconds(event.target.value)} required />
                   </label>
                 </div>
-                <button type="submit" className="settings-secondary-button" disabled={controlBusy}>
-                  Add pairing
-                </button>
+                <div className="settings-actions">
+                  <button type="submit" className="settings-primary-button" disabled={controlBusy}>
+                    Add
+                  </button>
+                </div>
               </form>
             </section>
           </div>
@@ -763,75 +685,29 @@ export function PortalSettingsPanel({
       return (
         <>
           {commandStatusPanel}
-          <QueuedChangeNote presence={presence} />
-          <div className="settings-grid">
-            <section className="settings-card">
-              <h3>Current targets</h3>
+          <section className="settings-card">
+            <h3>Targets</h3>
+            {projectGroups.length === 0 ? <p className="settings-muted">No groups</p> : (
               <div className="settings-rows">
-                {projectGroups.length === 0 ? (
-                  <p className="settings-muted">No groups have targets yet. Set them under Pairings.</p>
-                ) : null}
-                {projectGroups.map((group) => {
-                  const targets = Array.from(new Set(group.pairings.map(pairingTargetLabel)));
-                  return (
-                    <div className="settings-row" key={group.label}>
-                      <span>{group.label}</span>
-                      <strong>{targets.join(", ") || "No pots"}</strong>
-                    </div>
-                  );
-                })}
+                {projectGroups.map((group) => (
+                  <div className="settings-row" key={group.label}>
+                    <span>{group.label}</span>
+                    <strong>{Array.from(new Set(group.pairings.map(pairingTargetLabel))).join(", ") || "No pots"}</strong>
+                  </div>
+                ))}
               </div>
-            </section>
-            <section className="settings-card">
-              <h3>Manual watering</h3>
-              <p className="settings-muted">Available after valve shutoff is verified at the bench.</p>
-              <button type="button" className="settings-locked-button" disabled>
-                <Lock size={14} aria-hidden="true" /> Awaiting bench check
+            )}
+          </section>
+          <section className="settings-card">
+            <h3>Controller</h3>
+            <div className="settings-rows">
+              {row(controllerIsLive ? "State" : "Last known state", presence.controllerState ?? <span className="settings-empty-value">Not reported</span>)}
+              {row("Observed", when(runtimeState?.state_observed_at, "Never"))}
+            </div>
+            <div className="settings-actions">
+              <button type="button" className="settings-secondary-button" onClick={() => void queueSystemState("running")} disabled={controlBusy}>
+                Start controller
               </button>
-            </section>
-            <section className="settings-card">
-              <h3>Allowed setting ranges</h3>
-              <div className="settings-rows">
-                <div className="settings-row">
-                  <span>Pulse length</span>
-                  <strong>1–120 sec per pot</strong>
-                </div>
-                <div className="settings-row">
-                  <span>Time between checks</span>
-                  <strong>30 sec–60 min</strong>
-                </div>
-                <div className="settings-row">
-                  <span>Target range</span>
-                  <strong>0–80% VWC</strong>
-                </div>
-                <div className="settings-row">
-                  <span>Manual pulse</span>
-                  <strong><StatusChip tone="unknown">Locked</StatusChip></strong>
-                </div>
-              </div>
-              <p className="settings-muted">The controller waits and measures again between watering pulses.</p>
-            </section>
-            <section className="settings-card">
-              <h3>Controller state</h3>
-              <p className="settings-muted">Starting or stopping affects every experiment on this controller.</p>
-              <div className="settings-rows">
-                <div className="settings-row">
-                  <span>{controllerIsLive ? "Controller" : "Last known state"}</span>
-                  <strong>
-                    {presence.controllerState
-                      ? <StatusChip tone={controllerIsLive ? "ok" : "unknown"}>{presence.controllerState}</StatusChip>
-                      : <span className="settings-empty-value">Not reported</span>}
-                  </strong>
-                </div>
-                <div className="settings-row">
-                  <span>Observed</span>
-                  <strong>
-                    {runtimeState?.state_observed_at
-                      ? `${formatSettingsTimestamp(runtimeState.state_observed_at)} · ${relativeAgeText(runtimeState.state_observed_at)}`
-                      : <span className="settings-empty-value">Never</span>}
-                  </strong>
-                </div>
-              </div>
               <label className="settings-check">
                 <input
                   type="checkbox"
@@ -840,16 +716,11 @@ export function PortalSettingsPanel({
                 />
                 <span>Confirm stop for the whole controller</span>
               </label>
-              <div className="settings-action-stack">
-                <button type="button" onClick={() => void queueSystemState("running")} disabled={controlBusy}>
-                  <CheckCircle2 size={14} /> Start controller
-                </button>
-                <button type="button" onClick={() => void queueSystemState("stopped")} disabled={controlBusy || !destructiveConfirm}>
-                  <AlertTriangle size={14} /> Stop controller
-                </button>
-              </div>
-            </section>
-          </div>
+              <button type="button" className="settings-danger-button" onClick={() => void queueSystemState("stopped")} disabled={controlBusy || !destructiveConfirm}>
+                Stop controller
+              </button>
+            </div>
+          </section>
         </>
       );
     }
@@ -858,14 +729,38 @@ export function PortalSettingsPanel({
       return (
         <>
           {commandStatusPanel}
-          <QueuedChangeNote presence={presence} />
+          {projectGroups.length === 0 ? <SettingsEmptyState title="No groups" /> : (
+            <div className="settings-table-wrap">
+              <table className="settings-table is-wrapping">
+                <thead>
+                  <tr>
+                    <th scope="col">Group</th>
+                    <th scope="col">Pots</th>
+                    <th scope="col">Targets</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {projectGroups.map((group) => (
+                    <tr key={group.label}>
+                      <td>
+                        <b>{group.label}</b>
+                        {group.pairings.length ? <span>{group.pairings.map((pairing) => pairing.pot_number).join(", ")}</span> : null}
+                      </td>
+                      <td>{group.pairings.length}</td>
+                      <td>{Array.from(new Set(group.pairings.map(pairingTargetLabel))).join(", ") || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
           <div className="settings-grid">
             <section className="settings-card">
-              <h3>Create a group</h3>
+              <h3>New group</h3>
               <form className="settings-form" onSubmit={submitCreateGroup}>
                 <label>
-                  Group name
-                  <input value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="Drought rows" required />
+                  Name
+                  <input value={groupName} onChange={(event) => setGroupName(event.target.value)} required />
                 </label>
                 <label>
                   Type
@@ -875,13 +770,15 @@ export function PortalSettingsPanel({
                     <option value="block">Block</option>
                   </select>
                 </label>
-                <button type="submit" className="settings-primary-button" disabled={controlBusy}>
-                  Create group
-                </button>
+                <div className="settings-actions">
+                  <button type="submit" className="settings-primary-button" disabled={controlBusy}>
+                    Create
+                  </button>
+                </div>
               </form>
             </section>
             <section className="settings-card">
-              <h3>Remove a group</h3>
+              <h3>Remove group</h3>
               <form className="settings-form" onSubmit={submitRemoveGroup}>
                 <label>
                   Group
@@ -892,141 +789,83 @@ export function PortalSettingsPanel({
                     ))}
                   </select>
                 </label>
-                <button type="submit" className="settings-danger-button" disabled={controlBusy || !removeGroupName}>
-                  Remove group
-                </button>
+                <div className="settings-actions">
+                  <button type="submit" className="settings-danger-button" disabled={controlBusy || !removeGroupName}>
+                    Remove
+                  </button>
+                </div>
               </form>
             </section>
-          </div>
-          <div className="settings-section-heading">
-            <h3>Current groups</h3>
-            <p>{projectGroups.length} {projectGroups.length === 1 ? "group" : "groups"}</p>
-          </div>
-          {projectGroups.length === 0 ? (
-            <SettingsEmptyState title="No groups yet">Create a group, then assign pots to it under Pairings.</SettingsEmptyState>
-          ) : null}
-          <div className="settings-grid">
-            {projectGroups.map((group) => (
-              <section className="settings-card" key={group.label}>
-                <h3>{group.label}</h3>
-                <div className="settings-rows">
-                  <div className="settings-row">
-                    <span>Pots</span>
-                    <strong>{group.pairings.map((pairing) => pairing.pot_number).join(", ") || "None"}</strong>
-                  </div>
-                  <div className="settings-row">
-                    <span>Count</span>
-                    <strong>{group.pairings.length}</strong>
-                  </div>
-                  <div className="settings-row">
-                    <span>Targets</span>
-                    <strong>{Array.from(new Set(group.pairings.map(pairingTargetLabel))).join(", ") || "—"}</strong>
-                  </div>
-                </div>
-              </section>
-            ))}
           </div>
         </>
       );
     }
 
     if (activeSection === "hardware") {
+      const summary = [
+        `${uniqueSensors.size} ${uniqueSensors.size === 1 ? "sensor" : "sensors"}`,
+        `${uniqueValves.size} ${uniqueValves.size === 1 ? "valve" : "valves"}`,
+        mirroredBoardCount ? `${mirroredBoardCount} ${mirroredBoardCount === 1 ? "board" : "boards"}` : null,
+      ].filter(Boolean).join(" · ");
       return (
         <>
           {commandStatusPanel}
-          <dl className="hw-stats">
-            <div><dt>Sensors</dt><dd>{uniqueSensors.size}</dd></div>
-            <div><dt>Valves</dt><dd>{uniqueValves.size}</dd></div>
-            <div><dt>Driver boards</dt><dd>{mirroredBoardCount || "—"}</dd></div>
-            <div><dt>Controller copy</dt><dd className="is-text">{configState?.observed_at ? relativeAgeText(configState.observed_at) : "Never"}</dd></div>
-          </dl>
-          <HardwareTable pairings={pairings} readings={data.readings} />
-          <details className="hw-details">
+          <HardwareTable pairings={pairings} readings={data.readings} summary={summary} />
+          {boardConfigs.length ? (
+            <section className="settings-card">
+              <h3>Boards</h3>
+              <div className="settings-rows">
+                {boardConfigs.map((config, index) => (
+                  <div className="settings-row" key={`${config.address}-${index}`}>
+                    <span>Board {index + 1}</span>
+                    <strong>Address {config.address} · Reset pin {config.resetPin}</strong>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
+          <details className="settings-advanced">
             <summary>Controller copy</summary>
             <div className="settings-rows">
-              <div className="settings-row">
-                <span>Last copied from controller</span>
-                <strong>
-                  {configState?.observed_at
-                    ? `${formatSettingsTimestamp(configState.observed_at)} · ${relativeAgeText(configState.observed_at)}`
-                    : <span className="settings-empty-value">Never</span>}
-                </strong>
-              </div>
-              <div className="settings-row">
-                <span>Pairings / calibrations</span>
-                <strong>{syncedCount(configState?.pairing_count ?? pairings.length)} / {syncedCount(configState?.calibration_count)}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Sensors / valves</span>
-                <strong>{syncedCount(configState?.sensor_count)} / {syncedCount(configState?.valve_count)}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Groups</span>
-                <strong>{syncedCount(configState?.group_count)}</strong>
-              </div>
-              <div className="settings-row">
-                <span>Configuration fingerprint</span>
-                <strong><CopyableId value={configState?.config_hash?.trim() || null} label="configuration fingerprint" maxLength={14} /></strong>
-              </div>
+              {row("Copied", when(configState?.observed_at, "Never"))}
+              {row("Pairings", syncedCount(configState?.pairing_count ?? pairings.length))}
+              {row("Calibrations", syncedCount(configState?.calibration_count))}
+              {row("Sensors", syncedCount(configState?.sensor_count))}
+              {row("Valves", syncedCount(configState?.valve_count))}
+              {row("Groups", syncedCount(configState?.group_count))}
+              {row("Fingerprint", <CopyableId value={configState?.config_hash?.trim() || null} label="configuration fingerprint" maxLength={14} />)}
             </div>
           </details>
-          <div className="settings-section-heading">
-            <h3>Valve driver boards</h3>
-            <p>Reported by the controller.</p>
-          </div>
-          <div className="settings-list">
-            {boardConfigs.length === 0 ? (
-              <div className="settings-list-row">
-                <span>No boards reported</span>
-                <em>The controller has not sent its board list.</em>
-              </div>
-            ) : boardConfigs.map((config, index) => (
-              <div className="settings-list-row" key={`${config.address}-${index}`}>
-                <span>Board {index + 1}</span>
-                <em>Address {config.address} · Reset pin {config.resetPin}</em>
-              </div>
-            ))}
-          </div>
           {isAdmin ? (
             <>
-              <div className="settings-section-heading">
-                <h3>Administrator operations</h3>
-                <p>Visible to administrators only.</p>
-              </div>
-              <QueuedChangeNote presence={presence} />
-              <div className="settings-grid">
-                <section className="settings-card">
-                  <h3>Board configuration</h3>
-                  <form className="settings-form" onSubmit={submitBoardConfig}>
+              <section className="settings-card">
+                <h3>Board configuration</h3>
+                <form className="settings-form" onSubmit={submitBoardConfig}>
+                  <div className="settings-field-grid">
                     <label>
-                      Board addresses
+                      Addresses
                       <input value={boardAddresses} onChange={(event) => setBoardAddresses(event.target.value)} placeholder="0x20, 0x24, 0x26" required />
                     </label>
                     <label>
                       Reset pin
                       <input type="number" min="0" max="40" step="1" value={boardResetPin} onChange={(event) => setBoardResetPin(event.target.value)} required />
                     </label>
+                  </div>
+                  <div className="settings-actions">
                     <label className="settings-check">
                       <input
                         type="checkbox"
                         checked={boardConfirm}
                         onChange={(event) => setBoardConfirm(event.target.checked)}
                       />
-                      <span>Confirm board configuration change</span>
+                      <span>Confirm change</span>
                     </label>
                     <button type="submit" className="settings-danger-button" disabled={controlBusy || !boardConfirm}>
                       Update board
                     </button>
-                  </form>
-                </section>
-                <section className="settings-card">
-                  <h3>Protected operations</h3>
-                  <p className="settings-muted">Sensor initialization, board addresses, reset pins, credentials, firmware, and recovery stay administrator-only.</p>
-                  <button type="button" className="settings-locked-button" disabled>
-                    <Lock size={14} /> Sensor initialization locked
-                  </button>
-                </section>
-              </div>
+                  </div>
+                </form>
+              </section>
             </>
           ) : null}
         </>
@@ -1034,49 +873,34 @@ export function PortalSettingsPanel({
     }
 
     if (activeSection === "exports") {
+      const readingsChosen = exportDataType === "readings";
       return (
         <>
           {commandStatusPanel}
-          <div className="settings-grid">
-            <section className="settings-card">
-              <h3>Readings</h3>
-              <p className="settings-muted">Download the readings currently loaded in the portal.</p>
-              <button type="button" className="settings-secondary-button" onClick={onPrepareCsvDownload} disabled={exportingCsv || !csvReady}>
-                <Download size={14} />
-                {exportingCsv ? "Preparing..." : "Prepare readings CSV"}
+          <section className="settings-card">
+            <div className="settings-inline-form">
+              <label>
+                Data
+                <select value={exportDataType} onChange={(event) => setExportDataType(event.target.value)}>
+                  <option value="readings">Readings</option>
+                  <option value="pairings">Pairings</option>
+                  <option value="groups">Groups</option>
+                  <option value="sensors">Sensors</option>
+                  <option value="valves">Valves</option>
+                  <option value="calibrations">Calibrations</option>
+                </select>
+              </label>
+              <button type="button" className="settings-primary-button" onClick={() => void queueExportData()} disabled={readingsChosen && (exportingCsv || !csvReady)}>
+                {readingsChosen && exportingCsv ? "Preparing…" : "Export"}
               </button>
-              {csvError ? <p className="settings-error-line">{csvError}</p> : null}
-              {csvDownload ? (
-                <a className="settings-download-link" href={csvDownload.url} download={csvDownload.filename}>
-                  Download {csvDownload.rowCount.toLocaleString()} rows
-                </a>
-              ) : null}
-            </section>
-            <section className="settings-card">
-              <h3>Configuration</h3>
-              <p className="settings-muted">Download the pairings table, or the groups, sensors, valves, and calibrations last reported by the controller.</p>
-              <button type="button" className="settings-secondary-button" onClick={onDownloadPairingsCsv}>
-                <Download size={14} />
-                Download pairings CSV
-              </button>
-              <div className="settings-inline-form">
-                <label>
-                  Data type
-                  <select value={exportDataType} onChange={(event) => setExportDataType(event.target.value)}>
-                    <option value="groups">Groups</option>
-                    <option value="sensors">Sensors</option>
-                    <option value="valves">Valves</option>
-                    <option value="pairings">Pairings</option>
-                    <option value="calibrations">Calibrations</option>
-                    <option value="readings">Readings</option>
-                  </select>
-                </label>
-                <button type="button" className="settings-secondary-button" onClick={() => void queueExportData()} disabled={controlBusy}>
-                  Export data
-                </button>
-              </div>
-            </section>
-          </div>
+            </div>
+            {readingsChosen && csvError ? <p className="settings-error-line">{csvError}</p> : null}
+            {readingsChosen && csvDownload ? (
+              <a className="settings-download-link" href={csvDownload.url} download={csvDownload.filename}>
+                Download {csvDownload.rowCount.toLocaleString()} rows
+              </a>
+            ) : null}
+          </section>
         </>
       );
     }

@@ -139,7 +139,6 @@ export type SettingsSection =
 export type SettingsNavItem = {
   id: SettingsSection;
   label: string;
-  description: string;
   group: "Experiment" | "Set up" | "Data" | "Advanced";
 };
 

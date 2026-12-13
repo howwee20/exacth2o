@@ -340,7 +340,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(curveInUse).toContainText('Plan revision 9: 1/1 pot · Controller report: 1/1 pot');
     await curveInUse.getByText('Pot assignments and equation').click();
     await expect(curveInUse).toContainText('VWC = 100.68 − 0.1289x + 0.00004x²');
-    await expect(curveInUse).toContainText('No matching bench worksheet');
+    await expect(curveInUse).toContainText('No bench worksheet');
     await expect(page.getByRole('button', { name: 'Control', exact: true })).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: 'Close', exact: true }).click();
     expect(assignmentCommands).toEqual([]);

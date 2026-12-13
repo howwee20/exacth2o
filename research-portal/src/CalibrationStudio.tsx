@@ -395,20 +395,13 @@ export function CalibrationStudio({
   }
 
   if (loading) {
-    return <section className="calibration-loading"><Loader2 className="chart-loading-spinner" size={24} /> Loading Calibration Studio…</section>;
+    return <section className="calibration-loading"><Loader2 className="chart-loading-spinner" size={24} /> Loading…</section>;
   }
 
   return (
     <div className="calibration-studio">
-      <section className="calibration-hero">
-        <div>
-          <h3>External-reference calibration</h3>
-          <p>Match external VWC readings to ExactH2O data, then create an equation.</p>
-        </div>
-      </section>
-
       {notice ? <div className="settings-callout is-success"><CheckCircle2 size={18} /><strong>{notice}</strong></div> : null}
-      {error ? <div className="settings-callout is-error"><Activity size={18} /><div><strong>Calibration Studio needs attention.</strong><p>{error}</p></div></div> : null}
+      {error ? <div className="settings-callout is-error"><Activity size={18} /><strong>{error}</strong></div> : null}
 
       <div className="calibration-layout">
         <aside className="calibration-study-list">
@@ -429,16 +422,16 @@ export function CalibrationStudio({
             </button>
           ))}
           <form className="calibration-new-study" onSubmit={createStudy}>
-            <strong>New reference study</strong>
+            <strong>New study</strong>
             <label>Name<input value={studyName} onChange={(event) => setStudyName(event.target.value)} required /></label>
             <label>
-              Pot / ExactH2O sensor
+              Pot
               <select value={pairingName} onChange={(event) => setPairingName(event.target.value)} required>
                 {pairings.map((pairing) => <option key={pairing.id} value={pairing.name}>Pot {pairing.pot_number} · {pairing.sensor_key}</option>)}
               </select>
             </label>
-            <label>Reference instrument<input value={referenceInstrument} onChange={(event) => setReferenceInstrument(event.target.value)} placeholder="Example: handheld TDR" /></label>
-            <button className="settings-secondary-button" type="submit" disabled={portalRole === "viewer" || busy || !selectedPairing}>Start study</button>
+            <label>Instrument<input value={referenceInstrument} onChange={(event) => setReferenceInstrument(event.target.value)} placeholder="Handheld TDR" /></label>
+            <button className="settings-primary-button" type="submit" disabled={portalRole === "viewer" || busy || !selectedPairing}>Start study</button>
           </form>
         </aside>
 
@@ -501,13 +494,12 @@ export function CalibrationStudio({
                       </tbody>
                     </table>
                   </div>
-                ) : <div className="calibration-empty">Add one external measurement or upload a CSV to begin.</div>}
+                ) : <div className="calibration-empty">No readings</div>}
               </section>
 
               <section className="calibration-candidate-card">
                 <div className="calibration-candidate-copy">
                   <h3>Create calibration</h3>
-                  <p>Creates a saved equation. It does not set it.</p>
                   <button type="button" className="settings-primary-button" onClick={() => void createCalibration()} disabled={portalRole === "viewer" || busy || includedMatches.length < 3}>
                     {busy ? <Loader2 className="chart-loading-spinner" size={16} /> : <FlaskConical size={16} />} Create calibration
                   </button>
@@ -525,15 +517,14 @@ export function CalibrationStudio({
                         <span><b>{displayMetric(activeCandidate.r_squared, 3)}</b> R²</span>
                       </div>
                     </>
-                  ) : <div className="calibration-equation-empty">Your generated equation and quality checks will appear here.</div>}
+                  ) : <div className="calibration-equation-empty">No equation</div>}
                 </div>
               </section>
 
               <section className="calibration-set-card">
-                <div className="calibration-set-number">2</div>
                 <div>
                   <h3>Set calibration</h3>
-                  <p>Admin only. Requires 25 matches and a stopped controller.</p>
+                  <p>Admin · {calibrationReadySampleCount} matches · controller stopped</p>
                 </div>
                 <button
                   type="button"
@@ -549,8 +540,7 @@ export function CalibrationStudio({
           ) : (
             <section className="calibration-empty calibration-empty-workspace">
               <FlaskConical size={28} />
-              <h3>Start a study</h3>
-              <p>Select a pot and external instrument.</p>
+              <h3>No study</h3>
             </section>
           )}
         </div>

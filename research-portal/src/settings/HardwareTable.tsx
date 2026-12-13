@@ -9,7 +9,7 @@ import type { PairingRow, SensorReading } from "../types";
 type Filter = "all" | "quiet" | "no-valve";
 
 /** Every pot with the sensor and valve wired to it, and whether that sensor is reporting. */
-export function HardwareTable({ pairings, readings }: { pairings: readonly PairingRow[]; readings: readonly SensorReading[] }) {
+export function HardwareTable({ pairings, readings, summary }: { pairings: readonly PairingRow[]; readings: readonly SensorReading[]; summary: string }) {
   const nowMs = usePageClock();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
@@ -34,7 +34,7 @@ export function HardwareTable({ pairings, readings }: { pairings: readonly Pairi
   return (
     <section className="hw-table" aria-label="Sensors and valves">
       <div className="hw-toolbar">
-        <h3>Sensors and valves</h3>
+        <p className="hw-summary">{summary}</p>
         <label className="hw-search">
           <Search size={14} aria-hidden="true" />
           <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find pot, sensor or valve" aria-label="Find pot, sensor or valve" />
@@ -65,11 +65,11 @@ export function HardwareTable({ pairings, readings }: { pairings: readonly Pairi
                 <td>{pot.valve ? <code className="settings-identity">{pot.valve}</code> : <span className="settings-empty-value">None</span>}</td>
                 <td title={pot.lastReadingAt ? formatSettingsTimestamp(pot.lastReadingAt) : undefined}>
                   <span className={`hw-dot ${pot.reporting ? "is-ok" : pot.lastReadingAt ? "is-late" : ""}`} aria-hidden="true" />
-                  {pot.lastReadingAt ? relativeAgeText(pot.lastReadingAt, nowMs) : <span className="settings-empty-value">No recent reading</span>}
+                  {pot.lastReadingAt ? relativeAgeText(pot.lastReadingAt, nowMs) : <span className="settings-empty-value">None</span>}
                 </td>
               </tr>
             ))}
-            {shown.length === 0 ? <tr><td colSpan={4} className="hw-none">{pots.length ? "No pots match." : "No pots are paired yet."}</td></tr> : null}
+            {shown.length === 0 ? <tr><td colSpan={4} className="hw-none">{pots.length ? "No match" : "No pots"}</td></tr> : null}
           </tbody>
         </table>
       </div>

@@ -753,14 +753,12 @@
 
   .settings-toolbar,
   .settings-row,
-  .settings-list-row,
   .settings-card-head {
     align-items: flex-start;
     flex-direction: column;
   }
 
-  .settings-row strong,
-  .settings-list-row em {
+  .settings-row strong {
     text-align: left;
   }
 

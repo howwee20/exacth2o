@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowRight, Check, CheckCircle2, CircleHelp, Copy, Info, WifiOff, XCircle } from "lucide-react";
-import { middleEllipsis, type ControllerPresence, type StatusTone } from "./settingsPresentation";
+import { AlertTriangle, Check, CheckCircle2, CircleHelp, Copy, Info, XCircle } from "lucide-react";
+import { middleEllipsis, type StatusTone } from "./settingsPresentation";
 import "./settingsChrome.css";
 
 const toneIcons = {
@@ -52,59 +52,6 @@ export function CopyableId({ value, label, maxLength = 22 }: { value?: string | 
       </button>
       <span className="settings-visually-hidden" role="status">{copied ? `${label} copied` : ""}</span>
     </span>
-  );
-}
-
-// Keep connection guidance beside the actions it affects.
-export function QueuedChangeNote({ presence }: { presence: ControllerPresence }) {
-  if (presence.status === "online") return null;
-  return (
-    <p className="settings-queued-note" role="note">
-      <WifiOff size={15} aria-hidden="true" />
-      <span>
-        {presence.status === "never"
-          ? "Waiting for the controller to connect before settings can change."
-          : "Controller offline. Reconnect before changing settings."}
-      </span>
-    </p>
-  );
-}
-
-export function ReadinessTile({
-  title,
-  tone,
-  status,
-  lines,
-  actionLabel,
-  onAction,
-}: {
-  title: string;
-  tone: StatusTone;
-  status: string;
-  lines: Array<{ label: string; value: ReactNode }>;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  return (
-    <section className="settings-readiness-tile">
-      <header>
-        <h3>{title}</h3>
-        <StatusChip tone={tone}>{status}</StatusChip>
-      </header>
-      <dl>
-        {lines.map((line) => (
-          <div key={line.label}>
-            <dt>{line.label}</dt>
-            <dd>{line.value}</dd>
-          </div>
-        ))}
-      </dl>
-      {actionLabel && onAction ? (
-        <button type="button" className="settings-text-action" onClick={onAction}>
-          {actionLabel} <ArrowRight size={14} aria-hidden="true" />
-        </button>
-      ) : null}
-    </section>
   );
 }
 

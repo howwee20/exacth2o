@@ -43,10 +43,9 @@ export function ExperimentSoilCalibration({ experiment, projectId, deviceId, con
   const curves = soilCurveUse(setup, assignments, pairings, names);
   const current = library?.key === scope ? library : null;
   return <section className="settings-card px-soil-summary" aria-label="Experiment soil calibration">
-    <h3>Soil calibration in use</h3>
     {setup && <p>Curve selected in setup: <strong>{setup}</strong></p>}
-    {config && <p className="settings-muted">Controller configuration last reported {new Date(config.observed_at).toLocaleString()}.</p>}
-    {!curves.size && <p>No named calibration is available for these pots.</p>}
+    {config && <p className="settings-muted">Controller report {new Date(config.observed_at).toLocaleString()}</p>}
+    {!curves.size && <p className="settings-muted">No named calibration</p>}
     {[...curves].map(([name, counts]) => {
       const saved = current?.curves.find(curve => curve.name === name);
       const coefficients = installed.get(name);
@@ -67,7 +66,7 @@ export function ExperimentSoilCalibration({ experiment, projectId, deviceId, con
             <tbody>{saved.worksheet.rows.map(row => <tr key={row.id}><td>{row.vwc || "—"}%</td>{saved.worksheet.probes.map(key => <td key={key}>{row.cells[key]?.value || "—"}</td>)}<td>{((mean) => mean == null ? "—" : fixed(mean, 2))(sampleMean(row, saved.worksheet.probes))}</td></tr>)}</tbody>
           </table>
         </details>}
-        {!saved && current && !current.error && <p className="settings-muted">{coefficients ? "Controller curve. " : ""}No matching bench worksheet is saved on this system.</p>}
+        {!saved && current && !current.error && <p className="settings-muted">No bench worksheet</p>}
       </div>;
     })}
     {!deviceId ? <p>Waiting for system identity to load the worksheet library.</p> : !current ? <p>Loading worksheets…</p> : current.error && <p role="status">{current.error}</p>}
