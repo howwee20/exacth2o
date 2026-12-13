@@ -117,16 +117,27 @@ function salesClient(url: string, key: string) {
   return createClient(url, key, { auth: { persistSession: false } });
 }
 
-async function deliverQuote(supabase: ReturnType<typeof salesClient>, quote: { id: string }, submission: Submission, emailTo: string, origin: string | null) {
+// Support still uses QUOTE_EMAIL_TO. Never fall back to that mailbox for sales.
+function quoteRecipients(): string[] {
+  const addresses = (Deno.env.get("QUOTE_NOTIFY_EMAILS") ?? "")
+    .split(",").map((address) => address.trim().toLowerCase()).filter(Boolean);
+  if (!addresses.every(isEmail)) return [];
+  return [...new Set(addresses)];
+}
+
+async function deliverQuote(supabase: ReturnType<typeof salesClient>, quote: { id: string }, submission: Submission, emailTo: string[], origin: string | null) {
   const resendApiKey = Deno.env.get("NOTIFICATION_RESEND_API_KEY") || Deno.env.get("RESEND_API_KEY");
   const emailFrom = Deno.env.get("NOTIFICATION_FROM_EMAIL") || Deno.env.get("QUOTE_EMAIL_FROM");
 
-  if (!resendApiKey || !emailFrom) {
+  if (!emailTo.length || !resendApiKey || !emailFrom) {
     await supabase
       .from("quote_requests")
       .update({
+        notification_email: emailTo.join(", "),
         notification_status: "failed",
-        notification_error: "Email sender or provider key is missing",
+        notification_error: !emailTo.length
+          ? "Quote notification recipients are missing or invalid"
+          : "Email sender or provider key is missing",
       })
       .eq("id", quote.id);
 
@@ -147,7 +158,7 @@ async function deliverQuote(supabase: ReturnType<typeof salesClient>, quote: { i
     },
     body: JSON.stringify({
       from: emailFrom,
-      to: [emailTo],
+      to: emailTo,
       reply_to: submission.email,
       subject: `New ExactH2O quote request from ${submission.name}`,
       text: buildEmailText(submission),
@@ -161,6 +172,7 @@ async function deliverQuote(supabase: ReturnType<typeof salesClient>, quote: { i
     await supabase
       .from("quote_requests")
       .update({
+        notification_email: emailTo.join(", "),
         notification_status: "failed",
         notification_error: typeof emailResult?.message === "string"
           ? emailResult.message
@@ -178,6 +190,7 @@ async function deliverQuote(supabase: ReturnType<typeof salesClient>, quote: { i
   const { error: recordError } = await supabase
     .from("quote_requests")
     .update({
+      notification_email: emailTo.join(", "),
       notification_status: "sent",
       notification_error: null,
       resend_id: typeof emailResult?.id === "string" ? emailResult.id : null,
@@ -215,7 +228,7 @@ serve(async (request) => {
   }
 
   if (!payload || typeof payload !== "object") return jsonResponse({ error: "Invalid request body" }, 400, origin);
-  const emailTo = Deno.env.get("QUOTE_EMAIL_TO") ?? "bslbinod@gmail.com";
+  const emailTo = quoteRecipients();
   if (payload.action === "retry_sales_email") {
     const authorization = request.headers.get("Authorization");
     const url = Deno.env.get("SUPABASE_URL");
@@ -303,7 +316,7 @@ serve(async (request) => {
         user_agent: clean(request.headers.get("User-Agent"), 500),
       },
       submission_fingerprint_value: submissionFingerprint,
-      notification_recipient: emailTo,
+      notification_recipient: emailTo.join(", "),
     },
   );
   const saved = Array.isArray(savedRows) ? savedRows[0] : savedRows;
