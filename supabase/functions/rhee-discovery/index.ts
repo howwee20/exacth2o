@@ -467,6 +467,8 @@ async function sensorInventory(machine: Machine) {
     occupiedValves,
     occupiedPots,
     holds,
+    // Sensor adapters that are not answering; filled in from the controller's report by inventory().
+    darkAdapters: new Set<string>(),
   };
 }
 const RUNTIME_COLUMNS = "controller_state,state_fresh_until,raw_status";
@@ -485,7 +487,7 @@ async function readinessFor(machine: Machine) {
   ]);
   const state = autopairReadiness({ label: machine.label, runtime: requireData(rt), executor: requireData(ex) });
   // A machine can still have a fresh heartbeat after the reported probe reader address expires.
-  if (state.ready && !machine.reader) return {ready:false, reasons:[readerHold(machine)]};
+  if (state.ready && !machine.reader) return {...state, ready:false, reasons:[readerHold(machine)]};
   return state;
 }
 async function inventory(machine: Machine) {
@@ -500,7 +502,9 @@ async function inventory(machine: Machine) {
       .eq("device_id", device).eq("active", true).limit(1),
   ]);
   if (requireData(cs).length) throw Error("Another Autopair session is open on " + machine.label + ".");
-  return {...sensors, runtime:requireData(rt), executor:requireData(ex)};
+  const runtime = requireData(rt), dark = runtime.raw_status?.sensor_boards_dark;
+  return {...sensors, runtime, executor:requireData(ex),
+    darkAdapters: new Set<string>(Array.isArray(dark) ? dark.filter((board: unknown) => typeof board === "string") : [])};
 }
 // Events use physical valve routes, independently of any proposed sensor-to-pot match.
 async function calibrationGraph(r: Run, m: Machine) {
@@ -620,7 +624,8 @@ function checkSelection(i: Inventory, setup: Setup, installed: Match[] = []) {
   }
   return coefficients;
 }
-// No pulse while the machine is locked, stale or has a dark board: the same reasons the portal shows.
+// No pulse while the machine is closing its valves, stale or missing a relay board: the same reasons the portal shows.
+// A sensor adapter that is not answering does not stop the machine; its probes are left out of the run instead.
 function checkController(i: Inventory) {
   const readiness = autopairReadiness({ label: i.machine.label, runtime: i.runtime, executor: i.executor });
   if (!readiness.ready) throw new Outage(readiness.reasons.join(" "));
@@ -635,7 +640,7 @@ function probes(i: Awaited<ReturnType<typeof sensorInventory>>): Probe[] {
       const key = s.boardSerialId + ":" + s.address;
       if (
         !s.boardSerialId || !s.address || used.has(key) ||
-        i.occupiedSensors.has(key)
+        i.occupiedSensors.has(key) || i.darkAdapters.has(s.boardSerialId)
       ) return [];
       if (seen.has(key)) {
         throw Error("Duplicate sensor identity in controller inventory.");

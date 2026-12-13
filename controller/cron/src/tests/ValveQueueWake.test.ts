@@ -1,6 +1,7 @@
 jest.mock('i2c-bus', () => ({ openSync: jest.fn() }))
 
 import StateMachine from '../StateMachine'
+import { OutletFaults } from '../services/OutletFaults'
 import { BullQueueService } from '../services/BullQueueService'
 import { RulesEngineService } from '../services/RulesEngineService'
 import { DEFAULT_TIMING } from '../config/constants'
@@ -30,6 +31,7 @@ function job(order: number, state = 'DELAY') {
 
 function machine() {
   const m = Object.create(StateMachine.prototype) as any
+  Object.assign(m, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
   m.state = MachineState.RUNNING
   m.openValvePairId = null
   m.lastValveClosedAt = null

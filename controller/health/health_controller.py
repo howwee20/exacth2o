@@ -139,10 +139,14 @@ def valve_lock_health(arbiter=None, watchdog_file=None, backend=None, relay=_ASK
     itself. A cron restart forgets its fault while the watchdog keeps the boards off, so the
     watchdog's saved state counts on its own. The relay agent is asked live. "checked" is False
     when any of them could not be read; that is never reported as unlocked.
+
+    The lock clears itself once cron confirms every output closed. "outlets" lists the outlets
+    whose own last close was not confirmed; only those are held back, the machine is not.
     """
     path = VALVE_WATCHDOG_STATE_FILE if watchdog_file is None else watchdog_file
     reasons = []
     unread = []
+    outlets = []
     checked = False
     if arbiter is None:
         response = fetch_json(f"{CRON_BASE}/valves/arbiter", timeout=3)
@@ -152,6 +156,9 @@ def valve_lock_health(arbiter=None, watchdog_file=None, backend=None, relay=_ASK
         fault = (arbiter.get("arbiter") or {}).get("fault")
         if isinstance(fault, dict):
             reasons.append(str(fault.get("reason") or "valve fault"))
+        for outlet in arbiter.get("outletFaults") or []:
+            if isinstance(outlet, dict) and isinstance(outlet.get("relayAddress"), int) and isinstance(outlet.get("address"), int):
+                outlets.append({"relayAddress": outlet["relayAddress"], "address": outlet["address"], "at": outlet.get("at")})
     watchdog_checked = False
     if path:
         try:
@@ -182,11 +189,14 @@ def valve_lock_health(arbiter=None, watchdog_file=None, backend=None, relay=_ASK
         unread.insert(0, "the valve scheduler did not answer")
     elif path and not watchdog_checked:
         unread.insert(0, "the valve watchdog state could not be read")
-    return {
+    lock = {
         "checked": checked and (watchdog_checked or not path) and relay_checked,
         "locked": bool(reasons),
         "reason": "; ".join(reasons or unread) or None,
     }
+    if outlets:
+        lock["outlets"] = outlets
+    return lock
 
 
 def api_health():

@@ -45,6 +45,24 @@ const autopair = (pot: number, experiments: readonly PortalExperiment[]) => {
 };
 
 describe("one availability rule for study setup and both AutoPair screens", () => {
+  it("holds back only the pots read through a sensor adapter that is not answering, and names the adapter", () => {
+    const healthy = builderPots([]);
+    const dark = experimentFieldPots(FIELD_MAP, pairings, experimentPotHolds([]), ["D30GQN2D"])!;
+    // With no study running, the free pots read through D30GQN2D are the calibration pots, 13 and 49.
+    const onAdapter = [...healthy.available].filter(([, pairing]) => pairing?.sensor_key.startsWith("D30GQN2D:")).map(([pot]) => pot);
+    expect(onAdapter).toEqual(expect.arrayContaining([...calPots, 13, 49]));
+    expect([...dark.sensorDown].sort((a, b) => a - b)).toEqual(onAdapter.sort((a, b) => a - b));
+    for (const pot of onAdapter) {
+      expect(dark.available.has(pot)).toBe(false);
+      expect(dark.occupancy.get(pot)).toBe("Sensor adapter D30GQN2D not answering");
+    }
+    // Every other pot is exactly as free as before, and a pot waiting for AutoPair has no sensor to lose.
+    expect(dark.available.size).toBe(healthy.available.size - onAdapter.length);
+    expect(dark.unpaired).toEqual(healthy.unpaired);
+    expect(dark.locked).toEqual(healthy.locked);
+    expect(healthy.sensorDown.size).toBe(0);
+  });
+
   it("counts pots a study holds, locked valves and unconfirmed valves apart from pots waiting for AutoPair", () => {
     const pots = builderPots(catalog);
     const inUse = [...pots.occupancy.keys()];

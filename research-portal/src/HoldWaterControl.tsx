@@ -94,7 +94,7 @@ export function HoldWaterControl({ client, destination, label, identity, renewMs
       failures = 0;
       const reply = result.data;
       if (reply.available === false) setAvailability({ state: 'unavailable', message: 'Hold-to-water is not commissioned on this controller.' });
-      else if (reply.ready === false) setAvailability({ state: 'unavailable', message: reply.fault ? `Manual watering is paused: ${reply.fault}. An operator must check the outlets and reconcile.` : 'The controller is recovering from a valve fault. Manual watering is paused until it is reconciled.' });
+      else if (reply.ready === false) setAvailability({ state: 'unavailable', message: reply.fault ? `Valves closing: ${reply.fault}` : 'Valves closing' });
       else if (reply.configRewrite) {
         setAvailability({ state: 'busy', message: 'A pairing change is being applied on the controller. Manual watering resumes when it finishes.' });
         timer = setTimeout(() => void check(), 2000);

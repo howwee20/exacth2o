@@ -1,5 +1,6 @@
 import { EndReason, HoldAction, HoldError, HoldRoute, HoldSession, HoldSignal, ManualHoldManager } from './services/ManualHoldManager'
 import { ValveArbiter, monotonicMs } from './services/ValveArbiter'
+import { OutletFaults } from './services/OutletFaults'
 import { IPairing, MachineState, PairingState, PairingStateType } from './types'
 import { ApiService } from './services/ApiService'
 import { PairingService } from './services/PairingService'
@@ -49,6 +50,10 @@ class StateMachine {
   // The single arbitration policy every opening path consults before taking openValvePairId.
   private arbiter: ValveArbiter
   private watchdogReconciled = false
+  private outletFaults = new OutletFaults(process.env.OUTLET_FAULT_STATE_FILE || '/app/config/outlet-faults.json')
+  // Timed pulses whose close failed: their eventual close is a recovery, not proof the relay answers.
+  private pulsesWithFailedClose = new Set<string>()
+  private holdsWithFailedClose = new Set<string>()
   private valveInventory: { at: number; keys: Set<string> } | null = null
 
   constructor(apiURL: string, standardDelayTime: number = DEFAULT_TIMING.STANDARD_DELAY) {
@@ -70,6 +75,8 @@ class StateMachine {
       Number(process.env.MANUAL_PULSE_MAX_COMMAND_VALVE_MILLISECONDS || 120_000),
       {
         onClosed: (request) => {
+          // A watering a person started on this outlet closed cleanly: its fault, if any, is over.
+          if (!this.pulsesWithFailedClose.delete(request.pulseId)) this.clearOutletFault(Number(request.relayAddress), Number(request.address))
           if (this.openValvePairId !== `manual:${request.pulseId}`) return
           this.openValvePairId = null
           this.lastValveClosedAt = Date.now()
@@ -77,6 +84,8 @@ class StateMachine {
         },
         // The output stays owned, so nothing else opens and the watchdog sees it past its deadline.
         onCloseFailed: (request, error) => {
+          this.pulsesWithFailedClose.add(request.pulseId)
+          this.outletFaults.record(Number(request.relayAddress), Number(request.address), 'close unconfirmed')
           this.openValvePairId = `manual:${request.pulseId}`
           this.arbiter.recordFault(`timed pulse ${request.pulseId} close unconfirmed: ${error instanceof Error ? error.message : String(error)}`, 'close_failed')
         },
@@ -95,7 +104,11 @@ class StateMachine {
         open: (session) => this.openManualHold(session),
         close: (session) => this.closeManualHold(session),
         release: (session, reason) => this.releaseManualHold(session, reason),
-        onFault: (session, error) => this.arbiter.recordFault(`hold ${session.sessionId} close unconfirmed: ${error instanceof Error ? error.message : String(error)}`, 'close_failed'),
+        onFault: (session, error) => {
+          this.holdsWithFailedClose.add(session.sessionId)
+          this.outletFaults.record(session.route.relayAddress, session.route.address, 'close unconfirmed')
+          this.arbiter.recordFault(`hold ${session.sessionId} close unconfirmed: ${error instanceof Error ? error.message : String(error)}`, 'close_failed')
+        },
       },
       {
         leaseMs: Number(process.env.MANUAL_HOLD_LEASE_MS || 2_500),
@@ -580,6 +593,14 @@ class StateMachine {
 
       this.applyLivePairingConfig(pairing, livePairing)
 
+      // An outlet whose last close was not confirmed is skipped; every other outlet carries on.
+      const outletFault = this.outletFaults.get(Number(pairing.Valve.relayAddress), Number(pairing.Valve.address))
+      if (outletFault) {
+        await this.logValveOpenBlocked(pairId, `valve fault on this outlet since ${outletFault.at}; a watering started by a person that closes cleanly clears it`)
+        pairing.nextTransitionTime = Date.now() + pairing.timingRules.intervalTime
+        return 'IDLE'
+      }
+
       const decision = getValveOpenSafetyDecision(
         pairing,
         Date.now(),
@@ -790,6 +811,7 @@ class StateMachine {
       } catch (logError) {
         console.error(`Failed to write valve-close error log for ${pairId}:`, logError)
       }
+      this.outletFaults.record(Number(pairing.Valve.relayAddress), Number(pairing.Valve.address), 'close unconfirmed')
       pairing.valveOpened = true
       this.openValvePairId = pairId
       pairing.nextTransitionTime = Date.now() + DEFAULT_TIMING.STANDARD_VALVE_CLOSE
@@ -968,6 +990,7 @@ class StateMachine {
     try {
       await this.closeAutomaticPulseWithFallback(closeTarget)
     } catch (error) {
+      this.outletFaults.record(closeTarget.relayAddress, closeTarget.address, 'close unconfirmed')
       this.arbiter.recordFault(`automatic valve ${pairId} close unconfirmed during manual takeover`, 'close_failed')
       throw new HoldError(`Automatic valve ${pairId} did not confirm closed; check the outlet`, 'failed')
     }
@@ -1035,6 +1058,10 @@ class StateMachine {
   }
 
   private releaseManualHold(session: HoldSession, reason: EndReason): void {
+    // A hold that opened and closed cleanly shows this outlet's relay answering again.
+    if (!this.holdsWithFailedClose.delete(session.sessionId) && session.openedMono != null) {
+      this.clearOutletFault(session.route.relayAddress, session.route.address)
+    }
     if (this.openValvePairId === `hold:${session.sessionId}`) {
       this.openValvePairId = null
       this.lastValveClosedAt = Date.now()
@@ -1107,6 +1134,7 @@ class StateMachine {
       holds: this.manualHoldManager.snapshot(),
       arbiter: this.arbiter.snapshot(),
       watchdogReconciled: this.watchdogReconciled,
+      outletFaults: this.outletFaults.list(),
     }
   }
 
@@ -1125,17 +1153,37 @@ class StateMachine {
     void this.wakeNextValveWaiter()
   }
 
-  /** The independent watchdog forced every output off. Nothing opens until reconciled. */
+  /**
+   * The independent watchdog forced every output off. Nothing opens until every output is confirmed
+   * closed, which the watchdog asks for by itself every few seconds (recoverFromWatchdogTrip).
+   */
   recordWatchdogTrip(reason: string) {
     this.watchdogReconciled = false
     this.arbiter.recordFault(`valve watchdog: ${reason}`, 'watchdog')
   }
 
-  /** After an operator confirms every outlet is closed: close all again, then clear faults. */
+  /**
+   * The watchdog asks for this every few seconds while it holds every output off, so a restart
+   * clears with nobody present. It throws, and the lock stays, while a close cannot be confirmed.
+   */
+  async recoverFromWatchdogTrip(reason: string) {
+    if (![MachineState.RUNNING, MachineState.STOPPED].includes(this.state)) throw new Error('Controller is still starting')
+    // A restart forgets the trip the watchdog is still holding.
+    if (!this.arbiter.fault) this.recordWatchdogTrip(reason)
+    return this.reconcileValveFault(`automatic, every output confirmed closed after: ${reason}`)
+  }
+
+  private clearOutletFault(relayAddress: number, address: number) {
+    if (!this.outletFaults.clear(relayAddress, address)) return
+    void this.apiService.postData(API_ENDPOINTS.LOGS, { level: 'warn', message: `Valve fault cleared on outlet ${relayAddress}:${address}: a watering closed cleanly`, source: 'StateMachine' })
+      .catch((error) => console.error('Outlet fault log write failed', error))
+  }
+
+  /** Close every output again and, once that is confirmed, clear the machine-wide fault. */
   async reconcileValveFault(note: string) {
     if (this.manualHoldManager.snapshot().active) throw new Error('A manual hold is still active')
     if (this.manualPulseManager.hasActivePulse() && !this.manualPulseManager.unclosedPulseId()) throw new Error('A timed pulse is still active')
-    this.valveService.closeAllValves()
+    this.valveService.closeAllAndRelease()
     if (this.manualPulseManager.hasActivePulse()) await this.manualPulseManager.reconcileUnclosed()
     const automatic = this.wateringPulseLedger.activePulse()
     if (automatic) await this.wateringPulseLedger.completeActive(automatic.pairId)

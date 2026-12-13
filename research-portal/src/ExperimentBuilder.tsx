@@ -247,9 +247,14 @@ function ExperimentBuilderContent({
   const installedCurves=useMemo(()=>[...controllerLibrary(config?.calibrations??[]).keys()],[config?.calibrations]);
   // Each system has its own record: whether calibration is on, its valve map and its usual curve.
   const machine = useSystemMachine(projectId, deviceId, Boolean(deviceId) && !recordingOnly);
-  // Read while AutoPair is offered: Start waits until the server would accept it.
-  const autopairReadiness = useAutopairReadiness(projectId, deviceId, Boolean(deviceId) && !recordingOnly && (!editing || editMap) && (unpairedPots.size > 0 || draft.assignments.length > 0));
+  // Read while the pot map is shown, never for a saved record. AutoPair's Start waits until the server would accept a pulse.
+  // Creating an experiment waits on one thing only: a controller that is not connected.
+  const autopairReadiness = useAutopairReadiness(projectId, deviceId, Boolean(deviceId) && !recordingOnly && (!editing || editMap) && (!requestedRun || unpairedPots.size > 0 || draft.assignments.length > 0));
   const autopairReady = autopairReadiness?.ready === true;
+  const controllerOffline = autopairReadiness?.connected === false;
+  // The same list between polls is the same value, so the pot map is not rebuilt every 30 s.
+  const darkKey = autopairReadiness?.darkAdapters?.join(",") ?? "";
+  const darkAdapters = useMemo(() => darkKey ? darkKey.split(",") : [], [darkKey]);
   const scope = useMemo<DiscoveryScope>(()=>({projectId,deviceId}),[projectId,deviceId]);
   const usualCurve=(machine?.defaultCurve??"").toLowerCase();
   const selectedCurve = draft.bench_calibration_name
@@ -315,7 +320,7 @@ function ExperimentBuilderContent({
     () => activeExperimentPotOccupancy(experiments, editedExperimentId, pairings, holds),
     [editedExperimentId, experiments, pairings, holds],
   );
-  const fieldPots = useExperimentFieldPots(fieldMap, pairings, holds);
+  const fieldPots = useExperimentFieldPots(fieldMap, pairings, holds, darkAdapters);
   useEffect(()=>{
     if(!fieldMap)return;
     let mounted=true;
@@ -357,7 +362,7 @@ function ExperimentBuilderContent({
   const holdReason=autopairReadiness?.reasons.join(" ");
   const needPairing = unpairedPots.size > 0;
   const wantsWater = draft.mode === "controlled" && draft.assignments.some(a=>a.watering_enabled && a.target_vwc_percent != null);
-  const directStart = wantsWater && autopairReady && !discovery && !calibrationRunning;
+  const directStart = wantsWater && !controllerOffline && !discovery && !calibrationRunning;
   const pairBlock = discovery ? `AutoPair is open for ${discovery.setup.name}.` :
     machine?.reason || (calibrationRunning ? "Finish the open AutoPair run first." :
     !selectedCurve ? "Choose an installed soil curve." :
@@ -404,7 +409,7 @@ function ExperimentBuilderContent({
       available.set(pot, pairing); assignable.add(pairing.name);
       if (!pairing.sensor_key) unpaired.add(pot);
     }
-    return { byPot, model: { fieldMap, available, occupancy, assignable, potNumbers, unpaired, locked: new Set<number>(), unconfirmed: new Set<number>() } };
+    return { byPot, model: { fieldMap, available, occupancy, assignable, potNumbers, unpaired, locked: new Set<number>(), unconfirmed: new Set<number>(), sensorDown: new Set<number>() } };
   }, [recordingOnly, editing, repeatedNumbers, listedPairings]);
   // A system without valves keeps Control in its usual place, switched off, and records observations instead.
   const shownModes = recordingOnly || offerObservation || recordingTypeHref ? [...modeOptions, observationOption] : modeOptions;
@@ -1198,7 +1203,7 @@ function ExperimentBuilderContent({
 
             {!controlPlan && (!editing || (editMap && (needPairing || matchesEdit))) && !recordingOnly && nativeSetup && machine && !usingRun && (selectedNumbers.length>0 || matchesEdit) ? <footer className="experiment-builder-actions">
               {showSetup && needPairing && <p role="status">{pairBlock || `${potRanges(testPaired ? selectedNumbers : [...unpairedPots])} · ${machine.pulseSeconds} s per tested outlet · ${selectedCurve}`}</p>}
-              {showSetup && !needPairing && !editing && !directStart && ((wantsWater && holdReason) || (discovery && pairBlock)) ? <p role="status">{(wantsWater && holdReason) || pairBlock}</p> : null}
+              {showSetup && !needPairing && !editing && !directStart && ((wantsWater && controllerOffline && holdReason) || (discovery && pairBlock)) ? <p role="status">{(wantsWater && controllerOffline && holdReason) || pairBlock}</p> : null}
               {discovery && (!editing || matchesEdit) ?
                 <button type="button" className={needPairing || editing ? "is-primary" : "is-secondary"} disabled={busy || discoveryBusy}
                   onClick={()=>openRun(discovery.id)}>{discovery.status==="review"?"Review AutoPair":"Resume AutoPair"}</button> :
@@ -1211,7 +1216,7 @@ function ExperimentBuilderContent({
               <footer className="experiment-builder-actions is-confirming">
                 <div className="xb-confirm" ref={confirmRef} tabIndex={-1} role="group" aria-label={editing ? "Ready to save" : "Ready to start"}>
                   <h3>{editing ? "Ready to save" : "Ready to start"}</h3>
-                  {!editing && nativeSetup && wantsWater && !autopairReady && <p role="status">{holdReason || "Checking controller…"}</p>}
+                  {!editing && nativeSetup && wantsWater && controllerOffline && <p role="status">{holdReason}</p>}
                   <p>
                     {draft.assignments.length} {draft.assignments.length === 1 ? "pot" : "pots"} · {modeLabel}{draft.start_date ? ` · Record starts ${draft.start_date.slice(0, 10)}` : " · Starts today"}
                     {" · "}
@@ -1254,7 +1259,7 @@ function ExperimentBuilderContent({
                     type="button"
                     className="is-primary"
                     onClick={() => void startExperiment()}
-                    disabled={busy || !occupancyKnown || fieldSelectionBlocked || calibrationRunning || validationIssues.length > 0 || (!editing && nativeSetup && wantsWater && !autopairReady)}
+                    disabled={busy || !occupancyKnown || fieldSelectionBlocked || calibrationRunning || validationIssues.length > 0 || (!editing && nativeSetup && wantsWater && controllerOffline)}
                   >
                     {busy
                       ? <Loader2 className="chart-loading-spinner" size={16} />

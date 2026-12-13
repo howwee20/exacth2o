@@ -58,9 +58,15 @@ export class GpioRelayBackend {
     if (reply.active) throw new Error('Relay agent did not confirm every valve closed')
   }
 
-  /** The independent watchdog: every output off and locked until reconciled. */
+  /** The independent watchdog: every output off and locked until every output is confirmed closed. */
   trip(): void { this.request({ op: 'trip' }) }
-  release(): void { this.request({ op: 'reconcile' }) }
+  /** Whether the agent holds its lock: the watchdog's, or its own after a write it could not make. */
+  isTripped(): boolean { return this.request({ op: 'status' }).tripped === true }
+  /** Closes every output and, only if that is confirmed, releases the agent's lock. */
+  release(): void {
+    const reply = this.request({ op: 'reconcile' })
+    if (reply.active || reply.tripped) throw new Error('Relay agent did not confirm every valve closed')
+  }
 }
 
 export function gpioRelayFromEnv(env: NodeJS.ProcessEnv = process.env): GpioRelayBackend | null {

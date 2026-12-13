@@ -5,12 +5,14 @@ function harness(initial: WatchdogState | null = null) {
   let next: ArbiterStatus | Error = { owner: null }
   const events: string[] = []
   const saved: WatchdogState[] = []
+  let refuseRecover = false
   const io: WatchdogIO = {
     mono: () => now,
     poll: async () => { if (next instanceof Error) throw next; return next },
     assertReset: () => { events.push('reset-low') },
     releaseReset: () => { events.push('reset-high') },
     notifyTrip: async () => { events.push('notify') },
+    recover: async () => { events.push('recover'); if (refuseRecover) throw new Error('recover refused 409') },
     save: (state) => { saved.push({ ...state }) },
     log: () => undefined,
   }
@@ -18,6 +20,7 @@ function harness(initial: WatchdogState | null = null) {
   return {
     watchdog, events, saved,
     set: (status: ArbiterStatus | Error) => { next = status },
+    refuseRecover: (refuse: boolean) => { refuseRecover = refuse },
     tickAt: async (ms: number) => { now = ms; await watchdog.tick() },
   }
 }
@@ -73,7 +76,7 @@ describe('independent valve watchdog', () => {
     expect(h.events).toEqual(['reset-low'])
   })
 
-  it('holds the lockout, re-asserting it, until cron acknowledges and an operator reconciles', async () => {
+  it('holds the lockout, re-asserting it, until cron confirms every output closed', async () => {
     const h = harness()
     h.set(hold(500))
     await h.tickAt(0)
@@ -89,17 +92,103 @@ describe('independent valve watchdog', () => {
     h.set({ owner: null, arbiter: { fault: { reason: 'valve watchdog: stalled', source: 'watchdog' } } })
     await h.tickAt(3_000)
     expect(h.watchdog.state.acknowledged).toBe(true)
-    await h.tickAt(3_250)
-    expect(h.events.at(-1)).toBe('reset-low')
-    // A restart loses the in-memory fault but must NOT count as reconciliation.
+    // A restart loses the in-memory fault but must NOT count as confirmation.
     h.set({ owner: null, arbiter: { fault: null } })
-    await h.tickAt(3_400)
-    expect(h.events.at(-1)).toBe('reset-low')
-    // Operator reconciles: explicit acknowledgement, fault cleared, nothing open.
+    await h.tickAt(3_250)
+    expect(h.watchdog.state.tripped).toBe(true)
+    expect(h.events).not.toContain('reset-high')
+    // cron closed everything and said so: fault cleared, nothing open.
     h.set({ owner: null, arbiter: { fault: null }, watchdogReconciled: true })
     await h.tickAt(3_500)
     expect(h.events.at(-1)).toBe('reset-high')
     expect(h.watchdog.state.tripped).toBe(false)
+  })
+
+  it('a restart lock clears itself: cron is asked to confirm every output closed, and the lockout is released', async () => {
+    const h = harness()
+    await h.tickAt(0)
+    // cron restarts: silent for longer than five seconds with nothing known open.
+    h.set(new Error('connect ECONNREFUSED'))
+    await h.tickAt(250)
+    await h.tickAt(5_500)
+    expect(h.watchdog.state).toMatchObject({ tripped: true, reason: 'cron_svc unresponsive; valve ownership cannot be established' })
+    // cron is back and knows nothing of the trip.
+    h.set({ owner: null, arbiter: { fault: null }, watchdogReconciled: false })
+    await h.tickAt(40_000)
+    expect(h.events.at(-1)).toBe('notify')
+    h.set({ owner: null, arbiter: { fault: { reason: 'valve watchdog: cron_svc unresponsive', source: 'watchdog' } }, watchdogReconciled: false })
+    await h.tickAt(40_250)
+    await h.tickAt(40_500)
+    expect(h.events.slice(-2)).toEqual(['reset-low', 'recover'])
+    // cron closed every output and cleared its fault.
+    h.set({ owner: null, arbiter: { fault: null }, watchdogReconciled: true })
+    await h.tickAt(40_750)
+    expect(h.events.at(-1)).toBe('reset-high')
+    expect(h.watchdog.state).toMatchObject({ tripped: false, reason: null })
+    expect(h.saved.at(-1)?.tripped).toBe(false)
+  })
+
+  it('the lockout stays while cron cannot confirm a close, and cron is asked again every five seconds, not every tick', async () => {
+    const h = harness({ tripped: true, reason: 'pulse output manual:c1 reported past its deadline for more than 5000 ms', trippedAtWall: '2026-12-13T15:00:00Z', acknowledged: true })
+    h.refuseRecover(true)
+    h.set({ owner: { key: 'manual:c1', kind: 'pulse', deadlineInMs: 0 }, arbiter: { fault: { reason: 'valve watchdog: past its deadline', source: 'watchdog' } } })
+    for (let t = 0; t <= 12_000; t += 250) await h.tickAt(t)
+    expect(h.events.filter((event) => event === 'recover')).toHaveLength(3)
+    expect(h.events).not.toContain('reset-high')
+    expect(h.watchdog.state.tripped).toBe(true)
+    // The close is confirmed at last.
+    h.refuseRecover(false)
+    h.set({ owner: null, arbiter: { fault: null }, watchdogReconciled: true })
+    await h.tickAt(12_250)
+    expect(h.events.at(-1)).toBe('reset-high')
+  })
+
+  it('a cron restart that forgot an acknowledged trip is asked to recover, so the lockout is never left with nobody to clear it', async () => {
+    const h = harness({ tripped: true, reason: 'cron_svc unresponsive; valve ownership cannot be established', trippedAtWall: '2026-12-07T19:36:00Z', acknowledged: true })
+    h.set({ owner: null, arbiter: { fault: null }, watchdogReconciled: false })
+    await h.tickAt(0)
+    expect(h.events).toEqual(['reset-low', 'reset-low', 'recover'])
+  })
+
+  it('forces every output off when cron keeps reporting a close it could not confirm with nothing owned', async () => {
+    const h = harness()
+    h.set({ owner: null, arbiter: { fault: { reason: 'automatic valve 712-1625 close unconfirmed during manual takeover', source: 'close_failed' } } })
+    await h.tickAt(0)
+    await h.tickAt(9_750)
+    expect(h.events).toEqual([])
+    await h.tickAt(10_250)
+    expect(h.events).toEqual(['reset-low'])
+    expect(h.watchdog.state.reason).toContain('cron reports a valve fault')
+  })
+
+  it('takes over a relay agent that locked itself, so that lock also clears once every output is confirmed closed', async () => {
+    let now = 0, agentLocked = false
+    const events: string[] = []
+    let next: ArbiterStatus = { owner: null, arbiter: { fault: null } }
+    const watchdog = new ValveWatchdog({
+      mono: () => now, poll: async () => next,
+      assertReset: () => { events.push('reset-low') }, releaseReset: () => { events.push('reset-high'); agentLocked = false },
+      notifyTrip: async () => { events.push('notify') }, recover: async () => { events.push('recover') },
+      backendLocked: () => agentLocked, save: () => undefined, log: () => undefined,
+    })
+    const tickAt = async (ms: number) => { now = ms; await watchdog.tick() }
+    await tickAt(0)
+    expect(events).toEqual([])
+    agentLocked = true
+    // Asked every five seconds, not on every tick.
+    await tickAt(250)
+    expect(events).toEqual([])
+    await tickAt(5_000)
+    expect(events).toEqual(['reset-low'])
+    expect(watchdog.state.reason).toBe('GPIO relay agent locked itself')
+    next = { owner: null, arbiter: { fault: { reason: 'valve watchdog: GPIO relay agent locked itself', source: 'watchdog' } } }
+    await tickAt(5_250)
+    await tickAt(5_500)
+    expect(events.at(-1)).toBe('recover')
+    next = { owner: null, arbiter: { fault: null }, watchdogReconciled: true }
+    await tickAt(5_750)
+    expect(events.at(-1)).toBe('reset-high')
+    expect(watchdog.state.tripped).toBe(false)
   })
 
   it('a watchdog restart keeps a persisted lockout asserted from the first moment', () => {

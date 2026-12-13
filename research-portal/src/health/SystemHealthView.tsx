@@ -54,7 +54,11 @@ export function SystemHealthView({
   const snapshotAt = healthTimestampMs(snapshot?.captured_at);
   const useRuntimeReport = runtimeAt !== null && (snapshotAt === null || runtimeAt >= snapshotAt);
   const valveLock = healthRecord(healthRecord(useRuntimeReport ? runtimeState?.raw_status : snapshot?.raw_status).valve_lock);
-  const valveIssue = valveLock.locked === true ? healthString(valveLock.reason) ?? "Valves locked" : null;
+  const valveFaults = (Array.isArray(valveLock.outlets) ? valveLock.outlets : []).map(healthRecord)
+    .map(outlet => `0x${Number(outlet.relayAddress).toString(16)}:${outlet.address}`);
+  // The machine-wide state clears itself; an outlet whose close was not confirmed is named alone.
+  const valveIssue = valveLock.locked === true ? healthString(valveLock.reason) ?? "Valves closing"
+    : valveFaults.length ? `Valve fault · outlet ${valveFaults.join(", ")}` : null;
   const recordedAt = useRuntimeReport ? runtimeState?.state_observed_at : snapshot?.captured_at;
   const connection = controllerPresence({stateFreshUntil:runtimeState?.state_fresh_until,
     stateObservedAt:recordedAt,

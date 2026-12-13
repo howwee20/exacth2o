@@ -138,7 +138,7 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
         const rhee = body.projectId === mainProject;
         if(body.action==='start')pairingWrites.push(body.action);
         data = body.action === 'machine' ? { machine: rhee ? rheeShownMachine : null }
-          : body.action === 'readiness' ? { readiness: { ready: false, reasons: ['Valves are locked on Rhee: watchdog. Check every outlet, then clear the lock.'] } } : { run: null };
+          : body.action === 'readiness' ? { readiness: { ready: false, reasons: ['Rhee has not reported recently.'], darkAdapters: [], connected: false } } : { run: null };
       } else if (url.pathname === '/functions/v1/experiment-builder') {
         const body = route.request().postDataJSON();
         builderRequests.push(body);
@@ -316,8 +316,9 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByRole('region', { name: 'AutoPair live traces' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Sensor chart' })).toBeVisible();
     await expect(page.getByRole('button',{name:'AutoPair, then create'})).toBeDisabled();
-    await expect(page.getByText('Watering unavailable.',{exact:true})).toBeVisible();
-    await expect(page.getByText(/watchdog|check every outlet|clear the lock/i)).toHaveCount(0);
+    // A controller that is not connected is the one thing the form waits on, and it says exactly that.
+    await expect(page.getByText('Rhee has not reported recently.',{exact:true})).toBeVisible();
+    await expect(page.getByText(/watering unavailable|check every outlet|clear the lock/i)).toHaveCount(0);
     expect(pairingWrites).toEqual([]);
     await page.screenshot({ path: test.info().outputPath('optional-autocalibration.png'), fullPage: true });
     expect(calibrationWrites).toEqual([]);

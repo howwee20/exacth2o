@@ -38,6 +38,8 @@ async function open(page: Page, role: 'researcher' | 'viewer', found = true) {
         else if (body.action === 'status' || body.action === 'tick') data = { run: null };
         else if (body.action === 'record') data = { run: found && body.id === RUN ? record : null };
         else if (body.action === 'trace') data = { trace: null, coverage: null };
+        // Sent by the New experiment form a researcher goes on to; the record's own reads are checked before that.
+        else if (body.action === 'readiness') data = { readiness: { ready: true, reasons: [], darkAdapters: [], connected: true } };
         else throw Error('A saved record must not send ' + body.action);
         break; }
       case 'device_runtime_state': case 'latest_device_state': case 'commissioning_sessions': data = null; break;

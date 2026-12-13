@@ -300,18 +300,23 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
   expect(events).toEqual(['start','apply','preflight','claim','launch','close']);
 });
 
-test('unlocking while looking at traces never arms or starts a valve',async({page})=>{
+test('valves finishing closing while looking at traces never arms or starts a valve',async({page})=>{
   await open(page,'/portal?view=new-experiment');
   let ready=false;const writes:string[]=[];
   await page.route('**/functions/v1/rhee-discovery',async r=>{
     const {action}=r.request().postDataJSON();
     if(!['machine','readiness','status','record'].includes(action))writes.push(action);
-    await r.fulfill({json:action==='machine'?{machine:rheeShownMachine}:action==='readiness'?{readiness:{ready,reasons:ready?[]:['Valves are locked on Test: watchdog.']}}:{run:null}});
+    await r.fulfill({json:action==='machine'?{machine:rheeShownMachine}:action==='readiness'?{readiness:{ready,reasons:ready?[]:['Valves closing on Test: valve watchdog: cron_svc unresponsive.'],darkAdapters:[],connected:true}}:{run:null}});
   });
   await page.clock.install();
   await page.reload();await page.getByLabel('Experiment name',{exact:true}).fill('View live readings');
-  await mapPot(page,13).click();await page.getByRole('button',{name:'View AutoPair'}).click();
+  await mapPot(page,13).click();
+  // Valves that are still closing hold back a pulse, never the experiment: creating stays open, with no reason to read.
+  await expect(page.getByRole('button',{name:/^Create/})).toBeEnabled();
+  await expect(page.getByText(/Valves closing|Watering unavailable/)).toHaveCount(0);
+  await page.getByRole('button',{name:'View AutoPair'}).click();
   await expect(page.getByRole('button',{name:'AutoPair, then create'})).toBeDisabled();
+  await expect(page.getByText('Valves closing on Test: valve watchdog: cron_svc unresponsive.',{exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'Pot 13 · M'})).toBeVisible();
   ready=true;await page.clock.fastForward(31000);
   await expect(page.getByRole('button',{name:'AutoPair, then create'})).toBeEnabled();

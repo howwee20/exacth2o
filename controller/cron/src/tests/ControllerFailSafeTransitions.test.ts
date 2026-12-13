@@ -3,12 +3,14 @@ jest.mock('i2c-bus', () => ({
 }))
 
 import StateMachine from '../StateMachine'
+import { OutletFaults } from '../services/OutletFaults'
 import { ValveService } from '../services/ValveService'
 import { MachineState } from '../types'
 
 describe('controller fail-safe transitions', () => {
   it('retires the active pulse after stop closes the valves, retaining its history', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.manualHoldManager = { stopAll: jest.fn().mockResolvedValue(undefined) }
     machine.state = MachineState.RUNNING
     machine.apiService = { postData: jest.fn().mockResolvedValue(undefined) }
@@ -28,6 +30,7 @@ describe('controller fail-safe transitions', () => {
 
   it('does not report STOPPED when close-all cannot be confirmed', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.manualHoldManager = { stopAll: jest.fn().mockResolvedValue(undefined) }
     machine.state = MachineState.RUNNING
     machine.apiService = { postData: jest.fn().mockResolvedValue(undefined) }
@@ -48,6 +51,7 @@ describe('controller fail-safe transitions', () => {
 
   it('keeps a pairing in VALVE_OPEN when automatic closure is unconfirmed', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.apiService = { postData: jest.fn().mockResolvedValue(undefined) }
     machine.wateringPulseLedger = {
       activePulse: jest.fn(() => ({
@@ -96,6 +100,7 @@ describe('manual hold route validation', () => {
   const inventory = [{ relayAddress: '0x24', address: '18' }, { relayAddress: '0x20', address: '5' }]
   const holdMachine = () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.state = MachineState.RUNNING
     machine.openValvePairId = null
     machine.valveInventory = null
@@ -123,6 +128,7 @@ describe('manual hold route validation', () => {
 
   it('ends an active hold before start() resets the shared valve lock', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     const order: string[] = []
     machine.openValvePairId = 'hold:test-hold-session'
     machine.manualHoldManager = {stopAll: jest.fn(async () => { order.push(`stop:${machine.openValvePairId}`) })}
@@ -134,6 +140,7 @@ describe('manual hold route validation', () => {
 
   it('start() keeps the lock for a timed pulse that will not close', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.openValvePairId = 'manual:c1:0x20:3'
     machine.manualHoldManager = {stopAll: jest.fn(async () => undefined)}
     machine.manualPulseManager = {closeActive: jest.fn(async () => { throw new Error('i2c') }), unclosedPulseId: () => 'c1:0x20:3'}
@@ -144,6 +151,7 @@ describe('manual hold route validation', () => {
 
   it('retries a hold close, then closes every output, and throws (keeping the lock) if both fail', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     const operate = jest.fn((): void => { throw new Error('relay busy') })
     const closeAll = jest.fn(() => { throw new Error('bus down') })
     machine.valveService = {calculateColumnAndPin: () => ({column:0,pin:0}), operateValve: operate, closeAllValves: closeAll}
@@ -163,6 +171,7 @@ describe('manual hold route validation', () => {
 
   it('never closes a valve that belongs to automatic watering', async () => {
     const machine = Object.create(StateMachine.prototype) as any
+    Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
     machine.valveService = {calculateColumnAndPin: jest.fn(), operateValve: jest.fn(), closeAllValves: jest.fn()}
     machine.openValvePairId = '712-1625'
     await machine.closeManualHold({sessionId:'test-hold-session',ownerId:'operator',route:{relayAddress:32,address:5,kind:'pot'}})

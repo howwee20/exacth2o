@@ -58,6 +58,16 @@ const watchdog = new ValveWatchdog({
       signal: AbortSignal.timeout(1_000),
     })
   },
+  ...(relay ? { backendLocked: () => relay.isTripped() } : {}),
+  recover: async (reason) => {
+    const response = await fetch(`${cronUrl}/valves/watchdog`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-exacth2o-controller-secret': secret },
+      body: JSON.stringify({ event: 'recover', reason }),
+      signal: AbortSignal.timeout(5_000),
+    })
+    if (!response.ok) throw new Error(`recover refused ${response.status}`)
+  },
   save: (state) => {
     writeFileSync(`${stateFile}.tmp`, JSON.stringify(state), { mode: 0o600 })
     renameSync(`${stateFile}.tmp`, stateFile)

@@ -7,8 +7,9 @@
 // keeps reporting an output past its deadline, the watchdog drives every relay
 // board's RESET line low: the I/O expanders return to their power-on state, which
 // is all relays off on these active-low boards. The lockout is kept (re-asserted on
-// every tick, including across cron restarts) until cron has acknowledged the trip
-// and an operator has reconciled it.
+// every tick, including across cron restarts) until cron has confirmed every output
+// closed. The watchdog asks cron for that itself, every few seconds, so a restart
+// clears with nobody present; while a close cannot be confirmed, the lockout stays.
 //
 // Limits it cannot remove, stated for bench verification: it needs this process and
 // the RESET wiring to work, and it acts only after the owner's deadline plus a grace
@@ -28,6 +29,10 @@ export interface WatchdogIO {
   assertReset(): void
   releaseReset(): void
   notifyTrip(reason: string): Promise<void>
+  /** GPIO relay machines only: whether the relay agent has locked itself. Throws when it cannot be asked. */
+  backendLocked?(): boolean
+  /** Asks cron to close every output again and, once that is confirmed, clear the trip. Rejects while it cannot. */
+  recover(reason: string): Promise<void>
   save(state: WatchdogState): void
   log(message: string): void
 }
@@ -45,6 +50,10 @@ export type WatchdogOptions = {
   automaticGraceMs?: number
   /** An automatic pulse without a reported close time is given this long. */
   automaticUnknownMs?: number
+  /** While tripped, cron is asked to confirm every output closed this often. */
+  recoverEveryMs?: number
+  /** A fault cron reports with no trip yet is given this long before every output is forced off. */
+  faultGraceMs?: number
 }
 
 export class ValveWatchdog {
@@ -53,10 +62,15 @@ export class ValveWatchdog {
   private firstOverdueMono: number | null = null
   private missingSince: number | null = null
   private hasSeenStatus = false
+  private lastRecoverMono: number | null = null
+  private faultSince: number | null = null
+  private lastBackendCheckMono: number | null = null
   private readonly holdGraceMs: number
   private readonly pulseGraceMs: number
   private readonly automaticGraceMs: number
   private readonly automaticUnknownMs: number
+  private readonly recoverEveryMs: number
+  private readonly faultGraceMs: number
 
   constructor(private readonly io: WatchdogIO, initial: WatchdogState | null = null, options: WatchdogOptions = {}) {
     this.state = initial ?? { tripped: false, reason: null, trippedAtWall: null, acknowledged: false }
@@ -64,6 +78,8 @@ export class ValveWatchdog {
     this.pulseGraceMs = options.pulseGraceMs ?? 5_000
     this.automaticGraceMs = options.automaticGraceMs ?? 120_000
     this.automaticUnknownMs = options.automaticUnknownMs ?? 300_000
+    this.recoverEveryMs = options.recoverEveryMs ?? 5_000
+    this.faultGraceMs = options.faultGraceMs ?? 10_000
     if (this.state.tripped) this.io.assertReset()
   }
 
@@ -78,7 +94,8 @@ export class ValveWatchdog {
     if (this.state.tripped) return
     this.state = { tripped: true, reason, trippedAtWall: new Date().toISOString(), acknowledged: false }
     this.io.save(this.state)
-    this.io.log(`Valve watchdog tripped: ${reason}. Every relay board RESET is held low until reconciliation.`)
+    this.lastRecoverMono = null
+    this.io.log(`Valve watchdog tripped: ${reason}. Every relay board RESET is held low until every output is confirmed closed.`)
   }
 
   async tick() {
@@ -105,19 +122,50 @@ export class ValveWatchdog {
         return
       }
       if (!fault && !status.owner && status.watchdogReconciled === true) {
-        // cron acknowledged the trip and an operator reconciled it after checking every outlet.
+        // cron acknowledged the trip and confirmed every output closed.
         this.io.releaseReset()
-        this.io.log('Valve watchdog released after reconciliation.')
+        this.io.log('Valve watchdog released: every output confirmed closed.')
         this.state = { tripped: false, reason: null, trippedAtWall: null, acknowledged: false }
         this.tracked = null
+        this.faultSince = null
         this.io.save(this.state)
+        return
+      }
+      // Still locked: ask cron to close everything and clear it. cron refuses while a close
+      // cannot be confirmed or a person is holding a valve, so this is repeated, not forced.
+      if (this.lastRecoverMono == null || now - this.lastRecoverMono >= this.recoverEveryMs) {
+        this.lastRecoverMono = now
+        await this.io.recover(this.state.reason ?? 'lease overrun').catch(() => undefined)
       }
       return
+    }
+
+    // A relay agent that locked itself has nobody else to clear it: take the lock over, so it
+    // clears the same way as any other once every output is confirmed closed.
+    if (status && this.io.backendLocked && (this.lastBackendCheckMono == null || now - this.lastBackendCheckMono >= this.recoverEveryMs)) {
+      this.lastBackendCheckMono = now
+      let locked = false
+      try { locked = this.io.backendLocked() } catch { locked = false }
+      if (locked) {
+        this.trip('GPIO relay agent locked itself')
+        return
+      }
     }
 
     if (status) {
       this.hasSeenStatus = true
       this.missingSince = null
+      // A close cron could not confirm is not left to cron alone: after a short grace every
+      // output is forced off, and the lockout then clears the same way as any other.
+      if (status.arbiter?.fault) {
+        this.faultSince ??= now
+        if (now - this.faultSince > this.faultGraceMs) {
+          this.trip(`cron reports a valve fault: ${status.arbiter.fault.reason}`)
+          return
+        }
+      } else {
+        this.faultSince = null
+      }
       const owner = status.owner
       if (!owner) {
         this.tracked = null

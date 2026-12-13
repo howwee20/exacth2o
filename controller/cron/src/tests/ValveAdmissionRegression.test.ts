@@ -8,6 +8,7 @@ jest.mock('../services/WateringSafety', () => {
 })
 
 import StateMachine from '../StateMachine'
+import { OutletFaults } from '../services/OutletFaults'
 import { ManualHoldManager } from '../services/ManualHoldManager'
 import { ValveArbiter } from '../services/ValveArbiter'
 import { MachineState } from '../types'
@@ -20,6 +21,7 @@ function deferred() {
 
 function controller(opts: { reserveGate?: Promise<void>; logGate?: () => Promise<void> } = {}) {
   const machine = Object.create(StateMachine.prototype) as any
+  Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
   const relay: string[] = []
   machine.state = MachineState.RUNNING
   machine.openValvePairId = null

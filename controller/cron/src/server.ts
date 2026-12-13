@@ -244,8 +244,16 @@ export function createServer(stateMachine: StateMachine, options: { environment:
   server.post(`/${pathPrefix}/valves/watchdog`, async (request: FastifyRequest<{ Body: any }>, reply: FastifyReply) => {
     if (!requireControllerSecret(request, reply)) return
     const body: any = request.body || {}
+    const reason = String(body.reason || 'lease overrun').slice(0, 300)
+    if (body.event === 'recover') {
+      try {
+        return reply.send(await stateMachine.recoverFromWatchdogTrip(reason))
+      } catch (error: any) {
+        return reply.code(409).send({ message: error?.message || 'Not every output is confirmed closed' })
+      }
+    }
     if (body.event !== 'tripped') return reply.code(400).send({ message: 'Unsupported watchdog event' })
-    stateMachine.recordWatchdogTrip(String(body.reason || 'lease overrun').slice(0, 300))
+    stateMachine.recordWatchdogTrip(reason)
     return reply.send({ ok: true })
   })
 

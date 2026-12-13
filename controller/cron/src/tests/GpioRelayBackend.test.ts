@@ -59,7 +59,7 @@ describe('GPIO relay machine, against the real relay agent with pretend outputs'
     expect(isOpen(2)).toBe(false)
   })
 
-  it('a watchdog trip closes the valve and blocks every opening until reconciled', () => {
+  it('a watchdog trip closes the valve and blocks every opening until it is released', () => {
     const relay = backend()
     relay.operate(0x20, 1, 'OPEN')
     relay.trip()
@@ -68,6 +68,20 @@ describe('GPIO relay machine, against the real relay agent with pretend outputs'
     relay.release()
     relay.operate(0x20, 1, 'OPEN')
     expect(isOpen(1)).toBe(true)
+  })
+
+  it('says whether the agent holds its lock, and the valve service releases it only by closing everything', () => {
+    const relay = backend()
+    expect(relay.isTripped()).toBe(false)
+    relay.trip()
+    expect(relay.isTripped()).toBe(true)
+    // Closing everything on its own never releases the lock.
+    relay.closeAll()
+    expect(relay.isTripped()).toBe(true)
+    new ValveService({ postData: async () => undefined } as any, relay).closeAllAndRelease()
+    expect(relay.isTripped()).toBe(false)
+    relay.operate(0x20, 2, 'OPEN')
+    expect(isOpen(2)).toBe(true)
   })
 
   it('reports an error when the agent is gone, never a false success', () => {

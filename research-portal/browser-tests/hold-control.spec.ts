@@ -218,7 +218,7 @@ test('temporary status failure reconnects automatically without starting water',
 test('controller fault stays unavailable and is never treated as a connection retry',async({page})=>{
   const actions=await controller(page,()=>({status:'fault',ready:false,available:true}));
   await page.goto(harness);
-  await expect(status(page)).toContainText('valve fault');
+  await expect(status(page)).toContainText('Valves closing');
   await expect(page.getByRole('button',{name:/Hold to water/})).toBeDisabled();
   await page.waitForTimeout(2200);
   expect([...actions]).toEqual(['status']);

@@ -55,7 +55,8 @@ Hold-to-water, on one solenoid, outlet into a catch cup:
 - [ ] Hold, then stop `cron_svc` (`balena` dashboard, restart the service): within
       about 2 s after the owner's deadline the watchdog drives the relay boards'
       RESET low and **every** relay drops. Confirm with the outlet and a meter on
-      GPIO 16 (RESET). The watchdog stays tripped until acknowledged and reconciled.
+      GPIO 16 (RESET). Once `cron_svc` answers again the watchdog has it confirm every
+      output closed and releases RESET by itself; nobody clears it by hand.
 - [ ] On a phone (a real one, not emulation): press and hold, a second finger does not
       start or end anything, lifting the first finger stops the water.
 - [ ] Two operators: the second sees "In use by …"; ticking "Take over" closes the

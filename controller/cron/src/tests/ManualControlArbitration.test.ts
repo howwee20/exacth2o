@@ -3,6 +3,7 @@ jest.mock('i2c-bus', () => ({
 }))
 
 import StateMachine from '../StateMachine'
+import { OutletFaults } from '../services/OutletFaults'
 import { ManualHoldManager } from '../services/ManualHoldManager'
 import { ValveArbiter } from '../services/ValveArbiter'
 import { MachineState } from '../types'
@@ -21,6 +22,7 @@ afterEach(async () => {
 function controller(options: { inventory?: Array<{ relayAddress: string; address: string }>; state?: MachineState } = {}) {
   let monoNow = 5_000_000
   const machine = Object.create(StateMachine.prototype) as any
+  Object.assign(machine, { outletFaults: new OutletFaults(), pulsesWithFailedClose: new Set<string>(), holdsWithFailedClose: new Set<string>() })
   const relay: string[] = []
   machine.state = options.state ?? MachineState.RUNNING
   machine.openValvePairId = null
@@ -41,6 +43,7 @@ function controller(options: { inventory?: Array<{ relayAddress: string; address
     calculateColumnAndPin: (address: number) => ({ column: Math.floor((address - 1) / 8), pin: (address - 1) % 8 }),
     operateValve: jest.fn((board: number, column: number, pin: number, state: string) => relay.push(`${state}:${board}:${column * 8 + pin + 1}`)),
     closeAllValves: jest.fn(() => relay.push('CLOSE_ALL')),
+    closeAllAndRelease: jest.fn(() => relay.push('CLOSE_ALL')),
   }
   const automaticPairing = { sensorId: 712, valveId: 1625, valveOpened: true, nextTransitionTime: Date.now() + 4_000, Valve: { relayAddress: '0x20', address: '3' } } as any
   machine.pairingService = {
@@ -173,7 +176,7 @@ describe('manual troubleshooting takes coordinated ownership of the shared outpu
     expect(relay).toEqual(['OPEN:32:26'])
   })
 
-  it('a watchdog trip refuses every new opening until an operator reconciles', async () => {
+  it('a watchdog trip refuses every new opening until every output is confirmed closed', async () => {
     const { machine, relay, hold } = controller()
     await machine.manualHoldManager.recover()
     machine.recordWatchdogTrip('hold lease overrun while cron was unresponsive')

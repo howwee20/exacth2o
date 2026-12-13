@@ -144,6 +144,15 @@ export class ValveService {
     return this.valveBoardConfigs
   }
 
+  /** Every output closed and confirmed; on a GPIO relay machine the relay agent's own lock is released too. */
+  closeAllAndRelease(): void {
+    if (this.relay) {
+      this.relay.release()
+      return
+    }
+    this.closeAllValves()
+  }
+
   closeAllValves(): void {
     if (this.relay) {
       this.relay.closeAll()

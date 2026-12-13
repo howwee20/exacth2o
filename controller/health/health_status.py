@@ -201,6 +201,9 @@ def canonical_owner_status(health):
         active_alerts.append(f"Relay board not answering: {', '.join(relay_boards_missing)}.")
     if valve_lock.get("locked"):
         active_alerts.append(f"Valves are locked: {valve_lock.get('reason')}.")
+    valve_fault_outlets = [outlet for outlet in valve_lock.get("outlets") or [] if isinstance(outlet, dict)]
+    for outlet in valve_fault_outlets:
+        active_alerts.append(f"Valve fault on outlet {hex(outlet.get('relayAddress') or 0)}:{outlet.get('address')}.")
     if sensors_missing:
         known_issues.extend(missing_sensors)
         active_alerts.append(f"{sensors_missing} mapped sensor has no stored reading: {', '.join(missing_sensors)}.")
@@ -291,6 +294,7 @@ def canonical_owner_status(health):
             "checked": bool(valve_lock.get("checked")),
             "locked": bool(valve_lock.get("locked")),
             "reason": valve_lock.get("reason"),
+            **({"outlets": valve_fault_outlets} if valve_fault_outlets else {}),
         },
         "watering_last_event": last_watering.get("pairing") or last_watering.get("pairId"),
         "watering_last_event_at": last_watering.get("t"),

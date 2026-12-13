@@ -139,6 +139,18 @@ class ReportingTests(unittest.TestCase):
         # Relay-board machines have no relay agent to ask.
         self.assertEqual(controller.valve_lock_health(clear, "", "expand13", None), {"checked": True, "locked": False, "reason": None})
 
+    def test_an_outlet_that_did_not_confirm_closed_is_reported_alone(self):
+        controller = load("health_controller")
+        arbiter = {"arbiter": {"fault": None}, "outletFaults": [{"relayAddress": 32, "address": 3, "reason": "close unconfirmed", "at": "2026-12-13T20:00:00.000Z"}, "junk"]}
+        lock = controller.valve_lock_health(arbiter, "")
+        self.assertEqual(lock, {"checked": True, "locked": False, "reason": None,
+                                "outlets": [{"relayAddress": 32, "address": 3, "at": "2026-12-13T20:00:00.000Z"}]})
+        health = {"api": {"healthcheck": {"ok": True}}, "valveLock": lock}
+        status = self.module.canonical_owner_status(health)
+        self.assertEqual(status["valve_lock"]["outlets"], lock["outlets"])
+        self.assertFalse(status["valve_lock"]["locked"])
+        self.assertIn("Valve fault on outlet 0x20:3.", status["active_alerts"])
+
     def test_valve_lock_reaches_the_uploaded_status(self):
         health = {"api": {"healthcheck": {"ok": True}}, "valveLock": {"checked": True, "locked": True, "reason": "valve watchdog: lease overrun"}}
         status = self.module.canonical_owner_status(health)
