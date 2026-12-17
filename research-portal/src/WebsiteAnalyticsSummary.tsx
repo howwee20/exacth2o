@@ -26,10 +26,11 @@ export function WebsiteAnalyticsSummary({ summary, failed = false, onOpen }: {
   const points = days.map((day, index) => `${4 + index * 192 / Math.max(1, days.length - 1)},${54 - day.visitors / peak * 46}`);
   const status = failed || summary?.status === "unavailable" ? "Not loaded" : summary?.status === "setup" ? "Not connected" : summary ? "No data yet" : "Loading…";
   const metrics = [
-    { label: "Unique visitors", value: summary?.visitors },
-    { label: "Demo sessions", value: summary?.demoInteractionSessions },
+    // One or two short words each: four of them share a tile as narrow as 320px.
+    { label: "Visitors", value: summary?.visitors },
+    { label: "Used demo", value: summary?.demoInteractionSessions },
     { label: "Quote clicks", value: summary?.quoteClicks },
-    { label: summary?.inquirySource === "server" ? "Accepted inquiries" : "Inquiries", value: summary?.inquiries },
+    { label: "Inquiries", value: summary?.inquiries },
   ];
   return <button type="button" className="website-analytics-summary" onClick={onOpen} aria-label="Open website analytics">
     <span className="website-analytics-intro">

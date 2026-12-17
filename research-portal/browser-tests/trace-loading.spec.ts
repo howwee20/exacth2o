@@ -70,9 +70,20 @@ test('active traces are prepared on Home and appear before watering history', as
   await page.getByRole('button', { name: 'Admin', exact: true }).click();
   const admin = page.locator('.px-admin');
   if (!baseline) {
-    await expect(admin.getByText('Unique visitors', { exact: true })).toBeVisible();
-    await expect(admin.getByText('Demo sessions', { exact: true }).locator('..')).toContainText('2');
+    await expect(admin.getByText('Visitors', { exact: true })).toBeVisible();
+    await expect(admin.getByText('Used demo', { exact: true }).locator('..')).toContainText('2');
     await expect(admin.locator('time')).toHaveAttribute('datetime', iso(0));
+    // At every width, each number's label stays inside its own column: none runs into the next.
+    const size = page.viewportSize()!;
+    for (const width of [1440, 920, 700, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const spill = await admin.locator('.website-analytics-basic-stat > span, .px-admin-stats span span').evaluateAll(labels => labels
+        .filter(label => label.scrollWidth > label.clientWidth + 1 || label.getBoundingClientRect().right > label.parentElement!.getBoundingClientRect().right + 1)
+        .map(label => label.textContent));
+      expect(spill, `labels spilling at ${width}px`).toEqual([]);
+      await page.screenshot({ path: testInfo.outputPath(`admin-tiles-${width}.png`) });
+    }
+    await page.setViewportSize(size);
     const before = analyticsCalls;
     await admin.getByRole('button', { name: 'Refresh website analytics', exact: true }).click();
     await expect.poll(() => analyticsCalls).toBe(before + 1);
