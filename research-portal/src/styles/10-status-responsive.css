@@ -11,8 +11,6 @@
 .website-metrics-exclusion { align-self: flex-start; border: 0; border-bottom: 1px dotted #77968a; padding: 0; background: transparent; color: #526e64; font: inherit; font-size: .58rem; cursor: pointer; text-align: left; }
 .website-metrics-exclusion:focus-visible { outline: 2px solid #167567; outline-offset: 3px; border-radius: 3px; }
 
-/* Native website analytics workspace. */
-@media (max-width: 760px) { .website-analytics-page .support-hero { flex-wrap: wrap; gap: 12px; } }
 
 /* Measurement freshness: one vocabulary for tiles, charts and health views.
    The state is always written out; the dot only reinforces it. */

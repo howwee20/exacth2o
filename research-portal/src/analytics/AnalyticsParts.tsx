@@ -1,247 +1,120 @@
-import { Download } from "lucide-react";
-import { type ReactNode } from "react";
-import { collectionStartDate, formatChange, formatCount, formatDay, formatShare, toCsv } from "./analyticsFormat";
-import { type DayRow, type FunnelStep, type Metric, type OutcomeRow } from "./analyticsTypes";
+import { type PointerEvent, type ReactNode, useState } from "react";
+import { axisTop, formatCount, formatDay, formatPercent } from "./analyticsFormat";
 
-export function AnalyticsSection({
-  title,
-  actions,
-  children,
-}: {
-  title: string;
-  actions?: ReactNode;
-  children: ReactNode;
-}) {
+export type TrendPoint = { date: string; value: number; partial?: boolean };
+
+/** A card: a label, then whatever it measures. `wide` spans two columns of the grid. */
+export function AnalyticsCard({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <section className="analytics-section">
-      <header>
-        <h2>{title}</h2>
-        {actions ? <div className="analytics-section-actions">{actions}</div> : null}
-      </header>
+    <section className="an-card" aria-label={label}>
+      <h2>{label}</h2>
       {children}
     </section>
   );
 }
 
-export function StatCard({
+/**
+ * One number over time: the total, its change against the period before, and one mark per day.
+ * `line` for a measure that is rarely zero, `bars` for a count that mostly is. Pointing at the
+ * plot reads out that day.
+ */
+export function TrendCard({
   label,
-  metric,
-  detail,
-  previousStart,
-  emphasis = false,
+  total,
+  change,
+  points,
+  kind = "line",
 }: {
   label: string;
-  metric: Metric | null | undefined;
-  detail?: ReactNode;
-  previousStart?: string;
-  emphasis?: boolean;
+  total: number | null | undefined;
+  change?: string | null;
+  points: TrendPoint[];
+  kind?: "line" | "bars";
 }) {
-  // When the comparison period predates collection, the range line says so once; cards show no pill.
-  const comparable = !(previousStart && previousStart < collectionStartDate);
-  const change = metric && comparable ? formatChange({ value: metric.value, previous: metric.previous, change: metric.change, previousStart }) : null;
+  const [active, setActive] = useState<number | null>(null);
+  const count = points.length;
+  const top = axisTop(Math.max(0, ...points.map((point) => point.value)));
+  // Positions are percentages of the plot, so the drawing stretches with the card.
+  const x = (index: number) => (kind === "bars" ? ((index + 0.5) / count) * 100 : count > 1 ? (index / (count - 1)) * 100 : 50);
+  const y = (value: number) => 100 - (value / top) * 100;
+  const line = points.map((point, index) => `${index ? "L" : "M"}${x(index).toFixed(2)} ${y(point.value).toFixed(2)}`).join(" ");
+  const point = active == null ? null : points[active];
+  const pick = (event: PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (!count || !box.width) return;
+    const ratio = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width));
+    setActive(kind === "bars" ? Math.min(count - 1, Math.floor(ratio * count)) : Math.round(ratio * (count - 1)));
+  };
   return (
-    <article className={`analytics-stat ${emphasis ? "is-emphasis" : ""}`}>
-      <p>{label}</p>
-      <strong>{metric ? formatCount(metric.value) : "—"}</strong>
-      {detail ? <small>{detail}</small> : null}
-      {change ? <span className={`analytics-change is-${change.tone}`}>{change.text}</span> : null}
-    </article>
-  );
-}
-
-export function downloadCsv(name: string, headers: string[], rows: Array<Array<string | number | null | undefined>>) {
-  const blob = new Blob([toCsv(headers, rows)], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `exacth2o-website-${name}.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
-export function CsvButton({ name, headers, rows }: { name: string; headers: string[]; rows: Array<Array<string | number | null | undefined>> }) {
-  return (
-    <button type="button" className="analytics-csv" onClick={() => downloadCsv(name, headers, rows)} disabled={!rows.length}>
-      <Download size={13} aria-hidden="true" />
-      CSV
-    </button>
-  );
-}
-
-/** Sessions by source/page/device with outcomes as counts and shares. */
-export function OutcomeTable({
-  rows,
-  keyLabel,
-  csvName,
-  empty = "None",
-}: {
-  rows: OutcomeRow[];
-  keyLabel: string;
-  csvName: string;
-  empty?: string;
-}) {
-  const max = Math.max(1, ...rows.map((row) => row.sessions));
-  return (
-    <>
-      <div className="analytics-table-tools">
-        <span />
-        <CsvButton
-          name={csvName}
-          headers={[keyLabel, "Sessions", "Engaged", "Reached quote", "Quote accepted"]}
-          rows={rows.map((row) => [row.key, row.sessions, row.engaged, row.quoteSessions, row.inquirySessions])}
-        />
-      </div>
-      {rows.length ? (
-        <div className="analytics-table-scroll">
-          <table className="analytics-table">
-            <thead>
-              <tr>
-                <th scope="col">{keyLabel}</th>
-                <th scope="col">Sessions</th>
-                <th scope="col">Engaged</th>
-                <th scope="col">Reached quote</th>
-                <th scope="col">Quote accepted</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.key}>
-                  <th scope="row">
-                    <span className="analytics-bar" style={{ width: `${(row.sessions / max) * 100}%` }} aria-hidden="true" />
-                    <span>{row.key}</span>
-                  </th>
-                  <td>{formatCount(row.sessions)}</td>
-                  <td>{formatShare(row.engaged, row.sessions)}</td>
-                  <td>{formatCount(row.quoteSessions)}</td>
-                  <td>{formatCount(row.inquirySessions)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : <p className="analytics-empty">{empty}</p>}
-    </>
-  );
-}
-
-/** Ordered steps; each shows its count, share of the first step and of the step before. */
-export function Funnel({ steps, note }: { steps: FunnelStep[]; note?: ReactNode }) {
-  const first = steps[0]?.sessions ?? 0;
-  return (
-    <>
-      <ol className="analytics-funnel">
-        {steps.map((step, index) => {
-          const previous = index ? steps[index - 1].sessions : null;
-          return (
-            <li key={step.key}>
-              <span className="analytics-funnel-label">{step.label}</span>
-              <span className="analytics-funnel-track" aria-hidden="true">
-                <span style={{ width: `${first ? Math.max(step.sessions ? 1.5 : 0, (step.sessions / first) * 100) : 0}%` }} />
+    <section className="an-card an-trend" aria-label={label}>
+      <h2>{label}</h2>
+      <p className="an-total">
+        <strong>{formatCount(total)}</strong>
+        {change ? <span>{change}</span> : null}
+      </p>
+      {count ? (
+        <>
+          <div
+            className="an-plot"
+            role="img"
+            aria-label={`${label} per day. ${points.map((item) => `${formatDay(item.date)}: ${formatCount(item.value)}`).join("; ")}`}
+            onPointerMove={pick}
+            onPointerDown={pick}
+            onPointerLeave={() => setActive(null)}
+          >
+            <span className="an-plot-top" aria-hidden="true">{formatCount(top)}</span>
+            {kind === "line" ? (
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <path className="an-area" d={`${line} L${x(count - 1).toFixed(2)} 100 L${x(0).toFixed(2)} 100 Z`} />
+                <path className="an-line" d={line} />
+              </svg>
+            ) : (
+              <span className="an-bars" aria-hidden="true">
+                {points.map((item, index) => (
+                  <i key={item.date} className={index === active ? "is-active" : ""} style={{ height: `${(item.value / top) * 100}%` }} />
+                ))}
               </span>
-              <span className="analytics-funnel-count">
-                <strong>{formatCount(step.sessions)}</strong>
-                {previous != null ? <em>{previous ? `${formatShare(step.sessions, previous)} of previous` : "—"}</em> : <em>sessions</em>}
-              </span>
-            </li>
-          );
-        })}
-      </ol>
-      {note ? <p className="analytics-note">{note}</p> : null}
-    </>
+            )}
+            {point && active != null ? (
+              <>
+                <span className="an-cursor" style={{ left: `${x(active)}%` }} aria-hidden="true" />
+                {kind === "line" ? <span className="an-dot" style={{ left: `${x(active)}%`, top: `${y(point.value)}%` }} aria-hidden="true" /> : null}
+                <span className="an-tip" style={{ left: `${Math.min(88, Math.max(12, x(active)))}%` }} aria-hidden="true">
+                  <b>{formatCount(point.value)}</b>
+                  {formatDay(point.date)}{point.partial ? " · today" : ""}
+                </span>
+              </>
+            ) : null}
+          </div>
+          <p className="an-axis" aria-hidden="true">
+            <span>{formatDay(points[0].date)}</span>
+            <span>{formatDay(points[count - 1].date)}</span>
+          </p>
+        </>
+      ) : <p className="an-empty">No data</p>}
+    </section>
   );
 }
 
-/** Daily visitors and sessions with accepted inquiries; today's partial day is marked. */
-export function DailyChart({ days }: { days: DayRow[] }) {
-  const width = 720;
-  const height = 210;
-  const pad = { left: 36, right: 10, top: 14, bottom: 34 };
-  const max = Math.max(2, ...days.map((day) => Math.max(day.sessions, day.visitors)));
-  const plotWidth = width - pad.left - pad.right;
-  const plotHeight = height - pad.top - pad.bottom;
-  const slot = plotWidth / Math.max(1, days.length);
-  const barWidth = Math.max(2, Math.min(22, slot * 0.36));
-  const y = (value: number) => pad.top + plotHeight - (value / max) * plotHeight;
-  const labelEvery = Math.max(1, Math.ceil(days.length / 10));
-  const summary = days.map((day) => `${formatDay(day.date)}: ${day.visitors} visitors, ${day.sessions} sessions${day.acceptedInquiries ? `, ${day.acceptedInquiries} accepted inquiries` : ""}${day.partial ? " (today, partial)" : ""}`).join("; ");
-  return (
-    <figure className="analytics-daily">
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Daily traffic. ${summary}`}>
-        {[0, 0.5, 1].map((fraction) => (
-          <g key={fraction}>
-            <line x1={pad.left} x2={width - pad.right} y1={y(max * fraction)} y2={y(max * fraction)} className="analytics-grid" />
-            <text x={pad.left - 6} y={y(max * fraction) + 4} textAnchor="end">{Math.round(max * fraction)}</text>
-          </g>
-        ))}
-        {days.map((day, index) => {
-          const x = pad.left + slot * index + slot / 2;
-          return (
-            <g key={day.date} className={day.partial ? "is-partial" : ""}>
-              <rect x={x - barWidth - 1} y={y(day.visitors)} width={barWidth} height={plotHeight + pad.top - y(day.visitors)} className="analytics-bar-visitors">
-                <title>{`${formatDay(day.date)}: ${day.visitors} visitors${day.partial ? " (partial day)" : ""}`}</title>
-              </rect>
-              <rect x={x + 1} y={y(day.sessions)} width={barWidth} height={plotHeight + pad.top - y(day.sessions)} className="analytics-bar-sessions">
-                <title>{`${formatDay(day.date)}: ${day.sessions} sessions`}</title>
-              </rect>
-              {day.acceptedInquiries ? (
-                <circle cx={x} cy={pad.top + 4} r={4} className="analytics-inquiry-dot">
-                  <title>{`${day.acceptedInquiries} accepted ${day.acceptedInquiries === 1 ? "inquiry" : "inquiries"}`}</title>
-                </circle>
-              ) : null}
-              {index % labelEvery === 0 || index === days.length - 1 ? (
-                <text x={x} y={height - 12} textAnchor="middle">{formatDay(day.date)}{day.partial ? "*" : ""}</text>
-              ) : null}
-            </g>
-          );
-        })}
-      </svg>
-      <figcaption>
-        <span><i className="is-visitors" />Visitors</span>
-        <span><i className="is-sessions" />Sessions</span>
-        <span><i className="is-inquiry" />Accepted inquiry</span>
-        {days.some((day) => day.partial) ? <span>* today</span> : null}
-      </figcaption>
-    </figure>
-  );
-}
+export type BarRow = { key: string; value: number };
 
-export function KeyValueTable({
-  rows,
-  headers,
-  csvName,
-  empty,
-}: {
-  rows: Array<Array<string | number | null | undefined>>;
-  headers: string[];
-  csvName: string;
-  empty: string;
-}) {
+/** Ranked counts as bars on one scale, each with its number. `shareOf` adds a share of that whole. */
+export function BarList({ rows, shareOf, limit = 6 }: { rows: BarRow[]; shareOf?: number; limit?: number }) {
+  const shown = rows.slice(0, limit);
+  const max = Math.max(1, ...shown.map((row) => row.value));
+  if (!shown.length) return <p className="an-empty">No data</p>;
   return (
-    <>
-      <div className="analytics-table-tools">
-        <span />
-        <CsvButton name={csvName} headers={headers} rows={rows} />
-      </div>
-      {rows.length ? (
-        <div className="analytics-table-scroll">
-          <table className="analytics-table">
-            <thead>
-              <tr>{headers.map((header) => <th scope="col" key={header}>{header}</th>)}</tr>
-            </thead>
-            <tbody>
-              {rows.map((row, index) => (
-                <tr key={index}>
-                  {row.map((cell, cellIndex) => cellIndex === 0
-                    ? <th scope="row" key={cellIndex}>{cell ?? "—"}</th>
-                    : <td key={cellIndex}>{typeof cell === "number" ? formatCount(cell) : cell ?? "—"}</td>)}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ) : <p className="analytics-empty">{empty}</p>}
-    </>
+    <ol className="an-bar-list">
+      {shown.map((row) => {
+        const share = shareOf == null ? null : formatPercent(row.value, shareOf);
+        return (
+          <li key={row.key}>
+            <span className="an-bar-label" title={row.key}>{row.key}</span>
+            <span className="an-bar-value">{formatCount(row.value)}{share ? <em>{share}</em> : null}</span>
+            <span className="an-bar-track" aria-hidden="true"><i style={{ width: `${row.value ? Math.max(1.5, (row.value / max) * 100) : 0}%` }} /></span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }

@@ -37,7 +37,7 @@
 .px-shell .px-title + .px-subtitle { margin: 6px 0 20px; color: var(--px-muted); font-size: 14px; line-height: 1.5; }
 
 /* Page titles: one size and weight wherever a screen names itself. */
-.px-shell :is(.experiment-view-title, .ac-title, .analytics-workspace .support-hero h1) {
+.px-shell :is(.experiment-view-title, .ac-title, .analytics-workspace .an-head h1) {
   margin: 0;
   padding: 0;
   color: var(--px-ink);
@@ -116,9 +116,7 @@
   .px-select select,
   .px-select input:not([type="checkbox"], [type="radio"]),
   .px-saved-view-row select,
-  .px-walker-create input:not([type="checkbox"]),
-  .analytics-filters select,
-  .analytics-filters input
+  .px-walker-create input:not([type="checkbox"])
 ) {
   min-height: 44px;
   border: 1px solid var(--px-control-border);
@@ -175,18 +173,6 @@
 .px-shell .ac-page .ac-map-pot { font: 500 14px/1 var(--px-sans); }
 .px-shell .ac-selection h3 { font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
 
-/* ---- Web analytics ---------------------------------------------------------------- */
-
-.px-shell .analytics-workspace .support-hero {
-  margin: 0 0 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.px-shell .analytics-workspace .support-hero :is(p, span):first-child { color: var(--px-muted); font-size: 13px; font-weight: 400; }
-.px-shell .analytics-tabs button { font: 500 13px/1.2 var(--px-sans); }
 
 @media (max-width: 760px) {
   .px-shell .system-health-main,
