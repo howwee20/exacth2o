@@ -1245,6 +1245,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
             error={salesSupportError}
             onDeleteQuote={deleteQuoteRequest}
             onBackHome={() => setPortalView("home")}
+            projectId={activeProjectId}
+            userId={portalAccess?.userId}
           />
         </FeatureBoundary>
     );

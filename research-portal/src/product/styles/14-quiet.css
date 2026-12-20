@@ -236,6 +236,8 @@
 
 /* An admin screen opened from there: a title, one line of counts, then plain tables. */
 .px-admin-page { display: grid; gap: 14px; align-content: start; }
+/* Sales & support: the page keeps to the screen's width, so the Sales pipeline tile's three counts fit a phone and a wide table scrolls inside its own card. */
+.sales-support-main.px-admin-page { grid-template-columns: minmax(0, 1fr); }
 .px-admin-page > .px-page-home { margin: 0; }
 .px-admin-head .px-title { margin: 0; }
 .px-admin-head p { margin: 4px 0 0; color: var(--px-muted); font-size: 13.5px; }

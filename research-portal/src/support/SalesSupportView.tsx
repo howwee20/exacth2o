@@ -1,9 +1,19 @@
 import { supabase } from "../supabase";
 import { PortalHomeButton } from "../product/PortalHomeButton";
-import { AlertTriangle, Mail } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowRight, Mail } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { errorMessage, formatSettingsTimestamp, mailtoUrl, supportDetailValue, supportExcerpt, supportRequestTypeLabel, supportStatusLabel } from "../portalFormat";
 import { type QuoteRequestRow, type SalesSupportData, type SupportMessageRow, type SupportThreadRow } from "../portalTypes";
+import { setPortalQuery, usePortalQueryValue } from "../portalRoute";
+import { supabaseCrmStore, type CrmStore } from "./crmStore";
+import type { PipelineSummary } from "./pipeline";
+
+// The pipeline loads when it is opened. Its address is `crm` (and `lead`) beside `view=support`,
+// so a refresh or Back returns to the same place; neither key carries a name, an email or a note.
+const SalesPipelineView = lazy(() => import("./SalesPipelineView"));
+// Keep example data and the prototype out of release bundles.
+const crmPreview = import.meta.env.DEV && import.meta.env.VITE_CRM_PREVIEW === "true";
+const PipelinePreview = crmPreview ? lazy(() => import("./PipelinePreview")) : null;
 
 export type SupportSelectedDetail = {
   title: string;
@@ -66,13 +76,44 @@ export function SalesSupportView({
   error,
   onBackHome,
   onDeleteQuote,
+  projectId = null,
+  userId = null,
 }: {
   data: SalesSupportData;
   loading: boolean;
   error: string | null;
   onBackHome: () => void;
   onDeleteQuote: (quoteId: string) => Promise<void>;
+  /** The project whose leads the pipeline shows, and who is using it. Without them there is no pipeline. */
+  projectId?: string | null;
+  userId?: string | null;
 }) {
+  const pipelineOpen = Boolean(usePortalQueryValue("crm"));
+  const liveStore = useMemo(() => !crmPreview && projectId ? supabaseCrmStore(projectId) : null, [projectId]);
+  const [previewStore, setPreviewStore] = useState<CrmStore | null>(null);
+  useEffect(() => {
+    if (!crmPreview) return;
+    let current = true;
+    void import("./crmFixtureStore").then(module => { if (current) setPreviewStore(module.previewCrmStore()); });
+    return () => { current = false; };
+  }, []);
+  const crmStore = crmPreview ? previewStore : liveStore;
+  // The tile's three counts. `null` is "not known": still loading, or the read failed. Never a zero.
+  const [pipeline, setPipeline] = useState<{ store: CrmStore; summary: PipelineSummary } | null>(null);
+  useEffect(() => {
+    if (!crmStore || pipelineOpen) return;
+    let current = true;
+    const read = () => void crmStore.summary().then(
+      summary => { if (current) setPipeline({ store: crmStore, summary }); },
+      () => { if (current) setPipeline(null); },
+    );
+    read();
+    const stop = crmStore.subscribe(read);
+    return () => { current = false; stop(); };
+  }, [crmStore, pipelineOpen]);
+  const counts = pipeline && pipeline.store === crmStore ? pipeline.summary : null;
+  const openPipeline = () => setPortalQuery({ crm: "pipeline", lead: null }, { push: true });
+  const closePipeline = () => { setPortalQuery({ crm: null, lead: null }, { push: true }); window.scrollTo?.(0, 0); };
   const [selectedDetail, setSelectedDetail] = useState<SupportSelectedDetail | null>(null);
   const [deletingQuoteId, setDeletingQuoteId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -187,6 +228,13 @@ export function SalesSupportView({
     });
   }
 
+  if (pipelineOpen && (PipelinePreview || (liveStore && userId))) {
+    return <Suspense fallback={<p role="status">Loading sales pipeline…</p>}>
+      {PipelinePreview ? <PipelinePreview onBack={closePipeline} />
+        : <SalesPipelineView store={liveStore!} userId={userId!} onBack={closePipeline} allowAsOf={import.meta.env.DEV} />}
+    </Suspense>;
+  }
+
   const reply = (email: string, subject: string) => <a href={mailtoUrl(email, subject)}>Reply</a>;
   return (
     <section className="sales-support-main px-admin-page" aria-label="Sales and support">
@@ -197,6 +245,15 @@ export function SalesSupportView({
         <p role="status">{loading ? "Loading…" : [`${openQuotes.length} open ${openQuotes.length === 1 ? "quote" : "quotes"}`, `${openThreads.length} open ${openThreads.length === 1 ? "email" : "emails"}`,
           `${newItems.length} new`, latestUpdated ? `Updated ${formatSettingsTimestamp(latestUpdated)}` : null].filter(Boolean).join(" · ")}</p>
       </header>
+
+      {crmStore ? <button type="button" className="px-admin-tile" onClick={openPipeline} aria-label="Open sales pipeline">
+        <span className="px-admin-tile-head"><strong>Sales pipeline</strong><ArrowRight size={16} aria-hidden="true" /></span>
+        <span className="px-admin-stats">
+          <span><strong>{counts ? counts.openLeads : "—"}</strong><span>Open leads</span></span>
+          <span><strong>{counts ? counts.dueNow : "—"}</strong><span>Due now</span></span>
+          <span><strong>{counts ? counts.quotesSent : "—"}</strong><span>Quotes sent</span></span>
+        </span>
+      </button> : null}
 
       {deleteError || error ? (
         <div className="banner error">
