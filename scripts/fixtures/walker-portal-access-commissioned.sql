@@ -1,0 +1,13 @@
+-- For the disposable local restores only (verify-database-baseline.sh and scripts/crm-local).
+-- Never a repository migration and never applied to a hosted database.
+--
+-- The December machine-operator migration gives every project admin a portal_access row on each
+-- machine's project, Walker's included. Production could take that step because Walker had been
+-- commissioned first: supabase/maintenance/commission-walker-controller.sql had already removed
+-- the July guard trigger on portal_access. A schema-only restore has not been commissioned, so
+-- the same migration stops on that guard.
+--
+-- This reproduces only that one prerequisite, at the point production had it. The guard's
+-- function, the project_members guard and the five control-path guards stay as the migrations
+-- created them, and the proof goes on asserting them.
+drop trigger if exists block_walker_portal_access on public.portal_access;

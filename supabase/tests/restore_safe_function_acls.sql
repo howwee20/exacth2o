@@ -35,6 +35,11 @@ declare
     'create_walker_portal_experiment(text, integer[], uuid)',
     'current_portal_role(uuid)',
     'delete_quote_request(uuid, uuid)',
+    'crm_import_leads(uuid, uuid, jsonb)', -- Sales roster required inside; one transaction, replay-safe. Tested by crm_pipeline.sql.
+    'crm_pipeline_summary(uuid, date)', -- Sales roster required inside; counts for one project only.
+    'crm_resolve_intake(uuid, uuid, uuid, text, uuid)', -- Sales roster required inside; the request and the lead must be in the same project.
+    'crm_staff(uuid)', -- Sales roster required inside; returns roster names for that project only.
+    'crm_write_lead(uuid, uuid, text, uuid, integer, jsonb)', -- Sales roster required inside; refuses a stale version and a repeated request id.
     'edge_usage_budget()',
     'experiment_moisture_alerts(uuid)', -- Account and experiment visibility checked inside.
     'gas_mixer_native_status(uuid, text)',

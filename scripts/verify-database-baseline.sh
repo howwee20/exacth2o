@@ -57,6 +57,11 @@ done < <(
 cp "$repo_root/scripts/fixtures/walker-admin-grant.sql" \
   "$restore_workdir/migrations/20260901212959_walker_admin_test_fixture.sql"
 
+# The December machine-operator migration needs the one Walker commissioning step production had
+# already taken. Reproduce that step, and only that step, in this disposable database (see the file).
+cp "$repo_root/scripts/fixtures/walker-portal-access-commissioned.sql" \
+  "$restore_workdir/migrations/20261207001959_walker_portal_access_test_fixture.sql"
+
 sed -i.bak \
   's/project_id = ".*"/project_id = "exacth2o-baseline-restore"/' \
   "$restore_workdir/config.toml"
@@ -694,6 +699,9 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/fleet_match.sql"
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/autocalibration_manual_hold.sql" >/dev/null
 
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/sales_support_access.sql" >/dev/null
+# Sales pipeline: staff-only access, project isolation, one-transaction saves, retries, website
+# request intake and import (rolled back).
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/crm_pipeline.sql" >/dev/null
 
 # 2026-10-22 authorization fixes: experiment lifecycle RPCs refuse non-members, anonymous
 # helpers and direct preference updates are closed, a live autocalibration run cannot be
