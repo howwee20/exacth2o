@@ -25,6 +25,12 @@
       "cadence": "sales support every 2 min for authorized accounts",
       "edge": false
     },
+    "research-portal/src/support/SalesPipelineView.tsx": {
+      "scheduleVisiblePolling": 1,
+      "setInterval": 0,
+      "cadence": "Sales pipeline every 2 min (supportPollMs, the sales support cadence) while the pipeline is open and visible to sales and support staff. One refresh is crm_pipeline_summary, crm_staff and the leads on screen, read in requests of at most 100 rows: 50 leads in the list, plus 50 per Show more, or every lead on the board. The list also reads the website queue down to the last request shown (10, then 25 more per Show more). A realtime change to crm_opportunities, crm_tasks or crm_quote_intake in the project runs the same refresh. Database only.",
+      "edge": false
+    },
     "research-portal/src/ChamberControlView.tsx": {
       "scheduleVisiblePolling": 1,
       "setInterval": 1,
