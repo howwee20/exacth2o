@@ -10,6 +10,7 @@ import type { PipelineSummary } from "./pipeline";
 
 // The pipeline loads when it is opened. Its address is `crm` (and `lead`) beside `view=support`,
 // so a refresh or Back returns to the same place; neither key carries a name, an email or a note.
+const ResearchView = lazy(() => import("./ResearchView"));
 const SalesPipelineView = lazy(() => import("./SalesPipelineView"));
 // Keep example data and the prototype out of release bundles.
 const crmPreview = import.meta.env.DEV && import.meta.env.VITE_CRM_PREVIEW === "true";
@@ -88,7 +89,8 @@ export function SalesSupportView({
   projectId?: string | null;
   userId?: string | null;
 }) {
-  const pipelineOpen = Boolean(usePortalQueryValue("crm"));
+  const area = usePortalQueryValue("crm");
+  const pipelineOpen = Boolean(area);
   const liveStore = useMemo(() => !crmPreview && projectId ? supabaseCrmStore(projectId) : null, [projectId]);
   const [previewStore, setPreviewStore] = useState<CrmStore | null>(null);
   useEffect(() => {
@@ -228,6 +230,11 @@ export function SalesSupportView({
     });
   }
 
+  if ((area === "prospects" || area === "grants") && liveStore && projectId && userId) {
+    return <Suspense fallback={<p role="status">Loading…</p>}>
+      <ResearchView key={area} area={area} projectId={projectId} userId={userId} store={liveStore} onBack={closePipeline} />
+    </Suspense>;
+  }
   if (pipelineOpen && (PipelinePreview || (liveStore && userId))) {
     return <Suspense fallback={<p role="status">Loading sales pipeline…</p>}>
       {PipelinePreview ? <PipelinePreview onBack={closePipeline} />
@@ -246,6 +253,7 @@ export function SalesSupportView({
           `${newItems.length} new`, latestUpdated ? `Updated ${formatSettingsTimestamp(latestUpdated)}` : null].filter(Boolean).join(" · ")}</p>
       </header>
 
+      <div className="px-admin-tiles">
       {crmStore ? <button type="button" className="px-admin-tile" onClick={openPipeline} aria-label="Open sales pipeline">
         <span className="px-admin-tile-head"><strong>Sales pipeline</strong><ArrowRight size={16} aria-hidden="true" /></span>
         <span className="px-admin-stats">
@@ -255,6 +263,13 @@ export function SalesSupportView({
         </span>
       </button> : null}
 
+      {liveStore && userId ? (["prospects", "grants"] as const).map(key =>
+        <button key={key} type="button" className="px-admin-tile"
+          onClick={() => setPortalQuery({ crm: key, lead: null }, { push: true })}>
+          <span className="px-admin-tile-head"><strong>{key === "prospects" ? "Prospects" : "Grant proposals"}</strong><ArrowRight size={16} aria-hidden="true" /></span>
+          <span className="px-section-label">{key === "prospects" ? "Contacts, funding and research" : "Inclusions, submissions and awards"}</span>
+        </button>) : null}
+      </div>
       {deleteError || error ? (
         <div className="banner error">
           <AlertTriangle size={18} />

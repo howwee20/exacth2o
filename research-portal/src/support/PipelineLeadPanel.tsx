@@ -37,6 +37,7 @@ export type EditorRequest = {
   lead?: Lead;
   /** A website request being turned into a lead. */
   intake?: IntakeItem;
+  prospect?: { name: string; email: string | null; institution: string };
   /** Log follow-up opened to close the lead from the board. */
   decision?: "won" | "lost";
 };
@@ -50,19 +51,19 @@ type Draft = {
   decision: "next" | "won" | "lost";
 };
 
-function startingDraft({ mode, lead, intake, decision }: EditorRequest, userId: string, staff: readonly StaffMember[]): Draft {
+function startingDraft({ mode, lead, intake, decision, prospect }: EditorRequest, userId: string, staff: readonly StaffMember[]): Draft {
   const me = staff.some(member => member.id === userId) ? userId : "";
   const amount = (value: number | null | undefined) => value == null ? "" : String(value);
   const followUp = mode === "follow_up" || mode === "reopen";
   return {
-    organization: lead?.organization ?? intake?.organization ?? "",
+    organization: lead?.organization ?? intake?.organization ?? prospect?.institution ?? "",
     lab: lead?.lab ?? "",
-    contactName: lead?.contact?.name ?? intake?.contactName ?? "",
-    contactEmail: lead?.contact?.email ?? intake?.contactEmail ?? "",
+    contactName: lead?.contact?.name ?? intake?.contactName ?? prospect?.name ?? "",
+    contactEmail: lead?.contact?.email ?? intake?.contactEmail ?? prospect?.email ?? "",
     contactPhone: lead?.contact?.phone ?? intake?.contactPhone ?? "",
     contactTitle: lead?.contact?.title ?? "",
     title: lead?.title ?? intake?.application ?? "",
-    source: lead?.source ?? (intake ? "website_quote" : "personal_contact"),
+    source: lead?.source ?? (intake ? "website_quote" : prospect ? "import" : "personal_contact"),
     productInterest: lead?.productInterest ?? "",
     priority: lead?.priority ?? "normal",
     stage: mode === "reopen" ? "contacted" : lead?.stage ?? (intake ? "quote_requested" : "new"),

@@ -249,7 +249,13 @@ export default function SalesPipelineView({ store, userId, onBack, allowAsOf = f
           {summary && waiting > 0 ? <> · <button type="button" className="crm-count" onClick={showIntake}
             aria-label={`${plural(waiting, "website request", "website requests")} to assign. Go to the queue.`}>{plural(waiting, "website request", "website requests")}</button></> : null}</p>
       </div>
+      <div className="crm-toolbar">
+        {!store.fixtures ? <>
+          <button className="crm-quiet" type="button" onClick={() => setPortalQuery({ crm: "prospects", lead: null }, { push: true })}>Prospects</button>
+          <button className="crm-quiet" type="button" onClick={() => setPortalQuery({ crm: "grants", lead: null }, { push: true })}>Grant proposals</button>
+        </> : null}
       <button type="button" className="px-button is-primary" onClick={() => setEditor({ mode: "create" })}><Plus size={16} aria-hidden="true" />New lead</button>
+      </div>
     </header>
 
     {import.meta.env.DEV && store.fixtures ? <p className="crm-demo">Sample data · Saved in this tab only · No email is sent
