@@ -103,9 +103,9 @@ test('the Sales pipeline tile sits above Quotes with live counts, and the existi
   await expect(support.getByRole('heading', { name: 'Quotes · 3' })).toBeVisible();
   await expect(support.getByRole('heading', { name: 'Emails · 1' })).toBeVisible();
   await expect(support.getByRole('button', { name: 'Delete quote request from A. Lee' })).toBeVisible();
-  // The tile is between the page header and Quotes.
-  const order = await support.evaluate(node => [...node.querySelectorAll('h1, .px-admin-tile, h2')].map(item => item.textContent?.slice(0, 14)));
-  expect(order.slice(0, 3)).toEqual(['Sales & suppor', 'Sales pipeline', 'Quotes · 3']);
+  // All three staff tools precede the existing quote queue.
+  const order = await support.evaluate(node => [...node.querySelectorAll('h1, .px-admin-tile, h2')].map(item => (item.querySelector('.px-admin-tile-head strong') ?? item).textContent?.trim()));
+  expect(order.slice(0, 5)).toEqual(['Sales & support', 'Sales pipeline', 'Prospects', 'Grant proposals', 'Quotes · 3']);
   await page.screenshot({ path: `${shots}/01-sales-support-1440.png`, fullPage: true });
 
   await tile.click();
