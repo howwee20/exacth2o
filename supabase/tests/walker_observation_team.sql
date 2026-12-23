@@ -15,6 +15,13 @@ begin
   insert into public.system_admin_installation_access(project_id,device_id,portal_project_id,user_id,capability,revoked_at)
     values (walker,device,portal,admin_id,'observe',null),(walker,device,portal,revoked_id,'observe',now());
   insert into public.walker_researcher_access(user_id) values(researcher_id),(admin_id);
+  -- Revoking the installation grant alone leaves an independent fleet grant.
+  -- Remove the source admin role too and verify its derived Walker role disappears.
+  if not exists(select from public.portal_access where project_id=walker and user_id=revoked_id and role='admin')
+  then raise exception 'Fleet administrator was not projected onto Walker'; end if;
+  delete from public.portal_access where project_id=portal and user_id=revoked_id;
+  if exists(select from public.portal_access where project_id=walker and user_id=revoked_id)
+  then raise exception 'Demoted administrator retained a Walker role'; end if;
 
   set local role authenticated;
   perform set_config('request.jwt.claim.sub',researcher_id::text,true);

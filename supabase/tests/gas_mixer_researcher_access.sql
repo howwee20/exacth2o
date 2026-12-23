@@ -2,15 +2,32 @@
 begin;
 do $$
 declare
-  u uuid := gen_random_uuid();
+  -- The private chamber admits exactly this scoped operator. The account is
+  -- synthetic and exists only in this rolled-back local restore.
+  u constant uuid := '3f3338d4-c3c1-4dcb-ad75-6932c9036c2f';
+  failed_constraint text;
   stranger uuid := gen_random_uuid();
   invitation record;
   gas_project uuid := '44444444-4444-4444-8444-444444444441';
   gas_device text := 'gas-mixer:b827eb548a44';
   snapshot jsonb;
 begin
+  -- Even an otherwise valid invitation cannot enroll a second operator.
+  insert into auth.users(id,email) values(stranger, 'mixer-denied@example.invalid');
+  select * into strict invitation from public.create_gas_mixer_invite('mixer-denied@example.invalid');
+  begin
+    update public.project_invites set accepted_at=now(),accepted_by=stranger where id=invitation.invite_id;
+    raise exception 'An unrelated account accepted a private chamber invitation';
+  exception when check_violation then
+    get stacked diagnostics failed_constraint = constraint_name;
+    if failed_constraint is distinct from 'chamber_scoped_operator_only' then raise; end if;
+  end;
+  if exists(select from public.portal_access where user_id=stranger)
+    or exists(select from public.gas_mixer_researcher_access where user_id=stranger)
+    or exists(select from public.project_invites where id=invitation.invite_id and accepted_at is not null)
+  then raise exception 'Rejected chamber invite retained access'; end if;
   insert into auth.users(id,email) values(u, 'mixer-permission-test@example.invalid');
-  select * into invitation from public.create_gas_mixer_invite('mixer-permission-test@example.invalid');
+  select * into strict invitation from public.create_gas_mixer_invite('mixer-permission-test@example.invalid');
   update public.project_invites set accepted_at=now(),accepted_by=u where id=invitation.invite_id;
   if exists(select 1 from public.project_members where user_id=u) then
     raise exception 'Mixer invitation granted general project membership';

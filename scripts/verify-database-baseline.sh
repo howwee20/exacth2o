@@ -702,6 +702,7 @@ psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/sales_support_ac
 # Sales pipeline: staff-only access, project isolation, one-transaction saves, retries, website
 # request intake and import (rolled back).
 psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/crm_pipeline.sql" >/dev/null
+psql "$db_url" -v ON_ERROR_STOP=1 -f "$repo_root/supabase/tests/crm_prospects_grants.sql" >/dev/null
 
 # 2026-10-22 authorization fixes: experiment lifecycle RPCs refuse non-members, anonymous
 # helpers and direct preference updates are closed, a live autocalibration run cannot be

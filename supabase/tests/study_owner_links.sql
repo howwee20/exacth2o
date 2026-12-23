@@ -10,8 +10,13 @@ declare
   admins_only uuid := gen_random_uuid();
   unowned uuid := gen_random_uuid();
   walker_study uuid := gen_random_uuid();
+  separate_project uuid := gen_random_uuid();
   writes_before bigint;
 begin
+  -- Every registered irrigation device now inherits fleet admins. Use a
+  -- separate project without a machine to exercise cross-project refusal.
+  insert into public.projects(id,organization_id,name,slug)
+    select separate_project,organization_id,'Isolated project','isolated-'||separate_project from public.projects where id=portal;
   insert into auth.users(id,email) values (admin_id, 'Owner-Admin-' || admin_id::text || '@Example.invalid'),
     (researcher_id, researcher_id::text || '@example.invalid');
   insert into public.portal_access(project_id,user_id,email,role,access_scope) values
@@ -40,10 +45,12 @@ begin
   end;
   perform set_config('request.jwt.claim.sub',admin_id::text,true);
   begin
-    perform public.portal_study_owners(walker);
+    perform public.portal_study_owners(separate_project);
     raise exception 'An administrator of one project could read another project''s owners';
   exception when insufficient_privilege then null;
   end;
+  -- The same actor has a projected Walker administrator role.
+  perform public.portal_study_owners(walker);
   if not exists(select from public.portal_study_owners(portal) o where o.study_id=owned and o.owner_email=researcher_id::text || '@example.invalid' and o.visible_to_roles @> array['researcher'])
     or not exists(select from public.portal_study_owners(portal) o where o.study_id=admins_only and o.owner_email='owner-admin-' || admin_id::text || '@example.invalid' and o.visible_to_roles = array['admin'])
     or not exists(select from public.portal_study_owners(portal) o where o.study_id=unowned and o.owner_email is null)

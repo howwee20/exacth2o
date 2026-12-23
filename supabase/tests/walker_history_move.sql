@@ -24,8 +24,13 @@ declare
   catalog record;
   refused boolean;
 begin
-  insert into auth.users (id, email) values (owner_id, owner_id || '@example.invalid');
+  -- An account without an email cannot be projected on enrollment. Supplying
+  -- it afterwards reproduces the legacy gap that walker_join_portal repairs.
+  insert into auth.users (id) values (owner_id);
   insert into public.walker_researcher_access (user_id) values (owner_id);
+  update auth.users set email=owner_id || '@example.invalid' where id=owner_id;
+  if exists(select from public.portal_access where project_id=project and user_id=owner_id)
+  then raise exception 'Expected an unjoined history owner'; end if;
 
   -- Four pots. Sensor addresses differ only by case on one board, as Walker's do.
   insert into public.walker_observation_sensor_metadata (
@@ -94,6 +99,8 @@ begin
     local_api_reachable, controller_state, observed_at)
   values (project, device, 'walker-history-test', false, true, true, 'STOPPED', now());
   perform public.walker_join_portal();
+  if not exists(select from public.portal_access where project_id=project and user_id=owner_id and role='researcher')
+  then raise exception 'History owner did not join Walker'; end if;
 
   moved := public.walker_move_history();
   set constraints all immediate;
@@ -190,20 +197,21 @@ begin
     raise exception 'Second run copied again: %', again;
   end if;
 
-  -- A new running Walker study on a pot a moved study still holds is refused, by name, and nothing moves.
-  insert into public.walker_portal_experiments (id, name, sensor_ids, created_by) values (gen_random_uuid(), 'Overlap', array[9102], owner_id);
+  -- The active-pot guard now rejects overlap before history can move.
   refused := false;
   begin
-    perform public.walker_move_history();
-  exception when raise_exception then
-    refused := sqlerrm = 'These running Walker studies share pots: "Bench trial" and "Overlap". Complete or archive one of each pair first.';
+    insert into public.walker_portal_experiments (id, name, sensor_ids, created_by)
+    values (gen_random_uuid(), 'Overlap', array[9102], owner_id);
+  exception when exclusion_violation then
+    refused := sqlerrm = 'Pot 50 is in use by Bench trial.';
   end;
-  if not refused or exists (select from public.experiments where project_id = project and name = 'Overlap') then
+  if not refused or exists (select from public.walker_portal_experiments where project_id = project and name = 'Overlap')
+     or exists (select from public.experiments where project_id = project and name = 'Overlap') then
     raise exception 'Overlapping running studies were not refused';
   end if;
 
   -- Walker's own tables and screens are untouched.
-  if (select count(*) from public.walker_portal_experiments where project_id = project) <> walker_studies + 1
+  if (select count(*) from public.walker_portal_experiments where project_id = project) <> walker_studies
      or (select count(*) from public.walker_experiment_revisions where study_id = bench) <> 2
      or (select count(*) from public.walker_live_telemetry_readings where project_id = project) <> walker_readings then
     raise exception 'Walker tables changed';

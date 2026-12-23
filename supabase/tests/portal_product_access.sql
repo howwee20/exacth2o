@@ -34,7 +34,8 @@ begin
 
   insert into portal_test.users values
     ('admin', gen_random_uuid()), ('researcher', gen_random_uuid()), ('viewer', gen_random_uuid()),
-    ('other', gen_random_uuid()), ('mixer', gen_random_uuid()), ('nobody', gen_random_uuid());
+    ('other', gen_random_uuid()), ('mixer', '3f3338d4-c3c1-4dcb-ad75-6932c9036c2f'), -- private chamber operator, synthetic account
+    ('nobody', gen_random_uuid());
   insert into auth.users (id, email)
   select id, label || '@portal-product-test.invalid' from portal_test.users;
   insert into public.portal_access (project_id, user_id, email, role, access_scope)

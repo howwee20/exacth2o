@@ -7,7 +7,7 @@ create schema lifecycle_test;
 create table lifecycle_test.ids(label text primary key, id uuid not null);
 insert into lifecycle_test.ids values
   ('outsider', gen_random_uuid()), ('viewer', gen_random_uuid()), ('creator', gen_random_uuid()),
-  ('other_researcher', gen_random_uuid()), ('mixer', gen_random_uuid()),
+  ('other_researcher', gen_random_uuid()), ('mixer', '3f3338d4-c3c1-4dcb-ad75-6932c9036c2f'), -- private chamber operator, synthetic account
   ('to_complete', gen_random_uuid()), ('to_restore', gen_random_uuid()), ('revision', gen_random_uuid());
 grant usage on schema lifecycle_test to authenticated;
 grant select on lifecycle_test.ids to authenticated;

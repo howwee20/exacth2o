@@ -26,6 +26,10 @@ begin
   insert into public.projects (id, organization_id, slug, name)
   values (other_project, '99999999-9999-4999-8999-999999999990', 'portal-product-other', 'Other project (test)')
   on conflict (id) do nothing;
+  -- A project without an installation stays outside the fleet admin's scope.
+  insert into public.projects (id, organization_id, slug, name)
+  values ('99999999-9999-4999-8999-999999999992', '99999999-9999-4999-8999-999999999990',
+          'portal-product-independent', 'Independent project (test)');
   insert into public.devices (id, organization_id, project_id, name)
   values ('portal-product-test-controller', (select organization_id from public.projects where id = greenhouse), greenhouse, 'Test controller'),
          ('portal-product-second-controller', (select organization_id from public.projects where id = greenhouse), greenhouse, 'Second test controller'),
@@ -34,7 +38,8 @@ begin
 
   insert into portal_test.users values
     ('admin', gen_random_uuid()), ('researcher', gen_random_uuid()), ('viewer', gen_random_uuid()),
-    ('other', gen_random_uuid()), ('mixer', gen_random_uuid()), ('nobody', gen_random_uuid());
+    ('other', gen_random_uuid()), ('mixer', '3f3338d4-c3c1-4dcb-ad75-6932c9036c2f'), -- private chamber operator, synthetic account
+    ('nobody', gen_random_uuid());
   insert into auth.users (id, email)
   select id, label || '@portal-product-test.invalid' from portal_test.users;
   insert into public.portal_access (project_id, user_id, email, role, access_scope)
@@ -85,11 +90,13 @@ do $$ declare payload jsonb; recorded jsonb; expected timestamptz; begin
  if not (payload->'members') @> '[{"email":"admin@portal-product-test.invalid"},{"email":"researcher@portal-product-test.invalid"},{"email":"viewer@portal-product-test.invalid"}]'::jsonb or not (payload->'invites') @> '[{"email":"pending@product-test.invalid"}]'::jsonb then raise exception 'Incomplete team snapshot'; end if;
  if (payload->'members') @> '[{"email":"other@portal-product-test.invalid"}]'::jsonb then raise exception 'Cross-project member leaked'; end if;
  if payload::text like '%token_hash%' or payload::text like '%user_id%' then raise exception 'Team snapshot contains private identifiers'; end if;
+ if not (public.portal_team_snapshot('99999999-9999-4999-8999-999999999991')->'members')
+      @> '[{"email":"other@portal-product-test.invalid"}]'::jsonb then raise exception 'Missing fleet team'; end if;
  recorded := public.walker_latest_recorded_snapshot('33333333-3333-4333-8333-333333333331','balena:a1c4ace2b367fbee8521f1aff6a6329b',99999,99999);
  if (recorded->>'window_hours')::integer<>168 or (recorded->>'point_budget')::integer<>576 then raise exception 'Unbounded Walker window'; end if;
  if recorded->>'portal_control_available'<>'false' then raise exception 'Walker observation exposed control'; end if;
 end $$;
-select portal_test.expect_denied($q$ select public.portal_team_snapshot('99999999-9999-4999-8999-999999999991') $q$,'admin reading another project');
+select portal_test.expect_denied($q$ select public.portal_team_snapshot('99999999-9999-4999-8999-999999999992') $q$,'admin reading a project outside the fleet');
 select portal_test.expect_denied($q$ select public.walker_latest_recorded_snapshot('22222222-2222-4222-8222-222222222222','portal-product-test-controller',72,288) $q$,'wrong installation');
 select portal_test.act_as('researcher');
 select portal_test.expect_denied($q$ select public.portal_team_snapshot('22222222-2222-4222-8222-222222222222') $q$,'researcher reading team directory');

@@ -65,6 +65,15 @@ begin
     (base_project, researcher_id, researcher_id || '@fleet-test.invalid', 'researcher', 'project'),
     (drift_project, other_admin_id, other_admin_id || '@fleet-test.invalid', 'admin', 'project');
 
+  -- An admin of another machine inherits access to the reference. Test
+  -- the authorized state, then remove that grant for the denial below.
+  set local role authenticated;
+  perform set_config('request.jwt.claim.sub',other_admin_id::text,true);
+  if (select count(*) from public.fleet_status() f where f.label like 'Fleet %') <> 4 then
+    raise exception 'Projected administrator cannot inspect the fleet';
+  end if;
+  reset role;
+  update public.portal_access set role='viewer' where project_id=drift_project and user_id=other_admin_id;
   set local role authenticated;
   perform set_config('request.jwt.claim.sub', '', true);
   begin

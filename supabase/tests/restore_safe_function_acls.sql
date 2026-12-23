@@ -23,7 +23,26 @@ declare
     'device_report_control_executor_status(text, text, boolean, boolean, boolean, boolean, text, text)'
   ];
   -- Reviewed signed-in surface (each body checks auth.uid() / membership / token itself).
-  authenticated_allowed text[] := anon_allowed || array[
+  scoped_rpcs text[] := array[
+    -- Sales roster required. See crm_prospects_grants.sql for authorized and cross-project calls.
+    'crm_grant_options(uuid, text)',
+    'crm_grant_page(uuid, text, text, boolean, integer)',
+    'crm_prospect_detail(uuid, text)',
+    'crm_prospect_lead(uuid, text, integer, uuid, jsonb)',
+    'crm_prospect_page(uuid, text, text, text, integer)',
+    'crm_review_prospect(uuid, text, integer, text, text)',
+    'crm_save_proposal(uuid, uuid, integer, jsonb)',
+    -- Project membership or Walker observation for history. Identity edits require a project operator.
+    'machine_probe_history(uuid, text, integer)',
+    'set_machine_identity(uuid, text, text)',
+    -- Observation and watering administration have separate checks.
+    'has_walker_observation_access(uuid, text, text)',
+    'walker_experiment_pot_reservations()',
+    'walker_experiment_watering_status(uuid)',
+    'walker_water_rule_catalog()',
+    'walker_water_rules_admin()'
+  ];
+  authenticated_allowed text[] := anon_allowed || scoped_rpcs || array[
     'chamber_schedule_delete(uuid, integer)',
     'chamber_schedule_overview()',
     'chamber_schedule_pause(uuid)',
@@ -117,6 +136,14 @@ begin
     raise exception 'authenticated can execute unreviewed SECURITY DEFINER functions: %', unexpected;
   end if;
 
+  -- The behavioral checks below must exercise each RPC's internal authorization.
+  select string_agg(signature, '; ' order by signature) into unexpected
+    from unnest(scoped_rpcs) as rpc(signature)
+    where not has_function_privilege('authenticated', ('public.' || signature)::regprocedure, 'EXECUTE');
+  if unexpected is not null then
+    raise exception 'Missing signed-in RPC grants: %', unexpected;
+  end if;
+
   if not has_function_privilege('service_role',
        'public.create_project_invite(text,uuid,text,timestamptz)', 'EXECUTE') then
     raise exception 'service_role lost create_project_invite';
@@ -150,6 +177,26 @@ reset role;
 select set_config('request.jwt.claims', json_build_object('sub', gen_random_uuid(), 'role', 'authenticated')::text, true);
 select set_config('request.jwt.claim.role', 'authenticated', true);
 set local role authenticated;
+select acl_snapshot_test.expect_denied($q$select public.crm_grant_options('22222222-2222-4222-8222-222222222222', null)$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_grant_page('22222222-2222-4222-8222-222222222222', null, null, false, 5)$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_prospect_detail('22222222-2222-4222-8222-222222222222', 'test')$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_prospect_lead('22222222-2222-4222-8222-222222222222', 'test', 1, gen_random_uuid(), '{}')$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_prospect_page('22222222-2222-4222-8222-222222222222', null, null, null, 5)$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_review_prospect('22222222-2222-4222-8222-222222222222', 'test', 1, 'test', null)$q$);
+select acl_snapshot_test.expect_denied($q$select public.crm_save_proposal('22222222-2222-4222-8222-222222222222', gen_random_uuid(), 1, '{}')$q$);
+select acl_snapshot_test.expect_denied($q$select public.machine_probe_history('22222222-2222-4222-8222-222222222222', 'test', 6)$q$);
+select acl_snapshot_test.expect_denied($q$select public.set_machine_identity('22222222-2222-4222-8222-222222222222', 'test', 'Test')$q$);
+select acl_snapshot_test.expect_denied($q$select public.walker_experiment_pot_reservations()$q$);
+select acl_snapshot_test.expect_denied($q$select public.walker_water_rule_catalog()$q$);
+do $$
+begin
+  if public.has_walker_observation_access('33333333-3333-4333-8333-333333333331',
+      'balena:a1c4ace2b367fbee8521f1aff6a6329b','observe') is distinct from false
+    or public.walker_water_rules_admin() is distinct from false then
+    raise exception 'Unrelated user gained Walker access';
+  end if;
+end;
+$$;
 select acl_snapshot_test.expect_denied($q$select * from public.create_project_invite('acl-test@example.invalid', '22222222-2222-4222-8222-222222222222', 'owner', now() + interval '1 day')$q$);
 select acl_snapshot_test.expect_denied($q$select * from public.set_experiment_recording('22222222-2222-4222-8222-222222222222', null, 'pause')$q$);
 select acl_snapshot_test.expect_denied($q$select * from public.set_walker_study_state(null, 'pause')$q$);
