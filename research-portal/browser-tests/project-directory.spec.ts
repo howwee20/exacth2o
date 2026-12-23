@@ -539,6 +539,20 @@ for (const email of ['test@example.invalid', 'alamriek@msu.edu']) {
     await expect(page.getByText('Recent', {exact:true})).toHaveCount(0);
     await expect(page.getByLabel('Email me when a pot goes out of range')).toBeChecked();
     expect(preferenceWrites).toHaveLength(1);
+    const machineAlerts = page.getByLabel(/Email me about sensor, valve and connection faults/);
+    await expect(machineAlerts).not.toBeChecked();
+    await machineAlerts.check();
+    await page.getByRole('button', {name:'Save', exact:true}).click();
+    await expect(page.getByText('Saved',{exact:true})).toBeVisible();
+    expect(preferenceWrites[1]).toMatchObject({selected_project_id:testbedProject, selected_channel:'email',
+      selected_event_types:['operation_failed', 'pot_moisture', 'machine_fault'],selected_destination:email});
+    await page.reload();
+    await expect(machineAlerts).toBeChecked();
+    await expect(machineAlerts).toBeEnabled();
+    await machineAlerts.uncheck();
+    await page.getByRole('button', {name:'Save', exact:true}).click();
+    await expect(page.getByText('Saved',{exact:true})).toBeVisible();
+    expect(preferenceWrites[2].selected_event_types).toEqual(['operation_failed', 'pot_moisture']);
     // An administrator invites someone by email; the link itself never reaches this page.
     await page.getByLabel('Email to invite').fill('New.Person@example.edu');
     await page.getByRole('button', {name:'Send invite', exact:true}).click();

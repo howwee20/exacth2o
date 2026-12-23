@@ -31,8 +31,10 @@ export function emailsPotAlerts(preference: NotificationPreference | null, email
 /** Sends this person's pot alerts to their sign-in address, keeping their other email choices. */
 export async function emailPotAlerts(projectId: string, email: string, current: NotificationPreference | null) {
   const base = current ?? defaultNotificationPreference("email", email);
+  // Enabling a moisture alert from a study must not silently resume machine mail.
+  const events = base.enabled ? base.event_types : base.event_types.filter(type => type !== "machine_fault");
   const preference: NotificationPreference = {...base, enabled: true, destination: email,
-    event_types: [...new Set([...base.event_types, "pot_moisture"])]};
+    event_types: [...new Set([...events, "pot_moisture"])]};
   await saveNotificationPreference(projectId, preference);
   return preference;
 }

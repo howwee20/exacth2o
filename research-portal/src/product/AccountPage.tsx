@@ -20,6 +20,7 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
   const [saved, setSaved] = useState(false);
   const [emailEdit, setEmailEdit] = useState<boolean | null>(null);
   const [potEmailEdit, setPotEmailEdit] = useState<boolean | null>(null);
+  const [machineEmailEdit, setMachineEmailEdit] = useState<boolean | null>(null);
   const [invitee, setInvitee] = useState("");
   const [inviting, setInviting] = useState(false);
   const [inviteNote, setInviteNote] = useState<{ text: string; failed: boolean } | null>(null);
@@ -43,7 +44,7 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
     let active = true;
     setLoading(true); setError(null); setTeamError(null);
     void loadAccountNotifications(access.projectId)
-      .then((data) => { if (active) { setPreferences(data.preferences); setAlerts(data.alerts); setEmailEdit(null); setPotEmailEdit(null); } })
+      .then((data) => { if (active) { setPreferences(data.preferences); setAlerts(data.alerts); setEmailEdit(null); setPotEmailEdit(null); setMachineEmailEdit(null); } })
       .catch(() => active && setError("Notifications could not be loaded. Your preferences have not changed."))
       .finally(() => active && setLoading(false));
     if (admin) void loadTeam(access.projectId).then((data) => active && setTeam(data)).catch(() => active && setTeamError("Team access could not be loaded."));
@@ -53,7 +54,9 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
   const emailEnabled = emailEdit ?? email.enabled;
   const savedPotEmail = email.event_types.includes("pot_moisture");
   const potEmail = potEmailEdit ?? savedPotEmail;
-  const changed = emailEnabled !== email.enabled || potEmail !== savedPotEmail;
+  const savedMachineEmail = email.event_types.includes("machine_fault");
+  const machineEmail = machineEmailEdit ?? savedMachineEmail;
+  const changed = emailEnabled !== email.enabled || potEmail !== savedPotEmail || machineEmail !== savedMachineEmail;
   const save = async () => {
     setBusy(true); setError(null);
     try {
@@ -63,11 +66,17 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
         preference.event_types = potEmail ? [...preference.event_types, "pot_moisture"]
           : preference.event_types.filter((type) => type !== "pot_moisture");
       }
+      if (machineEmail !== savedMachineEmail || access.accessScope !== "project") {
+        preference.event_types = machineEmail && access.accessScope === "project"
+          ? [...preference.event_types, "machine_fault"]
+          : preference.event_types.filter((type) => type !== "machine_fault");
+      }
       await saveNotificationPreference(access.projectId, preference);
       setPreferences((current) => [...current.filter((item) => item.channel !== "email"), preference]);
       setSaved(true);
       setEmailEdit(null);
       setPotEmailEdit(null);
+      setMachineEmailEdit(null);
     } catch {
       setSaved(false);
       setError("Could not save. Reload to check what was saved.");
@@ -117,6 +126,12 @@ export function AccountPage({ access }: { access: NonNullable<PortalAccess> }) {
           <small>{email.destination ?? access.email}</small>
           {email.enabled ? <TestEmailButton key={access.projectId} projectId={access.projectId} /> : null}
         </div>
+        {emailEnabled && access.accessScope === "project" && access.deviceId ? <div className="px-account-row">
+          <label>
+            <input type="checkbox" disabled={locked} checked={machineEmail} onChange={(event) => { setSaved(false); setMachineEmailEdit(event.target.checked); }} />
+            <span>Email me about sensor, valve and connection faults and recoveries</span>
+          </label>
+        </div> : null}
         {emailEnabled ? <div className="px-account-row">
           <label>
             <input type="checkbox" disabled={locked} checked={potEmail} onChange={(event) => { setSaved(false); setPotEmailEdit(event.target.checked); }} />
