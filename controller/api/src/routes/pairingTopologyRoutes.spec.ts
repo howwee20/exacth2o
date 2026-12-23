@@ -50,7 +50,7 @@ jest.mock('../models', () => {
     Valve: {},
   }
 })
-jest.mock('../models/calibration', () => ({ __esModule: true, default: {} }))
+jest.mock('../models/calibration', () => ({ __esModule: true, default: {findByPk: async (id:number) => id===2 ? {id} : null} }))
 jest.mock('../models/system', () => ({ MachineState: { RUNNING: 'RUNNING', STOPPED: 'STOPPED' } }))
 
 import * as routes from './pairings'
@@ -138,5 +138,43 @@ describe('atomic pairing routes', () => {
     // Target 40 with a 0 ms pulse is stored as given (watering off); the interval is untouched.
     expect(table[0]).toMatchObject({ WTCPercentLimit: 40, ValveOpenTime: 0, MeasurementInterval: before.MeasurementInterval })
     expect((await put({ WTCPercentLimit: -999999 })).statusCode).toBe(200)
+  })
+})
+
+describe('running study setup', () => {
+  const newPair = { pairingName:'Spare-Pot31', sensorId:201, valveId:1201,
+    WTCPercentLimit:-999999, ValveOpenTime:1000, MeasurementInterval:60000 }
+  const install = {mode:'install', pairings:[newPair], calibrationId:2}
+  const run = async (body:object, running=true, synced=true) => {
+    const res = reply()
+    global.fetch = jest.fn(async (url:any, init:any) => {
+      if (url.endsWith('/state') && init.method==='GET') return Response.json({data:running?'RUNNING':'STOPPED'})
+      if (url.endsWith('/study-pairings/sync') && init.method==='POST')
+        return Response.json({ok:synced,applied:JSON.parse(init.body).pairings.length})
+      throw Error('Unexpected controller mutation')
+    }) as any
+    await (routes.runningStudyRoute.handler as any)({body,log:{error:jest.fn()}},res)
+    return res.statusCode
+  }
+  it('attaches one disabled pair with its curve and targets only that pair later', async () => {
+    table[0].WTCPercentLimit=30
+    const before=structuredClone(table)
+    expect(await run(install)).toBe(200)
+    expect(table[100]).toMatchObject({name:newPair.pairingName, calibrationId:2, WTCPercentLimit:-999999})
+    expect(await run({mode:'settings',pairings:[{...newPair,WTCPercentLimit:5}]})).toBe(200)
+    expect(table[100].WTCPercentLimit).toBe(5)
+    expect(table.slice(0,100)).toEqual(before)
+  })
+  it('refuses reused sensors, outlets, missing curves, active installs and stopped controllers', async () => {
+    for(const patch of [{sensorId:1},{valveId:1001},{pairingName:table[0].name}])
+      expect(await run({...install,pairings:[{...newPair,...patch}]})).toBe(409)
+    expect(await run({...install,calibrationId:22})).toBe(409)
+    expect(await run({...install,pairings:[{...newPair,WTCPercentLimit:5}]})).toBe(400)
+    expect(await run(install,false)).toBe(409)
+    expect(table).toHaveLength(100)
+  })
+  it('never reports success after losing scheduler confirmation', async () => {
+    expect(await run(install,true,false)).toBe(503)
+    expect(table[100].WTCPercentLimit).toBe(-999999)
   })
 })

@@ -153,6 +153,10 @@ export class BullQueueService {
         type: 'exponential' as const,
         delay: 2000,
       },
+      // A VALVE_OPEN job is the pending CLOSE. MEASURING already has
+      // its sample, and DELAY checks whether it is still safe to water.
+      // Run these when due, ahead of a backlog of slow sensor reads.
+      priority: newState === 'VALVE_OPEN' ? 1 : newState === 'MEASURING' || newState === 'DELAY' ? 2 : 0,
       delay: finalDelay,
       jobId,
       removeOnComplete: 10,
@@ -166,6 +170,7 @@ export class BullQueueService {
       console.log(`✅ [QUEUE] Job ${job.id} successfully queued for ${pairId} -> ${newState}`)
     } catch (error) {
       console.error(`❌ [QUEUE] Failed to queue job for ${pairId} -> ${newState}:`, error)
+      if (newState === 'STARTUP') throw error
     }
   }
 

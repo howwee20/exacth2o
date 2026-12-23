@@ -71,6 +71,21 @@ redisDescribe('FIFO wake-up with real Bull and Redis', () => {
     expect(processed).toEqual([1, 2])
   })
 
+  it('runs a due close first and checks finished samples ahead of incoming scans', async () => {
+    const seen: string[] = []
+    service.setEventProcessor(async ({newState}) => { seen.push(newState) })
+    const states = ['STARTUP','IDLE','MEASURING','DELAY','VALVE_OPEN'] as const
+    for (const [index, state] of states.entries()) {
+      const p = pairing(index + 1, 80)
+      p.state = state
+      await service.queueStateTransition(p, state)
+    }
+    await new Promise(resolve => setTimeout(resolve, 190))
+    await service.processQueue()
+    await until(() => seen.length === states.length)
+    expect(seen).toEqual(['VALVE_OPEN','MEASURING','DELAY','STARTUP','IDLE'])
+  })
+
   it('still runs the timed fallback when no wake notification arrives', async () => {
     const b = pairing(1, 150)
     await service.registerValveWaiter(b)

@@ -25,6 +25,9 @@ import {
   shouldAttemptWatering,
 } from './services/WateringSafety'
 
+// Only thrown before the timed pulse manager has accepted or opened anything.
+export class AutomaticValveBusy extends Error {}
+
 /**
  * Refactored StateMachine that orchestrates the various services
  * to manage the irrigation system state and operations
@@ -348,6 +351,15 @@ class StateMachine {
   private async processStateTransition(event: StateTransitionEvent): Promise<void> {
     const { pairing, newState } = event
     console.log(`[PROCESS] Executing transition job for ${pairing.sensorId}-${pairing.valveId}: current=${pairing.state} queued=${newState} at ${new Date().toISOString()}`)
+    // A serial sensor read can take longer than an entire automatic pulse.
+    // Let its close job run before starting another read on this worker.
+    // Timed AutoPair pulses close independently on their own timer.
+    const startsRead = newState === 'STARTUP' || newState === 'IDLE' || newState === 'SENSOR_FAULT'
+    if (startsRead && this.openValvePairId && /^\d+-\d+$/.test(this.openValvePairId)) {
+      pairing.nextTransitionTime = Math.max(pairing.nextTransitionTime ?? 0, Date.now() + DEFAULT_TIMING.STANDARD_VALVE_CLOSE)
+      await this.queueNextTransition(pairing, newState)
+      return
+    }
     const wasWaiting = Number.isSafeInteger(pairing.valveWaitOrder)
     await this.checkRulesForPair(pairing, newState)
     // A rejected/stale head must hand off too, not leave the next request asleep.
@@ -403,6 +415,27 @@ class StateMachine {
     const currentState = pairing.state
     const currentTime = Date.now()
     const measurementFresh = isFreshMeasurement(pairing, currentTime, DEFAULT_TIMING.MAX_WATERING_READING_AGE)
+    // Drop the old ticket when an otherwise valid reading expires waiting
+    // for the supply. Queue a fresh read once. No opening is authorized by
+    // the expired reading, and a second expiry takes the normal cooldown.
+    if (newState === 'DELAY' && Number.isSafeInteger(pairing.valveWaitOrder) &&
+        pairing.refreshedAfterWait !== true && !pairing.valveOpened &&
+        pairing.measurementValid && pairing.wateringMeasurementValid &&
+        isWateringConfigEnabled(pairing) && hasCalibration(pairing) &&
+        isPercentValue(pairing.WTCPercentMeasured) && isFiniteNumber(pairing.lastMeasurementAt) &&
+        currentTime - pairing.lastMeasurementAt > DEFAULT_TIMING.MAX_WATERING_READING_AGE) {
+      pairing.refreshedAfterWait = true
+      pairing.measurementValid = false
+      pairing.wateringMeasurementValid = false
+      pairing.WTCPercentMeasured = null
+      pairing.lastMeasurementAt = null
+      pairing.nextTransitionTime = currentTime + DEFAULT_TIMING.STANDARD_DELAY
+      await this.queueNextTransition(pairing, 'IDLE')
+      return
+    }
+    if (newState === 'SENSOR_FAULT' || newState === 'VALVE_CLOSE' ||
+        (newState === 'IDLE' && pairing.measurementValid)) delete pairing.refreshedAfterWait
+
     const wateringShouldOpen = (
       pairing.wateringMeasurementValid &&
       measurementFresh &&
@@ -476,6 +509,10 @@ class StateMachine {
   }
 
   private async handleMeasuringState(pairing: PairingState, pairId: string): Promise<void> {
+    // Queued jobs are immutable snapshots. Get the latest per-pot settings
+    // before every measurement, including the first one after a study starts.
+    const current = this.pairingService?.getPairing(String(pairing.sensorId), String(pairing.valveId))
+    if (current && current.name === pairing.name) this.applyLivePairingConfig(pairing, current)
     pairing.previousWTCPercentMeasured = isFiniteNumber(pairing.WTCPercentMeasured)
       ? pairing.WTCPercentMeasured
       : null
@@ -893,6 +930,38 @@ class StateMachine {
     })
   }
 
+  // Incorporate only the named channels. A setup never clears the queue,
+  // reloads another pot or changes who owns the water supply.
+  async syncStudyPairings(requested: Array<{sensorId:number; valveId:number; name:string}>) {
+    if (this.state !== MachineState.RUNNING || this.valveWakeStopped) throw Error('Controller is not running')
+    if (!Array.isArray(requested) || !requested.length || requested.length > 160) throw Error('Invalid study selection')
+    const actual: IPairing[] = await this.apiService.fetchData(API_ENDPOINTS.PAIRINGS)
+    const selected = requested.map(id => {
+      const rows = actual.filter(p => p.sensorId === id.sensorId && p.valveId === id.valveId && p.name === id.name)
+      if (rows.length !== 1) throw Error('Study pairing changed')
+      return rows[0]
+    })
+    for (const row of selected) {
+      if (this.state !== MachineState.RUNNING || this.valveWakeStopped) throw Error('Controller is not running')
+      const prior = this.getPairingState(String(row.sensorId), String(row.valveId))
+      if (prior) {
+        if (prior.name !== row.name) throw Error('Study pairing changed')
+        this.applyLivePairingConfig(prior, row)
+        continue
+      }
+      if (isWateringConfigEnabled(row)) throw Error('New pairs must enter with watering disabled')
+      this.pairingService.addPairing(row, {
+        measurementTime: DEFAULT_TIMING.SENSOR_READING_TIME,
+        startDelayTime: DEFAULT_TIMING.STANDARD_DELAY,
+        delayTime: DEFAULT_TIMING.PROCESSING_DELAY,
+        valveOpenTime: row.ValveOpenTime,
+        intervalTime: row.MeasurementInterval,
+      }, row.WTCPercentLimit)
+      await this.startPairing(row.sensorId, row.valveId)
+    }
+    return selected.length
+  }
+
   // Public API methods
   getPairingState(sensorId: string, valveId: string): PairingState | undefined {
     return this.pairingService.getPairing(sensorId, valveId)
@@ -1225,7 +1294,13 @@ class StateMachine {
     const decision = this.arbiter.timedPulse()
     if (!decision.allowed) throw new Error(`timed pulse refused: ${decision.reason}`)
     if (this.openValvePairId && this.openValvePairId !== manualKey) {
-      throw new Error(`another valve is already open: ${this.openValvePairId}`)
+      const reason = `another valve is already open: ${this.openValvePairId}`
+      if (this.state === MachineState.RUNNING && !this.valveWakeStopped &&
+          /^\d+-\d+$/.test(this.openValvePairId) &&
+          this.wateringPulseLedger.activePulse()?.pairId === this.openValvePairId) {
+        throw new AutomaticValveBusy(reason)
+      }
+      throw new Error(reason)
     }
 
     this.openValvePairId = manualKey

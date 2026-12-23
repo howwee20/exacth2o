@@ -81,8 +81,8 @@ test("Stop, Pause and Stop watering turn every pot off and keep the targets", ()
     assert.deepEqual(next.assignments.map((item) => item.target_vwc_percent), [30, 40]);
     const { plan, messages } = compileControlPlan(next, inventory);
     assert.deepEqual(messages, []);
-    assert.deepEqual(plan.commands.map((command) => command.command_type), ["update_system_state", "bulk_update_pairings", "update_system_state"]);
-    assert.deepEqual(plan.commands[1].payload, { pairing_names: ["Zone1-Pot1", "Zone1-Pot2"], measurement_interval_seconds: 600, disable_watering: true });
+    assert.deepEqual(plan.commands.map((command) => command.command_type), ["bulk_update_pairings"]);
+    assert.deepEqual(plan.commands[0].payload, { live_study:true, study_bindings:inventory.slice(0,2).map(({name,sensor_key,valve_key,calibration_name}) => ({name,sensor_key,valve_key,calibration_name})), pairing_names: ["Zone1-Pot1", "Zone1-Pot2"], measurement_interval_seconds: 600, disable_watering: true });
   }
 });
 
@@ -96,7 +96,7 @@ test("Start waters the pots that have a target and leaves the rest off", () => {
     { pairing_name: "Zone1-Pot2", target_vwc_percent: 30, valve_open_seconds: 1 },
   ]);
   const { plan } = compileControlPlan(next, inventory);
-  assert.deepEqual(plan.commands[1].payload, { pairing_names: ["Zone1-Pot1", "Zone1-Pot2"], measurement_interval_seconds: 600, target_vwc: 30, open_time_seconds: 1 });
+  assert.deepEqual(plan.commands[0].payload, { live_study:true, study_bindings:inventory.slice(0,2).map(({name,sensor_key,valve_key,calibration_name}) => ({name,sensor_key,valve_key,calibration_name})), pairing_names: ["Zone1-Pot1", "Zone1-Pot2"], measurement_interval_seconds: 600, target_vwc: 30, open_time_seconds: 1 });
   // Text is not a target.
   assert.deepEqual(wateringPolicy(wateringDraft(base, "start_watering", { targets: { "Zone1-Pot1": "30" } })), []);
 });
@@ -107,7 +107,7 @@ test("Start uses five seconds for a missing duration and keeps existing pulse se
   const targets = { "Zone1-Pot1": 25, "Zone1-Pot2": 25 };
   const next = wateringDraft(base, "start_watering", { targets });
   const { plan } = compileControlPlan(next, inventory);
-  assert.deepEqual(plan.commands.slice(1, -1).map(command => command.payload.open_time_seconds), [5, 1]);
+  assert.deepEqual(plan.commands.map(command => command.payload.open_time_seconds), [5, 1]);
   assert.equal(wateringDraft(base, "stop_watering").assignments[0].valve_open_seconds, null);
 });
 
@@ -149,8 +149,8 @@ test("the review states what changes in short labels", () => {
   const targets = Object.fromEntries(rows(12).map((row) => [row.pairing_name, 30]));
   const start = review("start_watering", { targets });
   assert.equal(start.can_apply, true);
-  assert.equal(start.command_count, 3);
-  assert.equal(start.controller_pauses, true);
+  assert.equal(start.command_count, 1);
+  assert.equal(start.controller_pauses, false);
   assert.equal(start.pots.length, 12);
   assert.deepEqual(start.pots[0], { pairing_name: "Zone1-Pot1", pot_number: 1, watering_before: false, target_before: null, watering_after: true,
     target_after: 30, planned_target: 30, valve_open_seconds: 1, changes: true, sensor: "not_recorded" });
@@ -204,7 +204,7 @@ test("a pot with a 0 s controller opening stays off until Start is explicitly re
   assert.equal(compileControlPlan(draft, inventory).plan.commands.length, 0);
   // An explicit Start uses the default, even if the live controller had no opening.
   const started = compileControlPlan(wateringDraft(draft, "start_watering", { targets: { "Zone1-Pot1": 40 } }), inventory);
-  assert.equal(started.plan.commands[1].payload.open_time_seconds, 5);
+  assert.equal(started.plan.commands[0].payload.open_time_seconds, 5);
   // Review screens call it off too.
   const paused = wateringDraft(draft, "pause");
   const review = wateringReview({ action: "pause", experiment: calibrationTest, base: draft, next: paused,

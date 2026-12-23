@@ -678,7 +678,7 @@ test("readiness reports executor mode and required live configuration", async ()
   );
   assert.deepEqual(JSON.parse(requests[0].options.body), {
     device_token: "device-token",
-    executor_version: "exacth2o-control-executor/0.6.0",
+    executor_version: "exacth2o-control-executor/0.7.0",
     executor_dry_run: false,
     executor_manual_water_enabled: false,
     executor_sync_ready: true,
@@ -889,4 +889,69 @@ test("sensor keys that differ only by SDI-12 address case resolve to different p
   assert.equal(result.applied, 1);
   assert.equal(fixture.pairings().find((row) => row.sensorId === 50).WTCPercentLimit, 30);
   assert.equal(fixture.pairings().find((row) => row.sensorId === 18).WTCPercentLimit, -999999);
+});
+
+test("only an exact pre-open refusal reaches AutoPair, and the executor never repeats the POST", async () => {
+  const expected = {
+    code: "automatic_busy_before_open", commandId, pulseId: commandId + ":3:7",
+    relayAddress: 3, address: 7, durationMilliseconds: 7000,
+  };
+  for (const change of [{}, { commandId: "other" }, { pulseId: "other" }, { relayAddress: 32 },
+    { address: 8 }, { durationMilliseconds: 2 }, { code: "busy" }, null]) {
+    let posts = 0;
+    const api = apiFixture().api;
+    const client = createApiClient("http://local.test", async () => {
+      posts++;
+      return Response.json({ message: "another valve is already open",
+        admission: change ? { ...expected, ...change } : undefined }, { status: 409 });
+    });
+    api.post = client.post;
+    const completions = [];
+    await tick({
+      api, config: { dryRun: false, manualWaterEnabled: true, commandLeaseRenewMs: 5000 },
+      rpc: {
+        claim: async () => ({ id: commandId, command_type: "manual_water", payload: { valve_keys:["valve 41"], duration_seconds:7 } }),
+        complete: async (...args) => { completions.push(args); },
+        quarantine: async () => { throw Error("unexpected quarantine"); },
+      },
+    });
+    assert.equal(posts, 1);
+    assert.equal(completions.length, 1);
+    assert.equal(completions[0][1], "failed");
+    assert.deepEqual(completions[0][2].admission, change && !Object.keys(change).length ? expected : undefined);
+  }
+});
+
+test("Rhee 31–34 install disabled, then apply 5 percent live without touching existing targets", async () => {
+  const existing = {name:"Existing", sensorId:1,valveId:1,WTCPercentLimit:30,ValveOpenTime:4000};
+  const pairings = [{...existing}];
+  const pots = [31,32,33,34];
+  const bindings = pots.map(n=>({name:"Zone2-Pot"+n, sensor_key:"D30GQN2E:"+n, valve_key:"0x24:"+n, calibration_name:"Cal A"}));
+  const {api}=apiFixture({state:"RUNNING", data:{pairings,
+    sensors:pots.map(id=>({id,boardSerialId:"D30GQN2E",address:String(id)})),
+    valves:pots.map(id=>({id,address:String(id),relayAddress:"0x24"}))}});
+  let posts=0;
+  api.post=async(path,body)=>{
+    assert.equal(path,"/study-pairings");
+    posts++;
+    for(const {pairingName:name,...row} of body.pairings){
+      if(body.mode==="install"){
+        assert.equal(row.WTCPercentLimit,-999999);
+        pairings.push({...row,name,calibrationId:body.calibrationId,Calibration:{name:"Cal A"}});
+      } else Object.assign(pairings.find(p=>p.name===name),row);
+    }
+    return {ok:true,applied:body.pairings.length};
+  };
+  const command=(command_type,payload)=>executeCommand({id:commandId,command_type,payload:{live_study:true,...payload}},{api,dryRun:false});
+  const install={disable_watering:true,open_time_seconds:1,measurement_interval_seconds:30};
+  for(const b of bindings) await command("create_pairing",{...install,...b});
+  await assert.rejects(command("create_pairing",{...install,...bindings[0]}),/free and disabled/);
+  const settings={pairing_names:bindings.map(b=>b.name),study_bindings:bindings,target_vwc:5,open_time_seconds:1,measurement_interval_seconds:600};
+  await command("bulk_update_pairings",settings);
+  assert.deepEqual(pairings[0],existing);
+  assert.equal(pairings.length,5);
+  assert.ok(pairings.slice(1).every(p=>p.WTCPercentLimit===5 && p.MeasurementInterval===600000 && p.ValveOpenTime===1000 && p.calibrationId===9));
+  pairings[3].valveId=120;
+  await assert.rejects(command("bulk_update_pairings",settings),/changed/);
+  assert.equal(posts,5);
 });

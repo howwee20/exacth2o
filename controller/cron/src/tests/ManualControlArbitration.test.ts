@@ -222,3 +222,36 @@ describe('manual troubleshooting takes coordinated ownership of the shared outpu
     expect(status.owner.deadlineInMs).toBeLessThanOrEqual(2_500)
   })
 })
+
+describe('automatic watering has the supply', () => {
+  it('returns proof of a pre-open refusal only for the active automatic owner', async () => {
+    const { machine, relay, startAutomatic } = controller()
+    const { createServer } = await import('../server')
+    const old = process.env.EXACTH2O_CONTROLLER_COMMAND_SECRET
+    const secret = 'isolated-admission-test'
+    process.env.EXACTH2O_CONTROLLER_COMMAND_SECRET = secret
+    const server = createServer(machine, { environment: 'test', port: 3000, apiURL: 'http://unused', pathPrefix: 'v1' })
+    const payload = { relayAddress: 36, address: 31, durationMilliseconds: 7000, commandId: 'request', pulseId: 'request:0x24:31' }
+    const submit = () => server.inject({ method:'POST', url:'/v1/valves/pulse',
+      headers:{'x-exacth2o-controller-secret':secret}, payload })
+    try {
+      startAutomatic()
+      const res = await submit()
+      expect(res.statusCode).toBe(409)
+      expect(res.json().admission).toEqual({ code:'automatic_busy_before_open', ...payload })
+      expect(machine.openValvePairId).toBe('712-1625')
+      machine.openValvePairId = 'manual:other'
+      expect((await submit()).json().admission).toBeUndefined()
+      machine.openValvePairId = '712-1625'
+      machine.arbiter.recordFault('unconfirmed close','close_failed')
+      expect((await submit()).json().admission).toBeUndefined()
+      expect(machine.manualPulseManager.pulse).not.toHaveBeenCalled()
+      expect(relay).toEqual(['OPEN:32:3'])
+      expect(machine.state).toBe(MachineState.RUNNING)
+    } finally {
+      await server.close()
+      if (old === undefined) delete process.env.EXACTH2O_CONTROLLER_COMMAND_SECRET
+      else process.env.EXACTH2O_CONTROLLER_COMMAND_SECRET = old
+    }
+  })
+})

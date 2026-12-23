@@ -227,3 +227,133 @@ describe('controller handoff', () => {
     expect(m.eventQueueService.wakeNextValveWaiter).not.toHaveBeenCalled()
   })
 })
+
+
+describe('slow scans on the shared transition worker', () => {
+  it.each(['STARTUP','SENSOR_FAULT','IDLE'])('defers %s during an automatic opening and keeps the due close runnable', async (state) => {
+    const m=machine(), p=request()
+    m.openValvePairId='712-1625'
+    m.checkRulesForPair=jest.fn().mockResolvedValue(undefined)
+    const t=Date.now()
+    await m.processStateTransition({pairing:p, newState:state})
+    expect(m.checkRulesForPair).not.toHaveBeenCalled()
+    expect(m.eventQueueService.queueStateTransition).toHaveBeenCalledWith(p, state)
+    expect(p.nextTransitionTime!).toBeGreaterThanOrEqual(t+DEFAULT_TIMING.STANDARD_VALVE_CLOSE)
+    await m.processStateTransition({pairing:p, newState:'VALVE_OPEN'})
+    expect(m.checkRulesForPair).toHaveBeenCalledWith(p, 'VALVE_OPEN')
+    m.openValvePairId=null
+    await m.processStateTransition({pairing:p, newState:state})
+    expect(m.checkRulesForPair).toHaveBeenCalledWith(p, state)
+  })
+  it('keeps sensing during an independently timed pulse', async () => {
+    const m=machine(), p=request()
+    m.openValvePairId='manual:check'
+    m.checkRulesForPair=jest.fn().mockResolvedValue(undefined)
+    await m.processStateTransition({pairing:p,newState:'IDLE'})
+    expect(m.checkRulesForPair).toHaveBeenCalledWith(p,'IDLE')
+  })
+})
+
+
+describe('sample expiry at the head of the valve queue', () => {
+  it('gets one new sample without opening or retaining the old FIFO ticket', async () => {
+    const m = machine(), p = request(7)
+    const t = Date.now()
+    p.lastMeasurementAt = t - DEFAULT_TIMING.MAX_WATERING_READING_AGE - 1
+    await m.processStateTransition({pairing:p,newState:'DELAY'})
+    expect(m.operateAutomaticPulseValve).not.toHaveBeenCalled()
+    expect(m.wateringPulseLedger.reserve).not.toHaveBeenCalled()
+    expect(p).toMatchObject({ measurementValid:false, wateringMeasurementValid:false,
+      lastMeasurementAt:null, WTCPercentMeasured:null, refreshedAfterWait:true })
+    expect(p.valveWaitOrder).toBeUndefined()
+    expect(m.eventQueueService.queueStateTransition).toHaveBeenLastCalledWith(p,'IDLE')
+    expect(p.nextTransitionTime!).toBeLessThan(t + p.MeasurementInterval)
+    expect(m.eventQueueService.wakeNextValveWaiter).toHaveBeenCalledTimes(1)
+    Object.assign(p,request(8),{lastMeasurementAt:t-DEFAULT_TIMING.MAX_WATERING_READING_AGE-1})
+    await m.processStateTransition({pairing:p,newState:'DELAY'})
+    expect(m.eventQueueService.queueStateTransition).toHaveBeenLastCalledWith(p,'SENSOR_FAULT')
+    expect(p.nextTransitionTime!).toBeGreaterThanOrEqual(t + p.MeasurementInterval)
+    expect(m.operateAutomaticPulseValve).not.toHaveBeenCalled()
+  })
+
+  it.each([{WTCPercentMeasured:-1},{wateringMeasurementValid:false},{lastMeasurementAt:null},
+           {lastMeasurementAt:Date.now()+60000},{Calibration:undefined},{valveWaitOrder:undefined}])(
+    'never accelerates an invalid or unqueued sample %j',async(change)=>{
+      const m=machine(),p={...request(),lastMeasurementAt:0,...change}
+      await m.processStateTransition({pairing:p,newState:'DELAY'})
+      expect(m.eventQueueService.queueStateTransition).toHaveBeenLastCalledWith(p,'SENSOR_FAULT')
+      expect(m.operateAutomaticPulseValve).not.toHaveBeenCalled()
+    })
+})
+
+
+describe('water request after a fresh reading', () => {
+  beforeEach(() => { jest.useFakeTimers(); jest.setSystemTime(1_000_000) })
+  afterEach(() => { jest.clearAllTimers(); jest.useRealTimers() })
+
+  it.each(['wet', 'disabled', 'new target', 'invalid', 'dry', 'busy', 'stale'])(
+    'rechecks the sensor, target and output state for %s', async (scenario) => {
+      const m = machine(), p = request(7)
+      p.lastMeasurementAt = Date.now() - DEFAULT_TIMING.MAX_WATERING_READING_AGE - 5
+      m.handleMeasuringState = jest.fn(async () => {
+        Object.assign(p, {
+          measurementValid: true, wateringMeasurementValid: scenario !== 'invalid',
+          WTCPercentMeasured: scenario === 'wet' ? 38 : scenario === 'invalid' ? -0.5 : 20,
+          lastMeasurementAt: Date.now(), nextTransitionTime: Date.now() + DEFAULT_TIMING.SENSOR_READING_TIME,
+        })
+      })
+      m.getLivePairing = jest.fn(async () => ({
+        ...p, WTCPercentLimit: scenario === 'new target' ? 10 : 30,
+        ValveOpenTime: scenario === 'disabled' ? 0 : 3000,
+      }))
+      const transition = async (newState: string) => {
+        jest.setSystemTime(Math.max(Date.now(), p.nextTransitionTime!))
+        await m.processStateTransition({pairing:p, newState})
+        return m.eventQueueService.queueStateTransition.mock.calls.slice(-1)[0][1]
+      }
+      expect(await transition('DELAY')).toBe('IDLE')
+      expect(m.operateAutomaticPulseValve).not.toHaveBeenCalled()
+      expect(await transition('IDLE')).toBe('MEASURING')
+      expect(m.handleMeasuringState).toHaveBeenCalledTimes(1)
+      expect(await transition('MEASURING')).toBe('DELAY')
+      if (scenario === 'busy') m.openValvePairId = 'manual:another'
+      if (scenario === 'stale') jest.setSystemTime(Date.now() + DEFAULT_TIMING.MAX_WATERING_READING_AGE)
+      const result = await transition('DELAY')
+      if (scenario === 'dry') {
+        expect(result).toBe('VALVE_OPEN')
+        expect(m.operateAutomaticPulseValve).toHaveBeenCalledTimes(1)
+        expect(m.wateringPulseLedger.reserve).toHaveBeenCalledTimes(1)
+      } else {
+        expect(result).toBe(scenario === 'invalid' || scenario === 'stale' ? 'SENSOR_FAULT' :
+          scenario === 'busy' ? 'DELAY' : 'IDLE')
+        expect(m.operateAutomaticPulseValve).not.toHaveBeenCalled()
+        expect(m.wateringPulseLedger.reserve).not.toHaveBeenCalled()
+      }
+      expect(m.state).toBe(MachineState.RUNNING)
+    })
+})
+
+test('adding a study preserves the current valve owner, queue and unrelated settings', async () => {
+  const { PairingService } = await import('../services/PairingService')
+  const current = {...request(1),name:'Existing'}
+  const spare = {...request(31),name:'Spare',WTCPercentLimit:-999999}
+  const engine:any = Object.create(StateMachine.prototype)
+  const queueStateTransition = jest.fn().mockResolvedValue(undefined)
+  const api:any = {fetchData:async()=>[current,spare]}
+  const service = new PairingService(api, 1000)
+  service.addPairing(current,current.timingRules,current.WTCPercentLimit)
+  Object.assign(engine,{state:MachineState.RUNNING,openValvePairId:'1-1',valveWakeStopped:false,
+    apiService:api,pairingService:service,eventQueueService:{queueStateTransition}})
+  const existing = structuredClone(service.getPairing('1','1'))
+  const selected = [{sensorId:31,valveId:31,name:'Spare'}]
+  expect(await engine.syncStudyPairings(selected)).toBe(1)
+  expect(queueStateTransition).toHaveBeenCalledTimes(1)
+  expect(queueStateTransition.mock.calls[0][1]).toBe('STARTUP')
+  spare.WTCPercentLimit=5
+  expect(await engine.syncStudyPairings(selected)).toBe(1)
+  expect(service.getPairing('31','31')?.WTCPercentLimit).toBe(5)
+  expect(engine.openValvePairId).toBe('1-1')
+  expect(service.getPairing('1','1')).toEqual(existing)
+  expect(queueStateTransition).toHaveBeenCalledTimes(1)
+  await expect(engine.syncStudyPairings([{...selected[0],name:'Changed'}])).rejects.toThrow('changed')
+})

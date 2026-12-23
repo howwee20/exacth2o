@@ -1021,7 +1021,6 @@ Deno.serve(async (request) => {
       return response({ error: "Controller plan could not be compiled." }, 500, origin);
     }
 
-    let controllerStateBefore = "";
     if (plan.commands.length) {
       const [tokenResult, quarantineResult, executorStatusResult] = await Promise.all([
         admin
@@ -1065,9 +1064,12 @@ Deno.serve(async (request) => {
           error: channelIssue.message,
         }, 409, origin);
       }
-      controllerStateBefore = String(executorStatusResult.data?.controller_state ?? "").toLowerCase();
-      // Every step is checked before the first is queued. The first step stops the controller, so a
-      // later step that is refused must be found here, while the machine is still running.
+      const controllerStateBefore = String(executorStatusResult.data?.controller_state ?? "").toLowerCase();
+      const version = /^exacth2o-control-executor\/(\d+)\.(\d+)\./.exec(executorStatusResult.data?.executor_version ?? "");
+      if (controllerStateBefore !== "running" || !version || !(+version[1] > 0 || +version[2] >= 7)) {
+        return response({code:"LIVE_SETUP_REQUIRED",error:"Study setup requires a running controller with live study support. No settings were changed."},409,origin);
+      }
+      // Check every reviewed step before scheduling any study changes.
       try {
         await checkFieldCommands(admin, projectId, configState.device_id, plan.commands);
       } catch (error) {
@@ -1344,29 +1346,8 @@ Deno.serve(async (request) => {
       const commandId = queued.id;
       if (!commandId) {
         const enqueueError = queued.error.replace(/[.\s]+$/, "") + ".";
-        // Never restart over partially applied or uncertain settings. If the
-        // only possible change was Stop, intake must verify that exact Stop
-        // is still the latest command before it accepts a separate restore.
-        const stop = plan.commands[0];
-        let restart: "not_needed" | "queued" | "failed" | "unconfirmed" = "not_needed";
-        if (controllerStateBefore === "running" && stop?.command_type === "update_system_state" &&
-            record(stop.payload).state === "stopped") {
-          if ((!commandIds.length && queued.uncertain) || (commandIds.length === 1 && !queued.uncertain)) {
-            const restore = await queueCommand({
-              client_request_id: crypto.randomUUID(),
-              command_type: "restore_after_launch_stop",
-              stop_request_id: stop.client_request_id,
-              stop_batch_id: batchId,
-              payload: { state: "running", reason: `Restore after a failed start of ${draft.name}` },
-              confirm: true,
-              operation_intent: `Restart the controller after ${draft.name} could not be started.`,
-            });
-            restart = restore.id ? "queued" : restore.uncertain ? "unconfirmed" : "failed";
-          } else if (commandIds.length) restart = "unconfirmed";
-        }
-        const outcome = restart === "queued" ? " The controller restart is queued."
-          : restart === "failed" ? " The controller restart could not be queued. Check controller state."
-          : restart === "unconfirmed" ? " Controller state unconfirmed. Check settings before restarting." : "";
+        const outcome = queued.uncertain || commandIds.length
+          ? " Check the selected pot settings before retrying. No controller stop was requested." : "";
         if (planId) {
           await admin.rpc("mark_experiment_activation_enqueue_failed", {
             requested_plan_id: planId,
@@ -1376,12 +1357,12 @@ Deno.serve(async (request) => {
         await markOperationFailed(admin, {
           operationId: launchOperation.id,
           projectId,
-          errorCode: restart === "failed" || restart === "unconfirmed" ? "controller_state_unconfirmed" : "controller_enqueue_failed",
+          errorCode: queued.uncertain ? "study_settings_unconfirmed" : "controller_enqueue_failed",
           errorMessage: enqueueError + outcome,
         });
         return response({
           error: `Experiment was ${editing ? "updated" : "created"} and is not running. ${enqueueError}${outcome}`,
-          controller_restart: restart,
+          controller_restart: "not_needed",
           experiment_id: experimentId,
           experiment_slug: experimentSlug,
         }, 409, origin);

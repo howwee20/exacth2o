@@ -44,7 +44,7 @@ function world({ limit = -999999, study = {}, fresh = true, runs = true }: { lim
     device_control_tokens: [{ project_id: project, device_id: device, id: "token", enabled: true, revoked_at: null }],
     device_control_quarantines: [],
     device_control_executor_status: [{
-      project_id: project, device_id: device, dry_run: false, sync_ready: true, local_api_reachable: true,
+      project_id: project, device_id: device, dry_run: false, sync_ready: true, local_api_reachable: true, executor_version: "exacth2o-control-executor/0.7.0", controller_state:"RUNNING",
       observed_at: new Date(Date.now() - (fresh ? 5_000 : 3_600_000)).toISOString(),
     }],
   };
@@ -98,7 +98,7 @@ Deno.test("the review for Start automatic watering lists every pot, its target a
   const review = await handleWateringAction(context(ask("start_watering", { targets })));
   assertEquals(review.status, 200);
   const body = review.body as Row;
-  assertEquals([body.experiment_name, body.can_apply, body.reason, body.command_count, body.controller_pauses], ["Calibration Test", true, "", 3, true]);
+  assertEquals([body.experiment_name, body.can_apply, body.reason, body.command_count, body.controller_pauses], ["Calibration Test", true, "", 1, false]);
   assertEquals(body.pots.length, 12);
   assertEquals(body.pots.map((pot: Row) => pot.sensor), [...Array(7).fill("matched"), ...Array(5).fill("by_order")]);
   assertEquals(body.pots.map((pot: Row) => pot.target_after), Array(12).fill(30));
@@ -119,7 +119,7 @@ Deno.test("applying queues only the reviewed plan, in order, through the command
   const review = (await handleWateringAction(context(ask("start_watering", { targets })))).body as Row;
   const applied = await handleWateringAction(context({ ...ask("start_watering", { targets }), action: "watering_apply", confirm: true, review_token: review.review_token }));
   assertEquals(applied.status, 200);
-  assertEquals([(applied.body as Row).status, (applied.body as Row).command_count], ["applying", 3]);
+  assertEquals([(applied.body as Row).status, (applied.body as Row).command_count], ["applying", 1]);
   assertEquals(rpcs.map((call) => call.name), ["request_experiment_watering_change"]);
   const request = rpcs[0].args;
   assertEquals([request.requested_action, request.requested_experiment_id, request.requested_actor_id, request.expected_revision_id, request.expected_config_hash],
@@ -127,12 +127,12 @@ Deno.test("applying queues only the reviewed plan, in order, through the command
   // The saved plan is this experiment with watering on, and keeps what an earlier plan recorded.
   assertEquals([request.reviewed_spec.name, request.reviewed_spec.mode, request.reviewed_spec.kept_note], ["Calibration Test", "calibration", "from an earlier plan"]);
   assertEquals(request.reviewed_spec.assignments.every((item: Row) => item.watering_enabled && item.target_vwc_percent === 30), true);
-  // Stop the controller, write the pots, start it again: each step waits for the one before, all in one batch.
-  assertEquals(queued.map((item) => item.command.command_type), ["update_system_state", "bulk_update_pairings", "update_system_state"]);
-  assertEquals(queued.map((item) => item.link.dependsOnCommandId), [null, "command-1", "command-2"]);
+  // One reviewed settings change keeps other studies running.
+  assertEquals(queued.map((item) => item.command.command_type), ["bulk_update_pairings"]);
+  assertEquals(queued.map((item) => item.link.dependsOnCommandId), [null]);
   assertEquals(queued.every((item) => item.link.batchId === "batch-1" && item.link.experimentId === studyId), true);
   assertEquals(queued.map((item) => item.command.client_request_id), request.compiled_plan.commands.map((command: Row) => command.client_request_id));
-  assertEquals(queued[1].command.payload.target_vwc, 30);
+  assertEquals(queued[0].command.payload.target_vwc, 30);
 });
 
 Deno.test("nothing is applied without the reviewed token, a confirmation, or the same plan", async () => {
@@ -175,7 +175,7 @@ Deno.test("Pause and Stop can only disable watering, and Resume restores what Pa
   const on = world({ limit: 30 });
   for (const action of ["pause", "stop", "stop_watering"]) {
     const review = (await handleWateringAction(on.context(ask(action)))).body as Row;
-    assertEquals([review.can_apply, review.command_count, review.watering_after], [true, 3, "off"]);
+    assertEquals([review.can_apply, review.command_count, review.watering_after], [true, 1, "off"]);
     assertEquals(review.pots.every((pot: Row) => pot.watering_before && !pot.watering_after && pot.target_before === 30 && pot.target_after === null), true);
     await handleWateringAction(on.context({ ...ask(action), action: "watering_apply", confirm: true, review_token: review.review_token }));
   }
@@ -186,10 +186,10 @@ Deno.test("Pause and Stop can only disable watering, and Resume restores what Pa
   const kept = [{ pairing_name: "Zone1-Pot2", target_vwc_percent: 35, valve_open_seconds: 4 }];
   const paused = world({ study: { watering_paused_at: "2026-12-02T12:30:00Z", watering_paused_policy: kept } });
   const review = (await handleWateringAction(paused.context(ask("resume")))).body as Row;
-  assertEquals([review.can_apply, review.command_count], [true, 3]);
+  assertEquals([review.can_apply, review.command_count], [true, 1]);
   assertEquals(review.pots.filter((pot: Row) => pot.watering_after).map((pot: Row) => [pot.pairing_name, pot.target_after, pot.valve_open_seconds]), [["Zone1-Pot2", 35, 4]]);
   await handleWateringAction(paused.context({ ...ask("resume"), action: "watering_apply", confirm: true, review_token: review.review_token }));
-  assertEquals(paused.queued[1].command.payload, { pairing_names: ["Zone1-Pot2"], measurement_interval_seconds: 600, target_vwc: 35, open_time_seconds: 4 });
+  assertEquals(paused.queued[0].command.payload, { live_study:true, study_bindings:[{name:"Zone1-Pot2",sensor_key:"D30GQN2D:B",valve_key:"0x20:2",calibration_name:null}], pairing_names: ["Zone1-Pot2"], measurement_interval_seconds: 600, target_vwc: 35, open_time_seconds: 4 });
 });
 
 Deno.test("an offline controller refuses a watering change and still allows a Stop that needs no command", async () => {
@@ -221,9 +221,9 @@ Deno.test("a completed experiment cannot change watering", async () => {
 Deno.test("a step that cannot be queued stops the plan and marks it failed", async () => {
   const { context, rpcs, queued } = world();
   const review = (await handleWateringAction(context(ask("start_watering", { targets })))).body as Row;
-  const applied = await handleWateringAction(context({ ...ask("start_watering", { targets }), action: "watering_apply", confirm: true, review_token: review.review_token }, "researcher", 1));
+  const applied = await handleWateringAction(context({ ...ask("start_watering", { targets }), action: "watering_apply", confirm: true, review_token: review.review_token }, "researcher", 0));
   assertEquals(applied.status, 409);
-  assertEquals(queued.length, 2);
+  assertEquals(queued.length, 1);
   assertEquals(rpcs.map((call) => call.name), ["request_experiment_watering_change", "mark_experiment_activation_enqueue_failed"]);
   assertEquals(rpcs[1].args.requested_plan_id, "plan-1");
 });

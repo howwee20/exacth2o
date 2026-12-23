@@ -83,6 +83,8 @@ type Progress = {
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // Opt in at creation. Never change the continuation policy of an in-flight run.
   continueOnMiss?: boolean;
+  // One new baseline per outlet after a verified refusal before opening.
+  automaticWaits?: Record<number, string>;
   // The machine reports each pulse's own ON and OFF times (controller and command program 0.6+).
   outputTiming?: boolean;
   // Sensor adapters left out when the run started. The same set holds for the whole run, so a
@@ -517,6 +519,10 @@ function pulseHold(machine: Machine, runtime: Inventory["runtime"], executor: In
 }
 // A successful legacy receipt cannot establish electrical shutoff. Require
 // the current executor and the controller's timing capability on every device.
+function supportsRunningSetup(executor: Inventory["executor"]) {
+  const version = /^exacth2o-control-executor\/(\d+)\.(\d+)\.\d+(?:\+.*)?$/.exec(executor?.executor_version ?? "");
+  return !!version && (+version[1] > 0 || +version[2] >= 7);
+}
 function reportsOutputTiming(runtime: Inventory["runtime"], executor: Inventory["executor"]) {
   const version = /^exacth2o-control-executor\/(\d+)\.(\d+)\.\d+(?:\+.*)?$/.exec(executor?.executor_version ?? "");
   return runtime?.raw_status?.valve_lock?.pulse_timing === 1 && !!version && (+version[1] > 0 || +version[2] >= 6);
@@ -1934,6 +1940,38 @@ async function receipt(r: Run, m: Machine) {
         "). The valve did not open.",
     );
   }
+  // A failed command normally means an opening is possible. Only the controller's
+  // explicit pre-open refusal for this exact pulse allows a new baseline. A lost
+  // reply, a text error, an old executor or any sign of an opening stays on hold.
+  const refusal = c.result?.admission;
+  const assigned = route(m.map, pot).key;
+  const [board, channel] = assigned.split(":").map(Number);
+  if (neverStops(g) && g.outputTiming && !g.repulse?.includes(pot) &&
+      !g.unconfirmed?.some((u) => u.pot === pot) && !g.openedAt && !g.acknowledgedAt &&
+      c.status === "failed" && c.started_at && c.completed_at && isRunId(c.id) &&
+      c.result?.dryRun === false && !c.result.pulses && !c.result.interrupted && !c.result.interruptions &&
+      refusal?.code === "automatic_busy_before_open" && refusal.commandId === c.id &&
+      refusal.pulseId === c.id + ":" + assigned && refusal.relayAddress === board &&
+      refusal.address === channel && refusal.durationMilliseconds === m.pulseSeconds * 1000) {
+    if (g.automaticWaits?.[pot]) {
+      g.phase = "review";
+      r.status = "review";
+      g.message = "Automatic watering still has the supply. No pulse started for pot " + pot + ".";
+      g.missing = r.setup.pots.filter((p) => !g.matches.some((match) => match.pot === p.pot)).map((p) => p.pot);
+      return;
+    }
+    (g.automaticWaits ??= {})[pot] = c.id;
+    g.quietUntil = Date.now() + RECHECK_MS;
+    g.phase = "baseline";
+    g.message = "Waiting for automatic watering before a fresh baseline for pot " + pot + ".";
+    g.command = "";
+    g.pulseAt = 0;
+    g.baseline = {};
+    g.after = {};
+    delete g.openingWatch;
+    resetScans(g);
+    return;
+  }
   const timed = c.result?.pulses?.[0];
   const output = timed?.outputTiming;
   // Saved runs can predate the capability flag. Never downgrade a two-sweep receipt.
@@ -2060,24 +2098,16 @@ async function apply(r: Run, i: Inventory) {
     client_request_id: crypto.randomUUID(),
     requires_confirmation: true,
   });
-  const commands = [
-    cmd("update_system_state", { state: "stopped" }),
-    ...pending.map((m) =>
-      cmd("create_pairing", {
-        name: m.name,
-        sensor_key: m.sensorKey,
-        valve_key: m.valveKey,
-        disable_watering: true,
-        open_time_seconds: 1,
-        measurement_interval_seconds: 30,
-      })
-    ),
-    cmd("apply_calibration", {
-      calibration_name: r.setup.curve,
-      pairing_names: pending.map((m) => m.name),
-    }),
-    cmd("update_system_state", { state: "running" }),
-  ];
+  if (!supportsRunningSetup(i.executor)) {
+    throw Error("This controller needs live study setup before saving matches. Results kept in review.");
+  }
+  const commands = pending.map((m) =>
+    cmd("create_pairing", {
+      name: m.name, sensor_key: m.sensorKey, valve_key: m.valveKey,
+      live_study: true, calibration_name: r.setup.curve,
+      disable_watering: true, open_time_seconds: 1, measurement_interval_seconds: 30,
+    })
+  );
   requireData(
     await db.rpc("apply_rhee_discovery_batch", {
       run_id: r.id,
@@ -2532,6 +2562,7 @@ Deno.serve(async (req) => {
       }
       let intent: Progress["intent"];
       if (body.intent != null) {
+        if (!supportsRunningSetup(i.executor)) throw Error("This machine needs the running study update before AutoPair and launch.");
         const {draft, alerts, experimentId, revision} = body.intent;
         if (alerts != null && (typeof alerts.enabled !== "boolean" ||
             (alerts.bounds !== null && (typeof alerts.bounds?.min !== "string" ||

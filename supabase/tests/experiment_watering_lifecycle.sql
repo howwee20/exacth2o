@@ -47,7 +47,7 @@ create function wl_test.spec(study_name text, study_mode text, pots text[], wate
         'watering_enabled', pot = any(watered), 'target_vwc_percent', case when target is null then null else to_jsonb(target) end,
         'valve_open_seconds', 2, 'measurement_interval_minutes', 10, 'notes', null) order by pot) from unnest(pots) pot))
 $$;
--- The controller plan experiment-builder compiles: stop, one update, run. Empty when nothing changes.
+-- The controller plan experiment-builder compiles: one bound update while running. Empty when nothing changes.
 create function wl_test.plan(pots text[], turn_on boolean, target numeric, was_on boolean, was_target numeric) returns jsonb language sql as $$
   select case when pots = '{}'::text[] then jsonb_build_object('commands', '[]'::jsonb, 'changes', '[]'::jsonb) else jsonb_build_object(
     'changes', jsonb_build_array(jsonb_build_object('pairing_names', to_jsonb(pots), 'watering_enabled', turn_on,
@@ -56,13 +56,11 @@ create function wl_test.plan(pots text[], turn_on boolean, target numeric, was_o
       'previous', (select jsonb_agg(jsonb_build_object('pairing_name', pot, 'watering_enabled', was_on,
         'target_vwc_percent', case when was_on then to_jsonb(was_target) end, 'valve_open_seconds', 2, 'measurement_interval_minutes', 10)) from unnest(pots) pot))),
     'commands', jsonb_build_array(
-      jsonb_build_object('label', 'Pause controller', 'command_type', 'update_system_state', 'confirm', true,
-        'payload', jsonb_build_object('state', 'stopped', 'reason', 'test'), 'client_request_id', gen_random_uuid()),
       jsonb_build_object('label', 'Update pots', 'command_type', 'bulk_update_pairings', 'confirm', false, 'client_request_id', gen_random_uuid(),
-        'payload', jsonb_build_object('pairing_names', to_jsonb(pots), 'measurement_interval_seconds', 600)
-          || case when turn_on then jsonb_build_object('target_vwc', target, 'open_time_seconds', 2) else jsonb_build_object('disable_watering', true) end),
-      jsonb_build_object('label', 'Resume sensing and control', 'command_type', 'update_system_state', 'confirm', true,
-        'payload', jsonb_build_object('state', 'running', 'reason', 'test'), 'client_request_id', gen_random_uuid()))) end
+        'payload', jsonb_build_object('pairing_names', to_jsonb(pots), 'measurement_interval_seconds', 600,
+          'live_study',true,'study_bindings',(select jsonb_agg(jsonb_build_object('name',pot,'sensor_key','WLBOARD:'||right(pot,1),
+          'valve_key','0x20:'||right(pot,1),'calibration_name',null) order by pos) from unnest(pots) with ordinality x(pot,pos)))
+          || case when turn_on then jsonb_build_object('target_vwc', target, 'open_time_seconds', 2) else jsonb_build_object('disable_watering', true) end))) end
 $$;
 create function wl_test.change(study text, action text, reviewed jsonb, plan jsonb, actor text default 'researcher') returns setof record language sql as $$
   select * from public.request_experiment_watering_change(wl_test.id(study), wl_test.id(actor),
@@ -113,6 +111,11 @@ begin
         'MeasurementInterval', 600000, 'Sensor', jsonb_build_object('boardSerialId', 'WLBOARD', 'address', right(name, 1)),
         'Valve', jsonb_build_object('relayAddress', '0x20', 'address', right(name, 1))))
       from unnest(array['Zone1-Pot1', 'Zone1-Pot2', 'Zone1-Pot3', 'Zone1-Pot4', 'Bench-Zone1-Pot5']) name), '[]'::jsonb, 'wl-config-hash', '2026-12-02T12:00:00Z');
+
+  insert into public.device_runtime_state(project_id,device_id,controller_state,state_fresh_until,config_hash)
+    values(project,'wl-test-device','RUNNING',now()+interval '1 minute','wl-config-hash');
+  insert into public.device_control_executor_status(project_id,device_id,executor_version,dry_run,sync_ready,local_api_reachable,observed_at,controller_state)
+    values(project,'wl-test-device','exacth2o-control-executor/0.7.0',false,true,true,now(),'RUNNING');
 
   -- "Calibration Test" has Test in its name on purpose: nothing below may treat it as a practice run.
   for study in select * from (values
@@ -189,11 +192,11 @@ insert into wl_test.memo select 'start', to_jsonb(r) from wl_test.change('study'
   wl_test.plan(array['Zone1-Pot1','Zone1-Pot2'], true, 30, false, null))
   as r(experiment_id uuid, experiment_slug text, plan_id uuid, batch_id uuid, command_count integer, watering_changed boolean, recording_state text);
 reset role;
-select wl_test.must((select (value->>'command_count')::integer = 3 and (value->>'watering_changed')::boolean and value->>'recording_state' = 'recording' from wl_test.memo where label = 'start')
-  and (select status = 'prepared' and expected_step_count = 3 and final_watering_state = 'controller_managed' from public.experiment_control_plans where id = (select (value->>'plan_id')::uuid from wl_test.memo where label = 'start'))
+select wl_test.must((select (value->>'command_count')::integer = 1 and (value->>'watering_changed')::boolean and value->>'recording_state' = 'recording' from wl_test.memo where label = 'start')
+  and (select status = 'prepared' and expected_step_count = 1 and final_watering_state = 'controller_managed' from public.experiment_control_plans where id = (select (value->>'plan_id')::uuid from wl_test.memo where label = 'start'))
   and (select count(*) from public.project_control_commands where project_id = wl_test.id('project')) = 0
   and wl_test.events('study', 'watering_started') = 1 and wl_test.events('study', 'activation_requested') = 1
-  and (select details->>'final_watering_state' = 'controller_managed' and details->>'command_count' = '3' from public.experiment_audit_events where experiment_id = wl_test.id('study') and event_type = 'activation_requested')
+  and (select details->>'final_watering_state' = 'controller_managed' and details->>'command_count' = '1' from public.experiment_audit_events where experiment_id = wl_test.id('study') and event_type = 'activation_requested')
   and (select status = 'activating' and watering_state = 'off' and watering_paused_at is null from public.experiments where id = wl_test.id('study'))
   -- New targets are a new plan version.
   and (select max(version) from public.experiment_revisions where experiment_id = wl_test.id('study')) = 3
@@ -207,11 +210,11 @@ select wl_test.refused($$select * from wl_test.change('study', 'stop_watering', 
 select wl_test.refused(format($$select * from public.enqueue_portal_control_command_v2(%L, 'wl-test-device', 'bulk_update_pairings',
   '{"pairing_names":["Zone1-Pot1"],"target_vwc":80,"open_time_seconds":120,"measurement_interval_seconds":600}'::jsonb, %L, now() + interval '10 minutes', false, null, gen_random_uuid(), null, %L, %L)$$,
   wl_test.id('project'), wl_test.id('researcher'), (select value->>'batch_id' from wl_test.memo where label = 'start'), wl_test.id('study')), 'does not match the reviewed plan');
-select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'start')) = 3, 'the reviewed plan did not queue its three steps');
+select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'start')) = 1, 'the reviewed plan did not queue the single change');
 reset role;
 select wl_test.must((select status = 'active' and watering_state = 'controller_managed' from public.experiments where id = wl_test.id('study'))
   and wl_test.events('study', 'activation_succeeded') = 1
-  and (select count(*) from public.project_control_commands where experiment_id = wl_test.id('study')) = 3,
+  and (select count(*) from public.project_control_commands where experiment_id = wl_test.id('study')) = 1,
   'the confirmed plan did not turn watering on');
 select wl_test.as_service();
 set local role service_role;
@@ -230,7 +233,7 @@ insert into wl_test.memo select 'pause', to_jsonb(r) from wl_test.change('study'
   wl_test.spec('Calibration Test', 'calibration', array['Zone1-Pot1','Zone1-Pot2'], '{}', 30),
   wl_test.plan(array['Zone1-Pot1','Zone1-Pot2'], false, null, true, 30))
   as r(experiment_id uuid, experiment_slug text, plan_id uuid, batch_id uuid, command_count integer, watering_changed boolean, recording_state text);
-select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'pause')) = 3, 'pause did not queue its plan');
+select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'pause')) = 1, 'pause did not queue its plan');
 reset role;
 select wl_test.must((select status = 'active' and watering_state = 'off' and recording_state = 'recording' and recording_pauses = '[]'::jsonb
       and watering_paused_at is not null and jsonb_array_length(watering_paused_policy) = 2
@@ -251,7 +254,7 @@ insert into wl_test.memo select 'resume', to_jsonb(r) from wl_test.change('study
   wl_test.spec('Calibration Test', 'calibration', array['Zone1-Pot1','Zone1-Pot2'], array['Zone1-Pot1','Zone1-Pot2'], 30),
   wl_test.plan(array['Zone1-Pot1','Zone1-Pot2'], true, 30, false, null))
   as r(experiment_id uuid, experiment_slug text, plan_id uuid, batch_id uuid, command_count integer, watering_changed boolean, recording_state text);
-select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'resume')) = 3, 'resume did not queue its plan');
+select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'resume')) = 1, 'resume did not queue its plan');
 reset role;
 select wl_test.must((select status = 'active' and watering_state = 'controller_managed' and watering_paused_at is null and watering_paused_policy is null
     from public.experiments where id = wl_test.id('study'))
@@ -277,7 +280,7 @@ insert into wl_test.memo select 'stop', to_jsonb(r) from wl_test.change('study',
   wl_test.spec('Calibration Test', 'calibration', array['Zone1-Pot1','Zone1-Pot2'], '{}', 30),
   wl_test.plan(array['Zone1-Pot1','Zone1-Pot2'], false, null, true, 30))
   as r(experiment_id uuid, experiment_slug text, plan_id uuid, batch_id uuid, command_count integer, watering_changed boolean, recording_state text);
-select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'stop')) = 3, 'stop did not queue its plan');
+select wl_test.must(wl_test.run_plan((select (value->>'plan_id')::uuid from wl_test.memo where label = 'stop')) = 1, 'stop did not queue its plan');
 select wl_test.refused($$select * from wl_test.change('study', 'stop', wl_test.spec('Calibration Test', 'calibration', array['Zone1-Pot1','Zone1-Pot2'], '{}', 30), wl_test.plan('{}', false, null, false, null)) as r(a uuid, b text, c uuid, d uuid, e integer, f boolean, g text)$$, 'already stopped');
 reset role;
 select wl_test.must((select value->>'recording_state' = 'stopped' from wl_test.memo where label = 'stop')
@@ -363,7 +366,7 @@ select wl_test.must((select e.status = 'completed' and e.watering_state = 'off' 
   -- Restoring asked the controller for nothing: the same plans (the zero-change save, start, pause, resume, stop)
   -- and the same twelve commands as before.
   and (select count(*) from public.experiment_control_plans where experiment_id = wl_test.id('study')) = 5
-  and (select count(*) from public.project_control_commands where experiment_id = wl_test.id('study')) = 12
+  and (select count(*) from public.project_control_commands where experiment_id = wl_test.id('study')) = 4
   and wl_test.events('study', 'activation_requested') = 4,
   'restore did not return the study to completed history untouched');
 -- The released pots can be taken by a new study, and restoring again changes nothing.

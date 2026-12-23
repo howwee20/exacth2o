@@ -73,6 +73,8 @@ export interface PairingState extends IPairing {
   nextTransitionTime: number | null
   // Redis sequence retained across valve-capacity retries; cleared on leaving the wait.
   valveWaitOrder?: number
+  // At most one new measurement when a reading expires in the valve queue.
+  refreshedAfterWait?: boolean
 }
 
 export type PairingStateType = PairingState['state'];

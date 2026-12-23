@@ -71,7 +71,12 @@ async function channelCode(admin: Loose, projectId: string, deviceId: string) {
       .eq("project_id", projectId).eq("device_id", deviceId).maybeSingle(),
   ]);
   if (tokens.error || quarantine.error || executor.error) return "CONTROLLER_COMMAND_CHANNEL_UNKNOWN";
-  return controllerCommandChannelIssue(tokens.data, quarantine.data, executor.data)?.code ?? null;
+  const issue = controllerCommandChannelIssue(tokens.data, quarantine.data, executor.data);
+  if (issue) return issue.code;
+  const version = /^exacth2o-control-executor\/(\d+)\.(\d+)\.\d+(?:\+.*)?$/.exec(executor.data?.executor_version ?? "");
+  if (!version || !(+version[1] > 0 || +version[2] >= 7) ||
+      String(executor.data.controller_state).toUpperCase() !== "RUNNING") return "CONTROLLER_LIVE_SETUP_REQUIRED";
+  return null;
 }
 
 export async function handleWateringAction(context: WateringContext): Promise<Answer> {

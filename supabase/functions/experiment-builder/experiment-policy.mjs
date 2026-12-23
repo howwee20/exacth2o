@@ -489,19 +489,14 @@ export function compileControlPlan(value, inventory, idFactory = () => crypto.ra
   const changes = [...grouped.values()];
   const commands = [];
   if (changes.length) {
-    commands.push({
-      label: "Pause controller",
-      command_type: "update_system_state",
-      payload: {
-        state: "stopped",
-        reason: `Apply reviewed settings for ${draft.name}`,
-      },
-      confirm: true,
-      client_request_id: idFactory(),
-    });
     for (const change of changes) {
       const payload = {
         pairing_names: change.pairing_names,
+        live_study: true,
+        study_bindings: change.pairing_names.map(name => {
+          const {sensor_key, valve_key, calibration_name} = inventoryByName.get(name);
+          return {name, sensor_key, valve_key, calibration_name};
+        }),
         measurement_interval_seconds: Math.round(change.measurement_interval_minutes * 60),
       };
       if (change.watering_enabled) {
@@ -518,16 +513,6 @@ export function compileControlPlan(value, inventory, idFactory = () => crypto.ra
         client_request_id: idFactory(),
       });
     }
-    commands.push({
-      label: "Resume sensing and control",
-      command_type: "update_system_state",
-      payload: {
-        state: "running",
-        reason: `Start reviewed experiment ${draft.name}`,
-      },
-      confirm: true,
-      client_request_id: idFactory(),
-    });
   }
 
   return {
@@ -537,7 +522,7 @@ export function compileControlPlan(value, inventory, idFactory = () => crypto.ra
     },
     messages: [],
     plan: {
-      requires_controller_stop: changes.length > 0,
+      requires_controller_stop: false,
       final_controller_state: "running",
       change_count: changes.reduce((count, change) => count + change.pairing_names.length, 0),
       pairing_count: draft.assignments.length,

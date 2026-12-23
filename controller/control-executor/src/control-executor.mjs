@@ -1,7 +1,7 @@
 import { controllerCommandTypes } from "./generated/platform-capabilities.mjs";
 import { publishConfiguration } from "./device-config-push.mjs";
 
-const VERSION = `exacth2o-control-executor/0.6.0${process.env.EXACTH2O_RELEASE ? `+${process.env.EXACTH2O_RELEASE}` : ""}`;
+const VERSION = `exacth2o-control-executor/0.7.0${process.env.EXACTH2O_RELEASE ? `+${process.env.EXACTH2O_RELEASE}` : ""}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PULSE_CLOSE_WAIT_MS = 5_000;
 const supportedCommandTypes = new Set(controllerCommandTypes);
@@ -142,6 +142,9 @@ async function readJson(response, context) {
     const responseError = new Error(`${context} failed: ${response.status} ${message}`);
     responseError.code = "HTTP_ERROR";
     responseError.status = response.status;
+    if (response.status === 409 && body?.admission?.code === "automatic_busy_before_open") {
+      responseError.admission = body.admission;
+    }
     throw responseError;
   }
   return body;
@@ -484,7 +487,19 @@ async function pulseValve(api, valve, durationSeconds, pulsePath, dryRun, comman
     pulseId: `${commandId}:${identity.relayAddress}:${identity.address}`,
   };
   if (dryRun) return { dryRun: true, body };
-  return api.post(pulsePath, body);
+  try {
+    return await api.post(pulsePath, body);
+  } catch (error) {
+    const a = error?.admission;
+    // Pass on a definite, bound refusal only. Never issue a second POST here.
+    if (error?.code === "HTTP_ERROR" && error.status === 409 &&
+        a?.code === "automatic_busy_before_open" && a.commandId === commandId &&
+        a.pulseId === body.pulseId && a.address === Number(body.address) &&
+        a.relayAddress === Number(body.relayAddress) && a.durationMilliseconds === body.durationMilliseconds) {
+      error.refusedPulse = a;
+    }
+    throw error;
+  }
 }
 
 function boardAddress(value) {
@@ -622,6 +637,49 @@ function verifySettings(index, entries) {
   return problems;
 }
 
+// Reviewed study setup can only add an unused sensor/outlet with watering
+// disabled or change settings for named, unchanged pairs. No controller Stop.
+async function applyRunningStudy(command, options) {
+  const { api, dryRun } = options;
+  const p = command.payload;
+  if (String((await api.get("/system"))?.state).toLowerCase() !== "running") throw Error("Study setup needs a running controller");
+  const index = await loadControllerIndex(api);
+  const install = command.command_type === "create_pairing";
+  const bindings = install ? [p] : asArray(p.study_bindings);
+  if (!bindings.length || p.group_name || (!install && bindings.length !== p.pairing_names?.length)) throw Error("Incomplete study assignment");
+  const calibrationId = install ? Number(itemId(resolveCalibration(index, p.calibration_name))) : null;
+  const entries = bindings.map((binding, n) => {
+    const sensors = index.sensors.filter(s => s.boardSerialId + ":" + s.address === binding.sensor_key);
+    const valves = index.valves.filter(v => v.relayAddress + ":" + v.address === binding.valve_key);
+    if (sensors.length !== 1 || valves.length !== 1) throw Error("Study sensor or outlet changed");
+    const sensorId = Number(itemId(sensors[0])), valveId = Number(itemId(valves[0]));
+    const patch = localPairingPatch(p);
+    if (install) {
+      if (!p.name || p.disable_watering !== true || !calibrationId || index.pairings.some(row =>
+        normalizeKey(pairName(row)) === normalizeKey(p.name) ||
+        Number(row.sensorId) === sensorId || Number(row.valveId) === valveId)) throw Error("New pairing must be free and disabled");
+    } else {
+      const row = resolvePairing(index, p.pairing_names[n]);
+      if (pairName(row) !== binding.name || Number(row.sensorId) !== sensorId || Number(row.valveId) !== valveId ||
+          (row.Calibration?.name ?? null) !== binding.calibration_name) throw Error("Study pairing changed");
+      if (p.disable_watering === true) patch.ValveOpenTime = Number(row.ValveOpenTime);
+    }
+    return { pairingName: binding.name, sensorId, valveId, ...patch };
+  });
+  const body = { mode: install ? "install" : "settings", pairings: entries, ...(install ? { calibrationId } : {}) };
+  if (dryRun) return { dryRun, action: "study_setup", body };
+  const reply = await api.post("/study-pairings", body);
+  const after = await loadControllerIndex(api);
+  if (reply?.ok !== true || reply.applied !== entries.length || verifySettings(after,entries).length ||
+      entries.some(entry => {
+        const saved = pairingOn(after, entry.sensorId, entry.valveId);
+        return !saved || pairName(saved) !== entry.pairingName || (install && Number(saved.calibrationId) !== calibrationId);
+      }) || String((await api.get("/system"))?.state).toLowerCase() !== "running") {
+    throw new IndeterminateMutationError("Running study setup could not be verified");
+  }
+  return { dryRun:false, action:"study_setup", applied:entries.length, controller:"running" };
+}
+
 export async function executeCommand(command, options) {
   const api = options.api;
   const dryRun = options.dryRun;
@@ -634,6 +692,10 @@ export async function executeCommand(command, options) {
 
   if (command.command_type === "export_data") {
     return { skipped: true, reason: "export_data is handled by the portal download path" };
+  }
+
+  if (payload.live_study === true && ["create_pairing", "bulk_update_pairings"].includes(command.command_type)) {
+    return applyRunningStudy(command, options);
   }
 
   if (command.command_type === "update_pairing") {
@@ -1084,6 +1146,10 @@ export async function tick({ rpc, api, config }) {
   } catch (error) {
     finalStatus = "failed";
     finalResult = { executor_version: VERSION, dryRun: config.dryRun };
+    if (command.command_type === "manual_water" && !config.dryRun && !leaseLost &&
+        successfulMutations === 0 && error.refusedPulse?.commandId === command.id) {
+      finalResult.admission = error.refusedPulse;
+    }
     finalError = error.message;
     if (
       error instanceof IndeterminateMutationError ||

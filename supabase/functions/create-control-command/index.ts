@@ -495,6 +495,20 @@ serve(async (request) => {
   if (!isBatchRequest && commandType) {
     try {
       validated = validateCommand(commandType, body.payload);
+      // The reviewed plan RPC compares this payload, actor, operation and
+      // experiment to its exact prepared step. Ordinary settings cannot opt in.
+      if (commandType === "bulk_update_pairings" && isRecord(body.payload) && body.payload.live_study === true) {
+        const bindings = body.payload.study_bindings;
+        const names = validated.payload.pairing_names;
+        if (!batchId || !experimentId || !Array.isArray(bindings) || !Array.isArray(names) ||
+          bindings.length !== names.length || bindings.some((b, n) =>
+            !b || b.name !== names[n] || typeof b.sensor_key !== "string" || typeof b.valve_key !== "string" ||
+            !(typeof b.calibration_name === "string" || b.calibration_name === null))) {
+          throw new Error("Live settings require a reviewed study and exact bindings.");
+        }
+        validated.payload.live_study = true;
+        validated.payload.study_bindings = bindings;
+      }
       if (isTestbed(projectId, deviceId) && commandType === 'manual_water') validateTestbedWater(validated.payload);
     } catch (error) {
       return jsonResponse({ error: errorMessage(error) }, 400, origin);

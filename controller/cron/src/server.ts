@@ -2,7 +2,7 @@ import {ProbeSweeps} from "./services/ProbeSweep"
 import fastify, { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import fastifyCors from '@fastify/cors'
 import { MachineState } from './types'
-import StateMachine from './StateMachine'
+import StateMachine, { AutomaticValveBusy } from './StateMachine'
 import { BoardConfig } from './controllers/Expand13Manager'
 import { timingSafeEqual } from 'crypto'
 import { HoldError } from './services/ManualHoldManager'
@@ -186,6 +186,12 @@ export function createServer(stateMachine: StateMachine, options: { environment:
       })
     } catch (error: any) {
       server.log.error(error)
+      if (error instanceof AutomaticValveBusy) {
+        return reply.status(409).send({
+          message: error.message,
+          admission: { code: 'automatic_busy_before_open', commandId, pulseId, relayAddress, address, durationMilliseconds },
+        })
+      }
       const message = error?.message || 'Manual pulse rejected'
       const conflict = message.includes('already') || message.includes('another valve') || message.includes('aggregate') || message.includes('timed pulse refused')
       return reply.status(conflict ? 409 : 500).send({ message })
@@ -276,6 +282,19 @@ export function createServer(stateMachine: StateMachine, options: { environment:
     catch (error) {
       server.log.error(error)
       return reply.status(500).send({ message: 'Internal Server Error' })
+    }
+  })
+
+  server.post(`/${pathPrefix}/study-pairings/sync`, async (request: FastifyRequest<{
+    Body: { pairings: Array<{sensorId:number; valveId:number; name:string}> }
+  }>, reply: FastifyReply) => {
+    if (!requireControllerSecret(request, reply)) return
+    try {
+      const applied = await stateMachine.syncStudyPairings(request.body.pairings)
+      return reply.send({ ok: true, applied })
+    } catch (error) {
+      server.log.error(error)
+      return reply.code(503).send({ message: 'Could not verify the study schedule' })
     }
   })
 

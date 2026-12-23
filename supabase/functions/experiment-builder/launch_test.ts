@@ -65,6 +65,13 @@ const draft = {
   controller_changes_requested: true,
   questions: [],
 };
+// Three independently bound settings changes exercise dependency recovery.
+for (const [index,address] of ["B","C"].entries()) {
+  const name = "Zone1-Pot" + (16 + index);
+  config.pairings.push({...config.pairings[0], name, Sensor:{boardSerialId:"sensor-board",address},
+    Valve:{relayAddress:"0x20",address:String(3 + index)}});
+  draft.assignments.push({...draft.assignments[0],pairing_name:name,target_vwc_percent:36 + index});
+}
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const req = new Request(input, init), url = new URL(req.url);
   assert.equal(url.hostname, "db.test");
@@ -72,7 +79,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   ops.push(table);
   if (table === "user") return Response.json({ id: user });
   if (table === "project_control_commands") {
-    if (["lost-stop-lookup-down", "unverified-stop", "unverified-settings"].includes(mode)) {
+    if (mode==="unverified-settings") {
       return Response.json({ error: "Simulated lookup error" }, { status: 400 });
     }
     const request = url.searchParams.get("client_request_id")?.slice(3) ?? "";
@@ -85,13 +92,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const action = b.payload.state ?? b.command_type;
     queue.push(b);
     issued.push(b.client_request_id);
-    if (mode === "lost-final-retry" && queue.length === 3) throw new TypeError("Lost resume before commit");
+    if (mode === "lost-final-retry" && queue.length === 3) throw new TypeError("Lost final change before commit");
     if (mode === "lost-first-retry" && queue.length === 1) throw new TypeError("Lost before commit");
     if (mode === "lost-change-and-retry" && queue.length === 2) {
       throw new TypeError("Lost change before commit");
-    }
-    if (mode === "unverified-stop" && b.command_type === "restore_after_launch_stop") {
-      return Response.json({ error: "Launch stop could not be verified" }, { status: 409 });
     }
     if (mode === "reject-change" && queue.length === 2) {
       return Response.json({ error: "Injected rejection" }, { status: 409 });
@@ -104,12 +108,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       (mode === "lost-and-found" && queue.length === 2) ||
       (mode === "lost-first-retry" && queue.length === 2) ||
       (mode === "lost-change-and-retry" && queue.length === 3) ||
-      (["lost-stop-lookup-down", "unverified-stop"].includes(mode) && action === "stopped") ||
       (mode === "unverified-settings" && action === "bulk_update_pairings") ||
-      (mode === "lost-final-retry" && action === "running" && b.batch_id)
+      (mode === "lost-final-retry" && queue.length === 4 && b.batch_id)
     ) throw new TypeError("Lost reply after commit");
-    if (mode === "bad-id" && action === "stopped") return Response.json({ command: { id: "partial" } });
-    if (mode === "truncated-stop" && action === "stopped") return new Response("{", { status: 200 });
+    if (mode === "bad-id" && queue.length === 1) return Response.json({ command: { id: "partial" } });
+    if (mode === "truncated-first" && queue.length === 1) return new Response("{", { status: 200 });
     if (mode === "truncated-change" && queue.length === 2) return new Response("{", { status: 200 });
     return Response.json({ command: { id: recorded.get(b.client_request_id) } });
   }
@@ -124,14 +127,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     portal_access: [{ role: "admin" }],
     device_config_state: [config],
     machine_installations: [machine],
-    manual_valve_routes: [{
+    manual_valve_routes: [0,1,2].map(index=>({
       ...machine,
       relay_address: 32,
-      channel: 2,
+      channel: 2 + index,
       status: "confirmed",
-      pot_number: 15,
+      pot_number: 15 + index,
       requires_binding: mode === "bad-binding",
-    }],
+    })),
     device_control_tokens: [{ enabled: true, revoked_at: null }],
     device_control_quarantines: [],
     hardware_bindings: [],
@@ -141,7 +144,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       dry_run: false,
       local_api_reachable: true,
       sync_ready: true,
-      executor_version: "exacth2o-control-executor/0.6.0",
+      executor_version: mode==="old-controller" ? "exacth2o-control-executor/0.6.0" : "exacth2o-control-executor/0.7.0",
       observed_at: new Date().toISOString(),
     }],
     portal_experiment_catalog: [],
@@ -179,7 +182,7 @@ async function launch(fault: string) {
 for (
   const fault of [
     "lost-and-found",
-    "truncated-stop",
+    "truncated-first",
     "truncated-change",
     "bad-id",
     "lost-first-retry",
@@ -188,10 +191,11 @@ for (
   ]
 ) {
   Deno.test("reconcile " + fault + " without duplicating a launch step", async () => {
-    const { status } = await launch(fault);
-    assert.equal(status, 200);
-    assert.deepEqual(recordedActions, ["stopped", "bulk_update_pairings", "running"]);
+    const { status, body } = await launch(fault);
+    assert.equal(status, 200, JSON.stringify(body));
+    assert.deepEqual(recordedActions, Array(3).fill("bulk_update_pairings"));
     assert.equal(new Set(issued).size, 3);
+    assert.ok(queue.every(b=>b.payload.live_study && b.payload.study_bindings.length===1));
     assert.equal(
       ops.filter((table) => table === "project_control_commands").length,
       fault.endsWith("retry") ? 2 : 1,
@@ -203,23 +207,23 @@ for (
   });
 }
 
-for (const fault of ["lost-stop-lookup-down", "reject-change", "unverified-stop"]) {
-  Deno.test("restore is conditional on the same launch stop: " + fault, async () => {
-    const { status, body } = await launch(fault);
-    const recovery = queue.at(-1);
-    assert.equal(status, 409);
-    assert.equal(recovery.command_type, "restore_after_launch_stop");
-    assert.equal(recovery.stop_request_id, queue[0].client_request_id);
-    assert.equal(recovery.stop_batch_id, queue[0].batch_id);
-    assert.equal(body.controller_restart, fault === "unverified-stop" ? "failed" : "queued");
-    assert.deepEqual(recordedActions, fault === "unverified-stop" ? ["stopped"] : ["stopped", "running"]);
-  });
-}
-
-Deno.test("uncertain settings never cause a standalone restart", async () => {
-  const { status, body } = await launch("unverified-settings");
+Deno.test("a rejected study setting leaves other studies running", async () => {
+  const { status, body } = await launch("reject-change");
   assert.equal(status, 409);
-  assert.equal(body.controller_restart, "unconfirmed");
-  assert.deepEqual(recordedActions, ["stopped", "bulk_update_pairings"]);
-  assert.equal(queue.length, 3);
+  assert.equal(body.controller_restart, "not_needed");
+  assert.deepEqual(recordedActions, ["bulk_update_pairings"]);
+  assert.equal(queue.length, 2);
+});
+Deno.test("launch on legacy software is refused before changing anything", async () => {
+  const {status} = await launch("old-controller");
+  assert.equal(status, 409);
+  assert.equal(queue.length, 0);
+  assert.ok(!ops.includes("attach_experiment_control_plan"));
+});
+Deno.test("uncertain settings never cause a standalone restart", async () => {
+  const {status, body} = await launch("unverified-settings");
+  assert.equal(status, 409);
+  assert.equal(body.controller_restart, "not_needed");
+  assert.deepEqual(recordedActions, ["bulk_update_pairings"]);
+  assert.ok(queue.every(b=>b.command_type === "bulk_update_pairings"));
 });

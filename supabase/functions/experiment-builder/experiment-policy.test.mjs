@@ -256,7 +256,7 @@ test("normalization preserves declared metadata and forces safe roles", () => {
   assert.deepEqual(draft.questions, ["Which substrate?"]);
 });
 
-test("control plan stops, applies reviewed changes, and resumes in order", () => {
+test("control plan scopes changes to the reviewed study and never stops the controller", () => {
   const inventory = inventoryFromDeviceConfig(config);
   const ids = ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002", "00000000-0000-4000-8000-000000000003"];
   const result = compileControlPlan({
@@ -284,11 +284,13 @@ test("control plan stops, applies reviewed changes, and resumes in order", () =>
   assert.deepEqual(result.messages, []);
   assert.equal(result.plan.change_count, 1);
   assert.deepEqual(result.plan.commands.map((command) => command.command_type), [
-    "update_system_state",
     "bulk_update_pairings",
-    "update_system_state",
   ]);
-  assert.deepEqual(result.plan.commands[1].payload, {
+  assert.equal(result.plan.requires_controller_stop, false);
+  const selected = inventory.find(p => p.name === "Zone1-Pot15");
+  assert.deepEqual(result.plan.commands[0].payload, {
+    live_study: true,
+    study_bindings: [{ name: selected.name, sensor_key:selected.sensor_key, valve_key:selected.valve_key, calibration_name:selected.calibration_name }],
     pairing_names: ["Zone1-Pot15"],
     measurement_interval_seconds: 600,
     target_vwc: 35,
@@ -321,7 +323,11 @@ test("observation plan disables watering while preserving sensing", () => {
   }, inventory, () => crypto.randomUUID());
 
   assert.equal(result.plan.change_count, 1);
-  assert.deepEqual(result.plan.commands[1].payload, {
+  assert.equal(result.plan.requires_controller_stop, false);
+  const selected = inventory.find(p => p.name === "Zone1-Pot15");
+  assert.deepEqual(result.plan.commands[0].payload, {
+    live_study: true,
+    study_bindings: [{ name: selected.name, sensor_key:selected.sensor_key, valve_key:selected.valve_key, calibration_name:selected.calibration_name }],
     pairing_names: ["Zone1-Pot15"],
     measurement_interval_seconds: 600,
     disable_watering: true,
@@ -445,7 +451,9 @@ test("an off pot (target 40, 0 s opening) is off everywhere and stays off when i
   // A cadence change keeps it off: disable_watering, never an opening.
   const faster = compileControlPlan({ ...draft, assignments: [{ ...draft.assignments[0], measurement_interval_minutes: 5 }] }, inventory, () => "id");
   const update = faster.plan.commands.find((command) => command.command_type === "bulk_update_pairings");
-  assert.deepEqual(update.payload, { pairing_names: ["Zone1-Pot15"], measurement_interval_seconds: 300, disable_watering: true });
+  assert.deepEqual(update.payload, { pairing_names: ["Zone1-Pot15"], live_study:true,
+    study_bindings:[{name:inventory[0].name, sensor_key:inventory[0].sensor_key, valve_key:inventory[0].valve_key, calibration_name:inventory[0].calibration_name}],
+    measurement_interval_seconds: 300, disable_watering: true });
   assert.equal(JSON.stringify(faster.plan).includes("open_time_seconds"), false);
   assert.equal(faster.plan.changes[0].previous[0].watering_enabled, false);
   // A practice run treats it as sensing only.

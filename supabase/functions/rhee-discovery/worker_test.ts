@@ -45,7 +45,7 @@ const benchFour = ["Q1:1", "Q1:2", "Q1:3", "Q1:4"];
 let benchKeys = benchFour, benchOutlets = 4, benchPairings: any[] = [];
 let online = () => true;
 // What the Pi reports about its valve lock and boards (raw_status); a healthy machine by default.
-let executorVersion = "exacth2o-control-executor/0.6.0+test";
+let executorVersion = "exacth2o-control-executor/0.7.0+test";
 const healthyStatus = () => ({ valve_lock: { pulse_timing: 1, checked: true, locked: false, reason: null }, relay_boards_missing: [], sensor_boards_dark: [] });
 let piStatus: Record<string, unknown> = healthyStatus();
 let install: ((b: any) => void) | null = null;
@@ -1401,6 +1401,10 @@ Deno.test("more than 19 matches install in batches from one approval", options, 
   const batches: any[] = [];
   install = (b) => {
     batches.push(b);
+    check(b.commands.length > 0 && b.commands.every((c: any) =>
+      c.command_type === "create_pairing" && c.payload.live_study === true &&
+      c.payload.disable_watering === true && c.payload.calibration_name === "curve"),
+      "no controller stop or study target change during installation");
     check(w.target.status === "review" && w.target.revision === b.expected_revision && Date.parse(w.target.lease_until) > Date.now(), "the database's own rules for a batch hold");
     const made = b.commands.filter((c: any) => c.command_type === "create_pairing").map((c: any) => c.payload);
     benchPairings.push(...made.map((c: any) => ({ name: c.name, Sensor: { boardSerialId: c.sensor_key.split(":")[0], address: c.sensor_key.split(":")[1] }, Valve: { relayAddress: c.valve_key.split(":")[0], address: c.valve_key.split(":")[1] }, Calibration: { name: "curve" } })));
@@ -1972,6 +1976,64 @@ for (const protocol of [1, 2]) {
       const start = await call({action:"start",version:2,setup:benchSetup([1])});
       check(!info.readiness.ready && /verified valve timing/.test(start.error) &&
         !commands.length && !piCalls.length && !others.length, "legacy executor reached the reader");
-    } finally { executorVersion = "exacth2o-control-executor/0.6.0+test"; }
+    } finally { executorVersion = "exacth2o-control-executor/0.7.0+test"; }
   });
 }
+
+function refusedByAutomatic(overrides: Record<string, unknown> = {}) {
+  const c = commands.at(-1)!;
+  const [relayAddress, address] = c.route.split(":").map(Number);
+  confirm({status:"failed", error:"another valve is already open", result:{
+    dryRun:false, executor_version:executorVersion,
+    admission:{code:"automatic_busy_before_open", commandId:c.id, pulseId:c.id+":"+c.route,
+      relayAddress,address,durationMilliseconds:7000,...overrides},
+  }});
+}
+Deno.test("a verified automatic refusal waits, refreshes both samples and permits one real opening", options, async () => {
+  const w = await wholeRun({pots:2,sensors:8});
+  const t = w.target;
+  await until(()=>t.progress.phase==="receipt",100,t);
+  const first = commands[0].id;
+  refusedByAutomatic();
+  await tick(t);
+  const g=t.progress;
+  check(g.phase==="baseline" && g.automaticWaits?.[1]===first && !g.openingWatch && !Object.keys(g.baseline).length,"new baseline");
+  const due = g.quietUntil;
+  check(due>=Date.now()+59000,"rest before sensing");
+  await tick(t);
+  check(commands.length===1 && t.progress.phase==="baseline" && !Object.keys(t.progress.baseline).length,"no water while waiting");
+  await until(()=>commands.length===2,130,t);
+  check(commands[1].id!==first && commands[1].pot===1,"new authorization for the same pot");
+  check(w.list.every(k=>t.progress.baseline[k]?.length===2 && t.progress.baseline[k][0].t>=due),"two fresh readings");
+  const out=await w.drive();
+  check(out.right===2 && out.status==="review" && commands.filter(c=>c.status==="succeeded").length===2,"one successful pulse per pot");
+});
+Deno.test("another automatic refusal ends in review without an unbounded wait", options, async () => {
+  const w = await wholeRun({pots:2,sensors:8});
+  for(let n=0;n<2;n++){
+    await until(()=>w.target.progress.phase==="receipt",120,w.target);
+    refusedByAutomatic();
+    await tick(w.target);
+  }
+  check(commands.length===2 && commands.every(c=>c.status==="failed") && w.target.status==="review" &&
+    !w.target.progress.unconfirmed?.length && !w.target.progress.matches.length, "no uncertainty and no third attempt");
+});
+Deno.test("a claimed pulse with a missing, conflicting or misrouted refusal never starts again", options, async () => {
+  for(const edit of ["legacy","pulse","id","channel","board","time","interrupted","dry","wrongStatus"]){
+    const w=await wholeRun({pots:2,sensors:8});
+    await until(()=>w.target.progress.phase==="receipt",100,w.target);
+    refusedByAutomatic();
+    const c=commands[0], a=c.result.admission;
+    if(edit==="legacy")delete c.result.admission;
+    if(edit==="pulse")c.result.pulses=[{}];
+    if(edit==="id")a.commandId="other";
+    if(edit==="channel")a.address++;
+    if(edit==="board")a.relayAddress++;
+    if(edit==="time")a.durationMilliseconds++;
+    if(edit==="interrupted")c.result.interrupted="close_failed";
+    if(edit==="dry")c.result.dryRun=true;
+    if(edit==="wrongStatus")c.status="succeeded";
+    await tick(w.target);
+    check(w.target.status==="review" && w.target.progress.unconfirmed?.[0]?.pot===1 && commands.length===1,"must hold "+edit);
+  }
+});

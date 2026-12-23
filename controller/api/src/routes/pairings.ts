@@ -310,6 +310,71 @@ const updatePairingSettings = async (request: FastifyRequest<{ Body: { pairings?
   }
 }
 
+// The route configurator authenticates and serializes every mutation. Only
+// inserting a free, disabled pair or changing an exact study setting is allowed
+// here. Renames, valve moves, group edits and broad rewrites still require Stop.
+export const runningStudyRoute: IRoute = {
+  method: 'POST',
+  url: '/study-pairings',
+  handler: async (request: FastifyRequest<{Body: {mode:string; pairings:unknown; calibrationId?:number}}>, reply: FastifyReply) => {
+    const { mode, pairings, calibrationId } = request.body
+    const parsed = parseSettingsChanges(pairings)
+    if (!parsed.ok) return reply.code(400).send({message:parsed.errors.join('; ')})
+    const selected = parsed.value
+    if (!['install','settings'].includes(mode) || selected.some(p =>
+      p.WTCPercentLimit > 80 || (p.WTCPercentLimit >= 0 && p.ValveOpenTime < 1000))) {
+      return reply.code(400).send({message:'Invalid study settings'})
+    }
+    if (mode === 'install' && (!Number.isInteger(calibrationId) || selected.length !== 1 ||
+        selected[0].WTCPercentLimit !== -999999)) {
+      return reply.code(400).send({message:'A new pairing requires a soil curve and watering off'})
+    }
+    try {
+      const state = await fetchWithTimeout(`${process.env.CRON_URL}/state`, {method:'GET'},
+        'running study state', SYSTEM_CRON_TIMEOUT_MS)
+      if (!state.ok || String(((await state.json()) as any)?.data).toUpperCase() !== 'RUNNING') {
+        return reply.code(409).send({message:'The study requires a running controller'})
+      }
+      await sequelize.transaction(async transaction => {
+        const rows = await Pairing.findAll({transaction,lock:transaction.LOCK.UPDATE})
+        if (mode === 'install') {
+          const p = selected[0]
+          if (rows.some(row => Number(row.sensorId) === p.sensorId || Number(row.valveId) === p.valveId ||
+              row.name?.toLowerCase() === p.pairingName.toLowerCase())) throw new TopologyConflict(['Sensor, outlet or name is taken'])
+          if (!await Calibration.findByPk(calibrationId, {transaction})) throw new TopologyConflict(['Soil curve missing'])
+          await Pairing.create({sensorId:p.sensorId, valveId:p.valveId, name:p.pairingName,
+            calibrationId, WTCPercentLimit:-999999, ValveOpenTime:p.ValveOpenTime,
+            MeasurementInterval:p.MeasurementInterval}, {transaction})
+        } else {
+          const plan = planSettings(rows.map(topologyRecord), selected)
+          if (!plan.ok) throw new TopologyConflict(plan.errors)
+          for (const p of plan.value) {
+            const row = rows.find(row=>Number(row.sensorId)===p.sensorId && Number(row.valveId)===p.valveId)
+            if (p.WTCPercentLimit >= 0 && (!row?.calibrationId ||
+                rows.some(other=>other!==row && Number(other.valveId)===p.valveId && Number(other.WTCPercentLimit)>0 && Number(other.ValveOpenTime)>0))) {
+              throw new TopologyConflict(['Missing soil curve or another target already uses this outlet'])
+            }
+            await Pairing.update({ WTCPercentLimit:p.WTCPercentLimit, ValveOpenTime:p.ValveOpenTime,
+              MeasurementInterval:p.MeasurementInterval },{where:{sensorId:p.sensorId,valveId:p.valveId},transaction})
+          }
+        }
+      })
+      const sync = await fetchWithTimeout(`${process.env.CRON_URL}/study-pairings/sync`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json','x-exacth2o-controller-secret':process.env.EXACTH2O_CONTROLLER_COMMAND_SECRET || ''},
+        body:JSON.stringify({pairings:selected.map(p=>({sensorId:p.sensorId,valveId:p.valveId,name:p.pairingName}))}),
+      }, 'study schedule readback', SYSTEM_CRON_TIMEOUT_MS)
+      const body:any = await sync.json()
+      if (!sync.ok || body.ok !== true || body.applied !== selected.length) throw Error('Schedule not confirmed')
+      return reply.send({ok:true, applied:selected.length})
+    } catch (error) {
+      if (error instanceof TopologyConflict) return reply.code(409).send({message:error.message})
+      request.log.error(error)
+      return reply.code(503).send({message:'Study setup needs reconciliation. Check the saved settings and scheduler.'})
+    }
+  },
+}
+
 export const remapPairingsRoute: IRoute = {
   method: 'POST',
   url: '/pairings/remap',
