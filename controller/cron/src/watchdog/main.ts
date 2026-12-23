@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from 'fs'
+import { Rp1Reset } from './Rp1Reset'
 import { ValveWatchdog, WatchdogState } from './ValveWatchdog'
 import { monotonicMs } from '../services/ValveArbiter'
 import { gpioRelayFromEnv } from '../services/GpioRelayBackend'
@@ -16,17 +17,21 @@ const pins = String(process.env.VALVE_WATCHDOG_RESET_GPIOS || '16')
 // GPIO relay machines have no RESET line: the relay agent locks its outputs off instead.
 const relay = gpioRelayFromEnv()
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const rpio = relay ? null : process.platform === 'linux' ? require('rpio') : require('../controllers/mocks/rpio')
+const isRp1 = process.env.EXACTH2O_RESET_DRIVER === 'rp1-watchdog'
+const rpio = relay || isRp1 ? null : process.platform === 'linux' ? require('rpio') : require('../controllers/mocks/rpio')
 
 function loadState(): WatchdogState | null {
   try {
     return JSON.parse(readFileSync(stateFile, 'utf8'))
-  } catch {
+  } catch (e: any) {
+    if (isRp1 && e.code !== 'ENOENT') throw e
     return null
   }
 }
 
 const initial = loadState()
+const rp1 = isRp1 ? new Rp1Reset(pins, Boolean(initial?.tripped)) : null
+if (rp1) console.log('RP1 GPIO16 RESET output verified', initial?.tripped ? 'LOW' : 'HIGH')
 // Match the controller's GPIO backend; this installation has no /dev/gpiomem.
 if (rpio) rpio.init({ mapping: 'gpio', gpiomem: false })
 if (rpio) for (const pin of pins) rpio.open(pin, rpio.OUTPUT, initial?.tripped ? rpio.LOW : rpio.HIGH)
@@ -39,6 +44,7 @@ const watchdog = new ValveWatchdog({
     return response.json()
   },
   assertReset: () => {
+    if (rp1) { rp1.drive(true); return }
     if (relay) {
       // Unreachable agent: it still closes on its own deadline. The next tick asserts again.
       try { relay.trip() } catch (error) { console.error('Relay lockout not confirmed', error) }
@@ -47,6 +53,7 @@ const watchdog = new ValveWatchdog({
     for (const pin of pins) rpio.write(pin, rpio.LOW)
   },
   releaseReset: () => {
+    if (rp1) { rp1.drive(false); return }
     if (relay) { relay.release(); return }
     for (const pin of pins) rpio.write(pin, rpio.HIGH)
   },

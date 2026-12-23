@@ -64,6 +64,7 @@ def latest_readings_by_sensor(readings_response):
         sensor_id = reading.get("sensorId")
         if sensor_id is None:
             continue
+        sensor_id = str(sensor_id)
         previous = latest.get(sensor_id)
         if previous is None or str(reading.get("createdAt", "")) > str(previous.get("createdAt", "")):
             latest[sensor_id] = reading
@@ -113,7 +114,7 @@ def pairing_reading_rows(pairings, readings_response=None, groups=None):
             "WTCPercentLimit": pairing.get("WTCPercentLimit"),
             "ValveOpenTime": pairing.get("ValveOpenTime"),
             "MeasurementInterval": pairing.get("MeasurementInterval"),
-            "latestReading": compact_reading(latest.get(sensor_id)),
+            "latestReading": compact_reading(latest.get(str(sensor_id))),
         })
     return {"ok": True, "rows": rows}
 
@@ -182,7 +183,7 @@ def validate_researcher_map(pairings, readings_response=None):
         actual_valve = pairing_valve_key(pairing) if pairing else None
         sensor_id = pairing.get("sensorId") if pairing else None
         valve_id = pairing.get("valveId") if pairing else None
-        latest_reading = compact_reading(latest.get(sensor_id))
+        latest_reading = compact_reading(latest.get(str(sensor_id)))
         auto_config_ok = pairing_auto_config_ok(pairing)
         calibration_id = pairing.get("calibrationId") if pairing else None
         wtc_limit = pairing.get("WTCPercentLimit") if pairing else None

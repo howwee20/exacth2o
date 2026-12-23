@@ -112,6 +112,15 @@ describe('GPIO relay machine, against the real relay agent with pretend outputs'
 })
 
 describe('valve wiring settings', () => {
+  it('limits timed openings independently and refuses missing or contradictory OFF replies', () => {
+    const call = jest.fn().mockReturnValueOnce({ok: true, tripped: false, active: {channel: 3}})
+      .mockReturnValueOnce({ok: true}).mockReturnValueOnce({ok: true, active: null, tripped: true})
+      .mockReturnValueOnce({ok: true, active: {channel: 4}, tripped: false})
+    const relay = new GpioRelayBackend(32, 4, call, 120000)
+    relay.operate(32, 3, 'OPEN', 7000)
+    expect(call).toHaveBeenCalledWith({op: 'open', channel: 3, maxMilliseconds: 7000})
+    for (let i = 0; i < 3; i++) expect(() => relay.operate(32, 3, 'CLOSE', 7000)).toThrow('did not confirm')
+  })
   it('defaults to relay boards and rejects incomplete wiring', () => {
     expect(gpioRelayFromEnv({} as any)).toBeNull()
     expect(gpioRelayFromEnv({ EXACTH2O_VALVE_BACKEND: 'expand13' } as any)).toBeNull()

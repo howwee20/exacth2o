@@ -1,7 +1,7 @@
 import { controllerCommandTypes } from "./generated/platform-capabilities.mjs";
 import { publishConfiguration } from "./device-config-push.mjs";
 
-const VERSION = `exacth2o-control-executor/0.5.0${process.env.EXACTH2O_RELEASE ? `+${process.env.EXACTH2O_RELEASE}` : ""}`;
+const VERSION = `exacth2o-control-executor/0.6.0${process.env.EXACTH2O_RELEASE ? `+${process.env.EXACTH2O_RELEASE}` : ""}`;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PULSE_CLOSE_WAIT_MS = 5_000;
 const supportedCommandTypes = new Set(controllerCommandTypes);
@@ -831,19 +831,39 @@ export async function executeCommand(command, options) {
     if (!dryRun) {
       for (const pulse of pulses) {
         const pulseId = pulse?.pulseId;
-        if (!pulseId) continue;
+        if (!pulseId) {
+          interruptions.push({ interruptedBy: "missing_pulse_id" });
+          continue;
+        }
         try {
           // The controller's own timer closes the valve at about this moment. A valve that is not
           // reported closed within five seconds was not a clean pulse.
           let status = null;
           for (const deadline = Date.now() + PULSE_CLOSE_WAIT_MS; ; await sleep(250)) {
-            status = await api.get(`${pulsePath}/${encodeURIComponent(pulseId)}`);
-            if (status?.closedAt || status?.interruptedBy || Date.now() >= deadline) break;
+            try {
+              status = await api.get(`${pulsePath}/${encodeURIComponent(pulseId)}`);
+            } catch (error) {
+              // A brief status outage can recover. Never retry the POST that started the pulse.
+              if (Date.now() >= deadline) throw error;
+              continue;
+            }
+            if (status?.closedAt || status?.interruptedBy || status?.status === "close_failed" || Date.now() >= deadline) break;
           }
-          if (!status?.closedAt && !status?.interruptedBy) {
+          // Keep controller evidence separate from the time at which the cloud heard about it.
+          if (status?.interruptedBy) {
+            interruptions.push({ pulseId, interruptedBy: status.interruptedBy, closedAt: status.closedAt ?? null });
+          } else if (!status?.closedAt || status.status !== "closed") {
             interruptions.push({ pulseId, interruptedBy: "close_not_confirmed", status: status?.status ?? null });
-          } else if (status?.closedAt && !status.interruptedBy) pulse.closedAt = status.closedAt;
-          else if (status?.interruptedBy) interruptions.push({ pulseId, interruptedBy: status.interruptedBy, closedAt: status.closedAt ?? null });
+          } else if (status.pulseId !== pulseId || status.commandId !== pulseCommandId ||
+                     pulse.commandId !== pulseCommandId || status.startedAt !== pulse.startedAt) {
+            interruptions.push({ pulseId, interruptedBy: "wrong_pulse_receipt" });
+            continue;
+          }
+          if (status?.pulseId === pulseId && status.commandId === pulseCommandId) {
+            pulse.status = status.status;
+            pulse.closedAt = status.closedAt;
+            pulse.outputTiming = status.outputTiming;
+          }
         } catch (error) {
           interruptions.push({ pulseId, interruptedBy: "status_unavailable", error: String(error?.message || error).slice(0, 200) });
         }

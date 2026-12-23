@@ -194,9 +194,36 @@ def valve_lock_health(arbiter=None, watchdog_file=None, backend=None, relay=_ASK
         "locked": bool(reasons),
         "reason": "; ".join(reasons or unread) or None,
     }
+    if isinstance(arbiter, dict) and arbiter.get("pulseTimingVersion") == 1:
+        lock["pulse_timing"] = 1
     if outlets:
         lock["outlets"] = outlets
     return lock
+
+
+def mapped_readings(pairings, readings, source):
+    """An unrepresented sensor can fall off a busy readings page. Ask once for
+    just those sensor IDs on the same API. Never touch a direct-reading endpoint."""
+    payload = readings.get("data")
+    if source != "direct-api" or not isinstance(payload, dict) or not readings.get("ok"):
+        return readings
+    rows = payload.get("data")
+    if not isinstance(rows, list) or len(rows) < READINGS_PAGE_SIZE or not isinstance(pairings, list):
+        return readings
+    seen = {str(r.get("sensorId")) for r in rows if isinstance(r, dict)}
+    ids = {str(p.get("sensorId")) for p in pairings if isinstance(p, dict) and p.get("sensorId") is not None}
+    missing = sorted(ids - seen)
+    if not missing:
+        return readings
+    since = datetime.fromtimestamp(time.time() - 86400, timezone.utc).isoformat()
+    response = fetch_json_post(f"{API_BASE}/v1/readings/filtered",
+                               {"sensorIds": missing, "startDate": since, "pageSize": READINGS_PAGE_SIZE},
+                               timeout=API_HTTP_TIMEOUT)
+    more = response.get("data")
+    if not response.get("ok") or not isinstance(more, dict) or not isinstance(more.get("data"), list):
+        return readings
+    extra = [r for r in more["data"] if isinstance(r, dict) and str(r.get("sensorId")) in missing]
+    return {**readings, "data": {**payload, "data": rows + extra}}
 
 
 def api_health():
@@ -228,7 +255,7 @@ def api_health():
     sensors = results["sensors"]
     valves = results["valves"]
     groups = results["groups"]
-    readings = results["readings"]
+    readings = mapped_readings(pairings.get("data"), results["readings"], source)
     logs = results["logs"]
     watering_since = datetime.fromtimestamp(
         time.time() - WATERING_LOOKBACK_DAYS * 24 * 60 * 60,

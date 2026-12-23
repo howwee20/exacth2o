@@ -53,15 +53,18 @@ export class ValveService {
     }
   }
 
-  operateValve(boardAddress: number, column: number, pin: number, state: 'OPEN' | 'CLOSE'): void {
+  operateValve(boardAddress: number, column: number, pin: number, state: 'OPEN' | 'CLOSE', pulseMs?: number): void {
     if (this.relay) {
-      this.relay.operate(boardAddress, this.calculatePinAddress(column, pin), state)
+      this.relay.operate(boardAddress, this.calculatePinAddress(column, pin), state, pulseMs)
       return
     }
     if (this.valveManager) {
       try {
         console.log(`Operating valve on board ${boardAddress}: [${column}][${pin}] state: ${state}`)
+        const board = pulseMs == null ? undefined : this.valveManager.getController(boardAddress)
+        if (state === 'OPEN') board?.verifyOutput(column, pin, false)
         this.valveManager.setMultiplePinsOnBoard(boardAddress, [{ column, pin, active: state === 'OPEN' }])
+        board?.verifyOutput(column, pin, state === 'OPEN')
       }
       catch (error: any) {
         console.error(`Error operating valve on board ${boardAddress}:`, error)

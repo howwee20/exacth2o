@@ -5,10 +5,11 @@ const i2cBus: i2c.I2CBus = isRaspberryPi
   ? i2c.openSync(1)
   : require('./mocks/i2c-bus').openSync(1);
 
-const rpio = isRaspberryPi ? require('rpio') : require('./mocks/rpio');
+const watchdogOwnsReset = process.env.EXACTH2O_RESET_DRIVER === 'rp1-watchdog'
+const rpio = watchdogOwnsReset ? null : isRaspberryPi ? require('rpio') : require('./mocks/rpio');
 
 // Initialize rpio to use BCM (GPIO) numbering instead of physical pin mapping.
-rpio.init({ mapping: 'gpio', gpiomem: false });
+if (rpio) rpio.init({ mapping: 'gpio', gpiomem: false });
 const I2C_BUS_NUMBER = 1;        // Typically, the Raspberry Pi uses bus 1
 const I2C_ADDRESS = 0x20;        // Default I2C address
 const NUM_COLUMNS = 6           // 6 columns, each 8 bits (48 total I/Os)
@@ -44,7 +45,7 @@ export class Expand13Controller {
     this.bus = i2c.openSync(this.busNumber);
     this.resetPin = resetPin;
     // Initialize RESET pin as an output and drive it high.
-    if (this.resetPin !== undefined) {
+    if (rpio && this.resetPin !== undefined) {
       rpio.open(this.resetPin, rpio.OUTPUT, rpio.HIGH);
       console.log(`RESET pin (GPIO${this.resetPin}) set to high using rpio for board at address 0x${this.address.toString(16)}.`);
     }
@@ -101,6 +102,18 @@ export class Expand13Controller {
     }
   }
 
+  // Direct six-port read on the PI4IOE5V96248. Check the selected active-low
+  // output only. This cannot sense the relay contacts, valve position or flow.
+  public verifyOutput(column: number, pin: number, active: boolean): void {
+    this.validatePin(column, pin)
+    const levels = Buffer.alloc(NUM_COLUMNS)
+    const count = this.bus.i2cReadSync(this.address, levels.length, levels)
+    if (count !== levels.length) throw new Error('Incomplete relay readback')
+    if (((levels[column] & (1 << pin)) === 0) !== active) {
+      throw new Error('Unexpected relay output level at ' + this.address + ':' + column + ':' + pin)
+    }
+  }
+
   // FIXED: Uses sequential byte writes instead of register-based writes
   // The PI4IOE5V96248 expects sequential bytes starting with Port 0 (IO0_7 to IO0_0)
   private writePortState(): void {
@@ -110,7 +123,8 @@ export class Expand13Controller {
       // CRITICAL FIX: Use i2cWriteSync with sequential bytes, NOT writeByteSync with registers
       // The PI4IOE5V96248 expects: START + ADDRESS + DATA_BYTE_0 + DATA_BYTE_1 + ... + DATA_BYTE_5 + STOP
       const buffer = Buffer.from(this.portState);
-      this.bus.i2cWriteSync(this.address, buffer.length, buffer);
+      const written = this.bus.i2cWriteSync(this.address, buffer.length, buffer)
+      if (written !== buffer.length) throw new Error('Incomplete relay write: ' + written + '/' + buffer.length)
 
       console.log(`✓ Port state written successfully using sequential byte writes`);
 
@@ -196,7 +210,7 @@ export class Expand13Controller {
     this.bus.closeSync();
 
     // Ensure RESET remains high.
-    if (this.resetPin !== undefined) {
+    if (rpio && this.resetPin !== undefined) {
       rpio.write(this.resetPin, rpio.HIGH);
       // Optionally, you can close the pin:
       // rpio.close(this.resetPin);

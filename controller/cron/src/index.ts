@@ -40,6 +40,20 @@ const gracefulShutdown = async (signal: string) => {
 process.on('SIGTERM', () => { void gracefulShutdown('SIGTERM') })
 process.on('SIGINT', () => { void gracefulShutdown('SIGINT') })
 
+async function preserveStopOnUpgrade(): Promise<boolean> {
+  const receipt = process.env.EXACTH2O_UPGRADE_START_RECEIPT
+  if (!receipt) return false
+  try {
+    if ((await readFile(receipt, 'utf8')) === 'started') return false
+  } catch (error: any) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  stateMachine.beforeFirstResume = async () => {
+    await writeFile(receipt, 'started', { mode: 0o600 })
+  }
+  return true
+}
+
 const main = async () => {
   let init = false
   let initFileContents = { lastStartTime: new Date().toISOString(), pairings: [] } as { lastStartTime: string, pairings: PairingState[] }
@@ -61,7 +75,13 @@ const main = async () => {
   }
 
   try {
-    await stateMachine.init(init)
+    // A stopped installation must not start automatic irrigation on upgrade.
+    const hold = await preserveStopOnUpgrade()
+    await stateMachine.init(hold ? false : init, false, hold)
+    if (hold) {
+      console.log('Controller remains STOPPED until an explicit start.')
+      return
+    }
 
     console.log('State machine initialized.')
     // while (!stateMachine.pairingsLoaded()) {

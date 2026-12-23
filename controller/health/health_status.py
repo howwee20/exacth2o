@@ -294,6 +294,7 @@ def canonical_owner_status(health):
             "checked": bool(valve_lock.get("checked")),
             "locked": bool(valve_lock.get("locked")),
             "reason": valve_lock.get("reason"),
+            **({"pulse_timing": 1} if valve_lock.get("pulse_timing") == 1 else {}),
             **({"outlets": valve_fault_outlets} if valve_fault_outlets else {}),
         },
         "watering_last_event": last_watering.get("pairing") or last_watering.get("pairId"),

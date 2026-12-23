@@ -82,6 +82,11 @@ class StateMachine {
           this.lastValveClosedAt = Date.now()
           void this.wakeNextValveWaiter()
         },
+        onIrregularClose: (request, reason) => {
+          this.pulsesWithFailedClose.add(request.pulseId)
+          this.outletFaults.record(request.relayAddress, request.address, reason)
+          this.arbiter.recordFault('Timed pulse ' + request.pulseId + ': ' + reason, 'close_failed')
+        },
         // The output stays owned, so nothing else opens and the watchdog sees it past its deadline.
         onCloseFailed: (request, error) => {
           this.pulsesWithFailedClose.add(request.pulseId)
@@ -128,7 +133,9 @@ class StateMachine {
     this.valveService.setBoardConfigs(valveBoardConfigs.length > 0 ? valveBoardConfigs : DEFAULT_BOARD_CONFIGS, true)
   }
 
-  async init(initializeHardware: boolean = true, assignAddresses: boolean = false): Promise<void> {
+  beforeFirstResume?: () => Promise<void>
+
+  async init(initializeHardware: boolean = true, assignAddresses: boolean = false, keepStopped: boolean = false): Promise<void> {
     console.log('Initializing StateMachine')
     this.state = MachineState.STARTUP
 
@@ -182,6 +189,10 @@ class StateMachine {
     await this.pairingService.fetchPairings()
     console.log('Fetched pairings from API')
     console.log(`Total pairings fetched: ${this.pairingService.getAllPairings().length}`)
+    if (keepStopped) {
+      await this.stopEventLoop()
+      return
+    }
     console.log('Setting state to RUNNING')
     this.state = MachineState.RUNNING
     console.log('StateMachine initialized')
@@ -228,6 +239,10 @@ class StateMachine {
       await this.startPairing(pairing.sensorId, pairing.valveId, 'STARTUP')
     }
 
+    if (this.beforeFirstResume) {
+      await this.beforeFirstResume()
+      this.beforeFirstResume = undefined
+    }
     this.eventQueueService.setLoadingPairings(false)
     console.log('Starting event loop')
     this.valveWakeStopped = false
@@ -1129,6 +1144,7 @@ class StateMachine {
     return {
       ok: true,
       state: MachineState[this.state],
+      pulseTimingVersion: 1,
       monotonicMs: monotonicMs(),
       owner: owner ? { key: owner, kind, deadlineInMs } : null,
       holds: this.manualHoldManager.snapshot(),
@@ -1204,7 +1220,7 @@ class StateMachine {
   async pulseManualValve(request: ManualPulseRequest): Promise<ManualPulseResult> {
     const manualKey = `manual:${request.pulseId}`
     // A replay of a pulse that already ran is answered from its record, whatever else is happening.
-    const prior = this.manualPulseManager.priorResult(request.pulseId)
+    const prior = this.manualPulseManager.priorResult(request.pulseId, request)
     if (prior) return prior
     const decision = this.arbiter.timedPulse()
     if (!decision.allowed) throw new Error(`timed pulse refused: ${decision.reason}`)
@@ -1230,12 +1246,8 @@ class StateMachine {
   private operateManualPulseValve(request: ManualPulseRequest, state: 'OPEN' | 'CLOSE'): void {
     const boardAddress = Number(request.relayAddress)
     const { column, pin } = this.valveService.calculateColumnAndPin(Number(request.address))
-    this.valveService.operateValve(boardAddress, column, pin, state)
-    if (state === 'CLOSE' && this.openValvePairId === `manual:${request.pulseId}`) {
-      this.openValvePairId = null
-      this.lastValveClosedAt = Date.now()
-      void this.wakeNextValveWaiter()
-    }
+    this.valveService.operateValve(boardAddress, column, pin, state, request.durationMilliseconds)
+    // Release ownership only in onClosed, after timing and fault checks.
   }
 
   private operateAutomaticPulseValve(

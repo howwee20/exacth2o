@@ -678,7 +678,7 @@ test("readiness reports executor mode and required live configuration", async ()
   );
   assert.deepEqual(JSON.parse(requests[0].options.body), {
     device_token: "device-token",
-    executor_version: "exacth2o-control-executor/0.5.0",
+    executor_version: "exacth2o-control-executor/0.6.0",
     executor_dry_run: false,
     executor_manual_water_enabled: false,
     executor_sync_ready: true,
@@ -849,22 +849,30 @@ test("manual_water reports a valve the controller never confirmed closed", async
 
 test("manual_water waits for a normal close before reporting a clean pulse", async () => {
   const calls = [];
+  const startedAt = new Date().toISOString();
+  const outputTiming = { onAt: startedAt, durationMs: 10, openMs: 0, offRequestedMs: 10, offConfirmedMs: 11 };
   const api = {
     async get(path) {
       calls.push(["GET", path]);
       if (path === "/pairings") return [{ name: "Zone1-Pot1", sensorId: 1, valveId: 1001, Valve: { relayAddress: "0x24", address: "1" } }];
       if (path === "/sensors" || path === "/groups" || path === "/calibrations") return [];
       if (path === "/valves") return [{ id: 1001, relayAddress: "0x24", address: "1" }];
-      if (path.startsWith("/valves/pulse/")) return calls.filter(([m, p]) => p.startsWith("/valves/pulse/")).length < 3 ? { status: "closing" } : { status: "closed", closedAt: new Date().toISOString() };
+      if (path.startsWith("/valves/pulse/") && calls.filter(([, p]) => p.startsWith("/valves/pulse/")).length === 1) throw Error("temporary status outage");
+      if (path.startsWith("/valves/pulse/")) return calls.filter(([, p]) => p.startsWith("/valves/pulse/")).length < 3 ? { status: "closing" } : {
+        status: "closed", closedAt: new Date().toISOString(), outputTiming, commandId, startedAt,
+        pulseId: decodeURIComponent(path.split("/").at(-1)),
+      };
       throw new Error(`Unexpected GET ${path}`);
     },
-    async post(path, body) { calls.push(["POST", path, body]); return { ok: true, pulseId: body.pulseId, status: "open" }; },
+    async post(path, body) { calls.push(["POST", path, body]); return { ok: true, pulseId: body.pulseId, commandId, startedAt, status: "open" }; },
   };
   const result = await executeCommand(
     { id: commandId, command_type: "manual_water", payload: { pairing_names: ["Zone1-Pot1"], duration_seconds: 0.01 } },
     { api, dryRun: false, manualWaterEnabled: true, manualWaterMaxSeconds: 60, manualWaterMaxValveSeconds: 120 },
   );
   assert.equal(result.interrupted, undefined);
+  assert.deepEqual(result.pulses[0].outputTiming, outputTiming);
+  assert.equal(calls.filter(([method]) => method === "POST").length, 1);
   assert.ok(Number.isFinite(Date.parse(result.pulses[0].closedAt)));
   assert.ok(calls.some(([method, path]) => method === "GET" && path.startsWith("/valves/pulse/")));
 });

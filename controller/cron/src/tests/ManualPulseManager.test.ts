@@ -27,6 +27,46 @@ async function fixture() {
 }
 
 describe('ManualPulseManager', () => {
+  test('a first-write failure never opens an output or strands a pulse', async () => {
+    const { directory, calls, manager } = await fixture()
+    await rm(directory, {recursive:true, force:true})
+    await expect(manager.pulse(request)).rejects.toThrow()
+    expect(manager.hasActivePulse()).toBe(false)
+    expect(calls).toEqual([])
+  })
+
+  test('simultaneous duplicates on an unloaded ledger open once', async () => {
+    const { directory, calls, manager } = await fixture()
+    try {
+      const results = await Promise.all([manager.pulse(request), manager.pulse(request)])
+      await manager.closeActive('stop')
+      expect(results.filter(r => r.duplicate)).toHaveLength(1)
+      expect(calls).toEqual(['OPEN','CLOSE'])
+    } finally {
+      await rm(directory, {recursive:true, force:true})
+    }
+  })
+
+  test('a delayed OFF stays interrupted after restart and a different request cannot reuse the id', async () => {
+    const {directory, stateFile, manager, calls} = await fixture()
+    const now = jest.spyOn(performance, 'now').mockReturnValue(1000)
+    try {
+      await manager.pulse({ ...request, durationMilliseconds: 100 })
+      await expect(manager.pulse(request)).rejects.toThrow('different request')
+      now.mockReturnValue(1700)
+      await manager.closeActive()
+      const reload = new ManualPulseManager(stateFile, jest.fn(), jest.fn(), jest.fn())
+      await reload.recover()
+      expect(reload.priorResult(request.pulseId)).toMatchObject({
+        status: 'closed', interruptedBy: 'output_timing',
+        outputTiming: { durationMs: 100, openMs: 0, offRequestedMs: 700, offConfirmedMs: 700 },
+      })
+      expect(calls).toEqual(['OPEN', 'CLOSE'])
+    } finally {
+      now.mockRestore()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
   test('owns the close timer and deduplicates the same pulse id', async () => {
     const { directory, calls, manager } = await fixture()
     try {

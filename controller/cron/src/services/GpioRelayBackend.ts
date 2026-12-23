@@ -41,31 +41,37 @@ export class GpioRelayBackend {
     return reply
   }
 
-  operate(boardAddress: number, channel: number, state: 'OPEN' | 'CLOSE'): void {
+  operate(boardAddress: number, channel: number, state: 'OPEN' | 'CLOSE', pulseMs?: number): void {
     if (boardAddress !== this.boardAddress) throw new Error(`Relay board 0x${boardAddress.toString(16)} is not on this machine`)
     if (!Number.isInteger(channel) || channel < 1 || channel > this.channels) throw new Error(`Valve channel ${channel} is not on this machine`)
     if (state === 'OPEN') {
-      const reply = this.request({ op: 'open', channel, maxMilliseconds: this.maxOpenMs })
-      if (reply.active?.channel !== channel) throw new Error(`Relay agent did not confirm channel ${channel} open`)
+      const limit = pulseMs ?? this.maxOpenMs
+      if (!Number.isInteger(limit) || limit < 1 || limit > this.maxOpenMs) throw new Error('Invalid relay deadline')
+      const reply = this.request({ op: 'open', channel, maxMilliseconds: limit })
+      if (reply.tripped !== false || reply.active?.channel !== channel) throw new Error(`Relay agent did not confirm channel ${channel} open`)
     } else {
       const reply = this.request({ op: 'close', channel })
-      if (reply.active?.channel === channel) throw new Error(`Relay agent did not confirm channel ${channel} closed`)
+      if (reply.active !== null || (pulseMs != null && reply.tripped !== false)) throw new Error(`Relay agent did not confirm channel ${channel} closed`)
     }
   }
 
   closeAll(): void {
     const reply = this.request({ op: 'close_all' })
-    if (reply.active) throw new Error('Relay agent did not confirm every valve closed')
+    if (reply.active !== null) throw new Error('Relay agent did not confirm every valve closed')
   }
 
   /** The independent watchdog: every output off and locked until every output is confirmed closed. */
   trip(): void { this.request({ op: 'trip' }) }
   /** Whether the agent holds its lock: the watchdog's, or its own after a write it could not make. */
-  isTripped(): boolean { return this.request({ op: 'status' }).tripped === true }
+  isTripped(): boolean {
+    const { tripped } = this.request({ op: 'status' })
+    if (typeof tripped !== 'boolean') throw new Error('Relay agent did not report its lock state')
+    return tripped
+  }
   /** Closes every output and, only if that is confirmed, releases the agent's lock. */
   release(): void {
     const reply = this.request({ op: 'reconcile' })
-    if (reply.active || reply.tripped) throw new Error('Relay agent did not confirm every valve closed')
+    if (reply.active !== null || reply.tripped !== false) throw new Error('Relay agent did not confirm every valve closed')
   }
 }
 

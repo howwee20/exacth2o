@@ -8,7 +8,19 @@ export interface ManualPulseRequest {
   durationMilliseconds: number
 }
 
+// Wall times align with sensor captures. Durations use this process's monotonic
+// clock. The conservative interval includes both driver calls, never disk or network.
+interface OutputTiming {
+  onAt: string
+  durationMs: number
+  openMs: number
+  offRequestedMs?: number
+  offConfirmedMs?: number
+}
+const OUTPUT_TOLERANCE_MS = 500
+
 interface ManualPulseRecord extends ManualPulseRequest {
+  outputTiming?: OutputTiming
   // close_failed: the valve may still be open. The record stays active and closing is retried.
   status: 'opening' | 'open' | 'closing' | 'close_failed' | 'closed' | 'failed' | 'recovered_closed'
   startedAt: string
@@ -24,6 +36,7 @@ interface ManualPulseState {
 }
 
 export interface ManualPulseResult {
+  outputTiming?: OutputTiming
   pulseId: string
   commandId: string
   status: ManualPulseRecord['status']
@@ -36,6 +49,8 @@ export interface ManualPulseResult {
 type ValveOperation = (request: ManualPulseRequest) => Promise<void> | void
 
 export interface ManualPulseEvents {
+  /** An OFF retry or overrun requires inspection even if the output eventually reads off. */
+  onIrregularClose?: (request: ManualPulseRequest, reason: string) => void
   /** The output is confirmed closed, whichever way it was closed. */
   onClosed?: (request: ManualPulseRequest) => void
   /** Closing failed. Called once per pulse; the output must stay owned while closing is retried. */
@@ -49,7 +64,9 @@ const emptyState = (): ManualPulseState => ({ active: null, records: [] })
 export class ManualPulseManager {
   private state: ManualPulseState = emptyState()
   private timer: NodeJS.Timeout | null = null
-  private loaded = false
+  private loading?: Promise<void>
+  private onClock: number | undefined
+  private saving: Promise<void> = Promise.resolve()
   private closing: Promise<ManualPulseResult | null> | null = null
 
   constructor(
@@ -85,30 +102,44 @@ export class ManualPulseManager {
       status: record.status,
       duplicate,
       startedAt: record.startedAt,
+      ...(record.outputTiming ? { outputTiming: { ...record.outputTiming } } : {}),
       closedAt: record.closedAt,
       interruptedBy: record.interruptedBy,
     }
   }
 
   /** The recorded outcome of a pulse that already ran (a replay or a status check). */
-  priorResult(pulseId: string): ManualPulseResult | null {
-    const prior = this.state.records.find((record) => record.pulseId === pulseId)
-    if (prior) return this.result(prior, true)
-    if (this.state.active?.pulseId === pulseId) return this.result(this.state.active, true)
-    return null
+  priorResult(pulseId: string, request?: ManualPulseRequest): ManualPulseResult | null {
+    const prior = this.state.records.find(record => record.pulseId === pulseId) ??
+      (this.state.active?.pulseId === pulseId ? this.state.active : null)
+    if (!prior) return null
+    if (request && (request.commandId !== prior.commandId || request.relayAddress !== prior.relayAddress ||
+        request.address !== prior.address || request.durationMilliseconds !== prior.durationMilliseconds)) {
+      throw new Error('pulseId already belongs to a different request')
+    }
+    return this.result(prior, true)
   }
 
   /** Milliseconds until the active pulse's own timer closes it, or null when none is active. */
   remainingMilliseconds(): number | null {
     const active = this.state.active
     if (!active) return null
+    if (this.onClock != null) return Math.max(0, Math.ceil(this.onClock + active.durationMilliseconds - performance.now()))
     const started = Date.parse(active.startedAt)
     return Number.isFinite(started) ? Math.max(0, started + active.durationMilliseconds - Date.now()) : 0
   }
 
-  private async load(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
+  private load(): Promise<void> {
+    // Concurrent recovery, replay and pulse requests must share the same ledger.
+    // On a read error keep refusing openings until the file is readable.
+    this.loading ??= this.readLedger().catch(error => {
+      this.loading = undefined
+      throw error
+    })
+    return this.loading
+  }
+
+  private async readLedger(): Promise<void> {
     try {
       const parsed = JSON.parse(await readFile(this.stateFile, 'utf8')) as ManualPulseState
       this.state = {
@@ -123,8 +154,14 @@ export class ManualPulseManager {
 
   private async persist(): Promise<void> {
     const tempFile = `${this.stateFile}.tmp`
-    await writeFile(tempFile, JSON.stringify(this.state, null, 2), { mode: 0o600 })
-    await rename(tempFile, this.stateFile)
+    // A slow open audit can overlap the close. Serialize disk writes only.
+    const snapshot = JSON.stringify(this.state, null, 2)
+    const save = this.saving.then(async () => {
+      await writeFile(tempFile, snapshot, { mode: 0o600 })
+      await rename(tempFile, this.stateFile)
+    })
+    this.saving = save.catch(() => undefined)
+    return save
   }
 
   async recover(): Promise<void> {
@@ -139,17 +176,23 @@ export class ManualPulseManager {
       await this.closeFailed(active, error, 'restart recovery close failed: ')
       throw error
     }
+    active.interruptedBy ??= 'controller_restart'
     await this.finish(active, 'recovered_closed')
   }
 
   private async finish(active: ManualPulseRecord, status: 'closed' | 'recovered_closed' | 'failed'): Promise<void> {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    this.onClock = undefined
+    const failed = active.status === 'close_failed'
     active.status = status
     active.closedAt = new Date().toISOString()
     this.state.records.push(active)
     this.state.records = this.state.records.slice(-200)
     if (this.state.active === active) this.state.active = null
+    if (!failed && (active.interruptedBy === 'close_failed' || active.interruptedBy === 'output_timing')) {
+      this.events.onIrregularClose?.(active, active.interruptedBy)
+    }
     this.events.onClosed?.(active)
     await this.persist()
   }
@@ -184,9 +227,8 @@ export class ManualPulseManager {
       throw new Error(`durationMilliseconds must be between 1 and ${this.maxDurationMilliseconds}`)
     }
 
-    const prior = this.state.records.find((record) => record.pulseId === request.pulseId)
-    if (prior) return this.result(prior, true)
-    if (this.state.active?.pulseId === request.pulseId) return this.result(this.state.active, true)
+    const prior = this.priorResult(request.pulseId, request)
+    if (prior) return prior
     if (this.state.active) throw new Error(`manual pulse already active: ${this.state.active.pulseId}`)
 
     const commandTotal = this.state.records
@@ -203,19 +245,30 @@ export class ManualPulseManager {
       startedAt: new Date().toISOString(),
     }
     this.state.active = active
-    await this.persist()
+    try {
+      await this.persist()
+    } catch (error) {
+      // No driver call has happened yet. Do not strand ownership on a full disk.
+      if (this.state.active === active && active.status === 'opening') this.state.active = null
+      throw error
+    }
     // A hold may have preempted this request while persistence was in flight.
     if (this.state.active !== active || active.status !== 'opening') return this.result(active, false)
 
     try {
+      this.onClock = performance.now()
+      const onAt = new Date().toISOString()
       await this.openValve(active)
+      if (this.state.active !== active || active.status !== 'opening') return this.result(active, false)
+      const openMs = Math.round(performance.now() - this.onClock)
+      active.outputTiming = { onAt, durationMs: duration, openMs }
       active.status = 'open'
       // Closure must be armed before any fallible audit/state write.
       this.timer = setTimeout(() => {
         void this.closeActive().catch((error) => {
           console.error('Manual pulse close failed after fallback', error)
         })
-      }, duration)
+      }, Math.max(0, duration - openMs))
       this.timer.unref?.()
       try {
         await this.persist()
@@ -241,7 +294,7 @@ export class ManualPulseManager {
   async closeActive(interruptedBy?: string): Promise<ManualPulseResult | null> {
     await this.load()
     if (!this.state.active) return null
-    if (interruptedBy) this.state.active.interruptedBy = interruptedBy
+    if (interruptedBy) this.state.active.interruptedBy ??= interruptedBy
     // The timer, a retry and an operator takeover can all ask at once: one close, one answer.
     this.closing ??= this.close(this.state.active).finally(() => { this.closing = null })
     return this.closing
@@ -251,8 +304,19 @@ export class ManualPulseManager {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     if (active.status !== 'close_failed') active.status = 'closing'
+    const started = this.onClock
+    const timing = active.outputTiming
+    if (timing && started != null) timing.offRequestedMs ??= Math.round(performance.now() - started)
     try {
       await this.closeWithFallback(active)
+      if (timing && started != null) {
+        timing.offConfirmedMs = Math.round(performance.now() - started)
+        if (timing.openMs > OUTPUT_TOLERANCE_MS ||
+            timing.offConfirmedMs > timing.durationMs + OUTPUT_TOLERANCE_MS ||
+            (timing.offRequestedMs ?? 0) - timing.openMs < timing.durationMs - OUTPUT_TOLERANCE_MS) {
+          active.interruptedBy ??= 'output_timing'
+        }
+      }
     } catch (error: any) {
       // An operator may have confirmed the outlet closed while this attempt was running.
       if (this.state.active === active) await this.closeFailed(active, error)
@@ -262,13 +326,15 @@ export class ManualPulseManager {
     return this.result(active, false)
   }
 
-  private async closeWithFallback(request: ManualPulseRequest): Promise<void> {
+  private async closeWithFallback(request: ManualPulseRecord): Promise<void> {
     let lastError: unknown = null
     for (let attempt = 0; attempt < 3; attempt += 1) {
       try {
         await this.closeValve(request)
         return
       } catch (error) {
+        // Even a successful retry cannot turn a failed OFF into a clean pulse.
+        request.interruptedBy ??= 'close_failed'
         lastError = error
         await new Promise((resolve) => setTimeout(resolve, 100))
       }

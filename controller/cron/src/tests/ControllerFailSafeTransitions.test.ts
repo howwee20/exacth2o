@@ -181,6 +181,22 @@ describe('manual hold route validation', () => {
 })
 
 describe('relay board cleanup', () => {
+  it('checks all six bytes and the selected active-low pin, including the last port', () => {
+    const { Expand13Controller } = require('../controllers/Expand13Controller')
+    const board = Object.create(Expand13Controller.prototype)
+    board.address = 32
+    board.portState = Array(6).fill(255)
+    board.bus = {
+      i2cWriteSync: () => 5,
+      i2cReadSync: (_a: number, len: number, data: Buffer) => { data.fill(255); data[5] = 127; return len },
+    }
+    expect(() => board.deactivatePin(5, 7)).toThrow('Incomplete relay write')
+    expect(() => board.verifyOutput(5, 7, false)).toThrow('Unexpected relay output')
+    board.verifyOutput(5, 7, true)
+    board.verifyOutput(5, 6, false)
+    board.bus.i2cReadSync = () => 5
+    expect(() => board.verifyOutput(5, 7, false)).toThrow('Incomplete relay readback')
+  })
   it('releases every active-low relay instead of energizing all outputs', () => {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const { Expand13Controller } = require('../controllers/Expand13Controller')
@@ -188,7 +204,7 @@ describe('relay board cleanup', () => {
     const board = Object.create(Expand13Controller.prototype)
     board.address = 0x20
     board.portState = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff]
-    board.bus = { i2cWriteSync: (_address: number, _length: number, buffer: Buffer) => { writes.push(Array.from(buffer)) }, closeSync: () => undefined }
+    board.bus = { i2cWriteSync: (_address: number, _length: number, buffer: Buffer) => { writes.push(Array.from(buffer)); return buffer.length }, closeSync: () => undefined }
     board.activatePin(0, 2)
     expect(writes.at(-1)).toEqual([0xfb, 0xff, 0xff, 0xff, 0xff, 0xff])
     board.cleanup()

@@ -151,6 +151,33 @@ class ReportingTests(unittest.TestCase):
         self.assertFalse(status["valve_lock"]["locked"])
         self.assertIn("Valve fault on outlet 0x20:3.", status["active_alerts"])
 
+    def test_busy_readings_page_only_recovers_omitted_mapped_ids(self):
+        api = load("health_controller")
+        page = {"ok": True, "data": {"data": [{"sensorId": 1}]}}
+        pairs = [{"sensorId": "1"}, {"sensorId": 2}]
+        with patch.object(api, "READINGS_PAGE_SIZE", 1), patch.object(api, "fetch_json_post") as read:
+            read.return_value = {"ok": True, "data": {"data": [{"sensorId": "2"}, {"sensorId": 99}]}}
+            recovered = api.mapped_readings(pairs, page, "direct-api")
+            self.assertEqual(read.call_args.args[1]["sensorIds"], ["2"])
+            self.assertEqual(recovered["data"]["data"], [{"sensorId": 1}, {"sensorId": "2"}])
+            self.assertIs(api.mapped_readings(pairs, page, "device-ssh"), page)
+            read.return_value = {"ok": False}
+            self.assertIs(api.mapped_readings(pairs, page, "direct-api"), page)
+            self.assertEqual(len(page["data"]["data"]), 1)
+
+    def test_output_timing_and_numeric_sensor_ids_reach_health(self):
+        controller = load("health_controller")
+        arbiter = {"arbiter": {"fault": None}, "pulseTimingVersion": 1}
+        lock = controller.valve_lock_health(arbiter, "", "expand13", None)
+        self.assertEqual(self.module.canonical_owner_status({"valveLock": lock})["valve_lock"]["pulse_timing"], 1)
+        self.measurements.RESEARCHER_MAP = []
+        pairings = [{"name": "Pot 1", "sensorId": 42, "valveId": 1, "Sensor": {"boardSerialId": "A", "address": "a"},
+                     "Valve": {"relayAddress": "0x20", "address": 1}}]
+        readings = {"data": {"data": [{"sensorId": "42", "rawValue": 1800, "createdAt": "2026-12-18T13:01:00Z"},
+                                      {"sensorId": 42, "rawValue": 1700, "createdAt": "2026-12-18T13:00:00Z"}]}}
+        rows = self.measurements.validate_researcher_map(pairings, readings)["rows"]
+        self.assertEqual(rows[0]["latestReading"]["rawValue"], 1800)
+
     def test_valve_lock_reaches_the_uploaded_status(self):
         health = {"api": {"healthcheck": {"ok": True}}, "valveLock": {"checked": True, "locked": True, "reason": "valve watchdog: lease overrun"}}
         status = self.module.canonical_owner_status(health)
