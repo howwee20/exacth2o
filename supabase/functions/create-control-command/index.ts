@@ -48,7 +48,9 @@ type ControlCommandPayload = {
   operation_id?: string | null;
   operation_intent?: string | null;
   workflow?: string | null;
-  command_type?: CommandType;
+  command_type?: CommandType | "restore_after_launch_stop";
+  stop_request_id?: string;
+  stop_batch_id?: string;
   payload?: unknown;
   batch_commands?: Array<{
     client_request_id?: string;
@@ -431,7 +433,10 @@ serve(async (request) => {
   const experimentId = clean(body.experiment_id, 80);
   const requestedOperationId = clean(body.operation_id, 80);
   const operationIntent = clean(body.operation_intent, 8_000);
-  const commandType = body.command_type;
+  // A distinct intake request makes an older deployment refuse an
+  // unsupported recovery instead of interpreting it as a blind Start.
+  const restoring = body.command_type === "restore_after_launch_stop";
+  const commandType = body.command_type === "restore_after_launch_stop" ? "update_system_state" : body.command_type;
   const rawBatchCommands = Array.isArray(body.batch_commands) ? body.batch_commands : [];
   const isBatchRequest = rawBatchCommands.length > 0;
 
@@ -464,6 +469,10 @@ serve(async (request) => {
     (!batchId || !experimentId)
   ) {
     return jsonResponse({ error: "Experiment command metadata is incomplete" }, 400, origin);
+  }
+  if (restoring && (isBatchRequest || batchId || experimentId || dependsOnCommandId ||
+      !isUuid(body.stop_request_id ?? "") || !isUuid(body.stop_batch_id ?? "") || body.confirm !== true)) {
+    return jsonResponse({ error: "Invalid launch recovery" }, 400, origin);
   }
   if (isBatchRequest && (!batchId || experimentId || dependsOnCommandId)) {
     return jsonResponse({ error: "Settings batch metadata is invalid" }, 400, origin);
@@ -713,6 +722,20 @@ serve(async (request) => {
     await guardAutocalibration([{commandType: validated.commandType, payload: validated.payload}]);
   } catch (error) {
     return jsonResponse({error: errorMessage(error)}, 409, origin);
+  }
+
+  if (restoring) {
+    const { data: last, error } = await admin.from("project_control_commands")
+      .select("client_request_id,batch_id,requested_by,command_type,payload,status,requested_at")
+      .eq("project_id", projectId).eq("device_id", deviceId)
+      .order("requested_at", { ascending: false }).limit(1).maybeSingle();
+    if (error || !last || last.client_request_id !== body.stop_request_id || last.batch_id !== body.stop_batch_id ||
+        last.requested_by !== userData.user.id || last.command_type !== "update_system_state" ||
+        last.payload?.state !== "stopped" || validated.payload.state !== "running" ||
+        !["queued", "accepted", "running", "succeeded"].includes(last.status) ||
+        !(Date.parse(last.requested_at) >= Date.now() - 120000)) {
+      return jsonResponse({ error: "Launch stop could not be verified" }, 409, origin);
+    }
   }
 
   const now = new Date().toISOString();

@@ -371,6 +371,7 @@ function ExperimentBuilderContent({
     holdReason || (!autopairReadiness ? "Checking controller…" :
     !startAllowed ? "Check the selected pots." : ""));
   const pairLabel = editing ? "AutoPair new pots" : "AutoPair, then create";
+  const pairButton = editing ? pairLabel : "AutoPair";
   const matchesEdit = Boolean(editing && discovery?.owner && discovery.intent?.experimentId === experiment?.databaseId && discovery.intent?.revision === experiment?.currentRevisionId);
   const fieldSelectionBlocked = (fieldPots !== null && (unpairedPots.size > 0 || draft.assignments.some(
     assignment => !(editing && experiment?.pairingNames?.includes(assignment.pairing_name)) && !fieldPots.assignable.has(assignment.pairing_name),
@@ -779,7 +780,8 @@ function ExperimentBuilderContent({
         rememberCreation(projectId,deviceId!,started.id,{draft,alerts:alerts.current?.snapshot(),phase:"pairing"});
         ownStart.current=started.id;setDiscovery(started);openRun(started.id);
       }else if(discovery) {
-        const next=await discoveryRequest(action,{id:discovery.id,...extra},scope);setDiscovery(next);
+        const next=await discoveryRequest(action,{id:discovery.id,...extra,
+          ...(action==="retry" ? {retryRevision:discovery.retryRevision} : {})},scope);setDiscovery(next);
       }
     }catch(e){setError(e instanceof Error?e.message:"Could not update Autopair.");}
     finally{if(action==="start")starting.current=false;setDiscoveryBusy(false);}
@@ -1208,7 +1210,7 @@ function ExperimentBuilderContent({
                 <button type="button" className={needPairing || editing ? "is-primary" : "is-secondary"} disabled={busy || discoveryBusy}
                   onClick={()=>openRun(discovery.id)}>{discovery.status==="review"?"Review AutoPair":"Resume AutoPair"}</button> :
                 needPairing && startAllowed ?
-                  <button type="button" className="is-primary" disabled={busy || discoveryBusy || !draft.name.trim()} onClick={enterAutoPair}>{pairLabel}</button> :
+                  <button type="button" className="is-primary" disabled={busy || discoveryBusy || !draft.name.trim()} aria-label={pairLabel} title={pairLabel} onClick={enterAutoPair}>{pairButton}</button> :
                   <button type="button" className="is-secondary" disabled={busy || discoveryBusy} onClick={()=>setStep("calibrate")}>View AutoPair</button>}
               {!needPairing && !editing && <button type="button" className="is-primary" disabled={busy||fieldSelectionBlocked||!draft.name.trim()||calibrationRunning}
                 onClick={()=>void reviewExperiment(directStart)}>{directStart ? "Create and start watering" : "Create experiment"}</button>}
@@ -1291,7 +1293,7 @@ function ExperimentBuilderContent({
             <footer className="experiment-builder-actions">
               <button type="button" className="is-secondary" disabled={discoveryBusy} onClick={()=>{setError(null);setStep("setup")}}>Back to experiment setup</button>
               {discovery?<button type="button" onClick={()=>openRun(discovery.id)}>Open {discovery.setup.name}</button>:
-                <button type="button" className="is-primary" disabled={!startAllowed||discoveryBusy} onClick={enterAutoPair}>{pairLabel}</button>}
+                <button type="button" className="is-primary" disabled={!startAllowed||discoveryBusy} aria-label={pairLabel} title={pairLabel} onClick={enterAutoPair}>{pairButton}</button>}
             </footer>
           </AutoPairSetupTraces>
         </div>}

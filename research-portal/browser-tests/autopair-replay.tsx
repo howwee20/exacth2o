@@ -10,8 +10,13 @@ import "../src/settingsChrome.css";
 import "../src/product/product.css";
 
 const params = new URLSearchParams(location.search);
-const lost = params.get("state") === "sensor";
-const example = lost || params.get("state") === "paused";
+// Two finished runs. "missed": five pots did not pair, each with its reason. "flagged": pot 10's valve
+// close was not confirmed, so the run ended there and pots 11 and 12 were never tested.
+const valve = params.get("state") === "flagged";
+const held = params.get("state") === "held";
+const example = valve || held || params.get("state") === "missed";
+const reasons: Record<number, string> = valve ? { 8: "No VWC rise", 9: "Multiple probes rose", 10: "Valve close not confirmed" }
+  : { 8: "No VWC rise", 9: "Multiple probes rose", 10: "Sensor conflict", 11: "Sensor conflict", 12: "Missing reading from D30GQN2E:J" };
 const events = saved.events, samples = saved.samples as unknown as Record<string, [number, number, number?][]>;
 const start = events[0].at - 12 * 60000;
 const end = Math.max(...Object.values(samples).map(list => list[list.length - 1][0]));
@@ -47,15 +52,16 @@ function Replay() {
     const testing = latest && !matches.some(m => m.pot === latest.pot);
     return { id: "replay", owner: example, workerVersion: 2, sequence: true, status: at < end ? "running" : "review", phase: testing ? "observe" : "baseline",
       setup: saved.setup as DiscoveryRun["setup"], message: "", finished: matches.length, pot: testing ? latest.pot : saved.setup.pots.find(p => !matches.some(m => m.pot === p.pot))?.pot, pulse: { seconds: 10, single: 10 },
-      matches, missing: [], evidence: {}, ...(example ? { status: "review", phase: "review", pot: 8, missing: [8, 9, 10, 11, 12], evidence: lost ? {} : { 8: { rises: [], reason: "No rise recorded" } } } : {}),
-      ...(lost ? { message: "Sensor D30GQN2E:J stopped giving readings. Autopair did not open the valve for pot 8 during this baseline.", coverage: { recorded: true, eligible: 85, attempted: 85, responding: 85, baseline: 84, post: 0, boards: [], blind: [], short: ["D30GQN2E:J"], summary: "" } } : {}) };
+      matches, missing: [], evidence: {}, ...(example ? { status: "review", phase: "review", pot: undefined, continueOnMiss: true, retryRevision: 1, pendingPots: held ? [9, 10, 11, 12] : [], missing: [8, 9, 10, 11, 12],
+        message: "7 of 12 pots matched.", unconfirmed: valve ? [{ pot: 10, at: end, why: "Output timing" }] : [],
+        evidence: Object.fromEntries(Object.entries(reasons).map(([pot, reason]) => [pot, { rises: [], reason }])) } : {}) };
   }, [at]);
   return <main className="px-shell">
     <ProductHeader onFindPot={() => {}} onSignOut={() => {}} />
     <div className="px-page px-new-experiment-page"><section className="experiment-builder is-simple"><div className="experiment-builder-review">
       <DiscoveryPanel run={run} busy={false} onAction={example ? (action, extra) => { document.title = action + " " + JSON.stringify(extra ?? {}); } : undefined} />
     </div></section>
-    <p style={{ margin: "10px 2px", font: "13px system-ui", color: "#5d6b63" }}>{example ? "Example of a pause" : "Replay of December 1 readings"} · no valve is connected</p></div>
+    <p style={{ margin: "10px 2px", font: "13px system-ui", color: "#5d6b63" }}>{example ? "Example of a finished run" : "Replay of December 1 readings"} · no valve is connected</p></div>
   </main>;
 }
 createRoot(document.getElementById("root")!).render(<Replay />);

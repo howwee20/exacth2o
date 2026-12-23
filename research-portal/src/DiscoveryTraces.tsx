@@ -11,7 +11,7 @@ type Series = Record<string, Sample[]>;
 type ReadNote = { state: string; t: number; detail?: string; last?: number };
 export type DiscoveryTrace = {
   pot: number; seconds: number; command: string; before: Series; after: Series;
-  queuedAt: number; openedAt?: number; acknowledgedAt?: number;
+  queuedAt: number; openedAt?: number; closedAt?: number; acknowledgedAt?: number;
   comparisonPasses?: number; eligible?: string[]; reads?: Record<string, ReadNote>;
 };
 type BoardCoverage = { board: string; eligible: number; attempted: number; responding: number; baseline: number; post: number;
@@ -106,7 +106,7 @@ function ResponsePlot({trace,match,live,coverage}:{trace:DiscoveryTrace;match?:s
           return {label:r.key,value:signed(p.value,unit)+" · "+clock(p.timestampMs)};
         })})}/> : <p className="dt-empty">No baseline yet.</p>}
       <div className="dt-legend">{plotted.map((r,i)=><span key={r.key}><i style={{background:palette[i]}}/>{r.key}{r.key===match?" · Matched":""}</span>)}</div>
-      {!!marker&&<p className="dt-pulse">{trace.openedAt?<>Valve opened {clock(trace.openedAt)}</>:<>Pulse requested {clock(marker)} · opening not reported</>} · nominal {trace.seconds} s</p>}
+      {!!marker&&<p className="dt-pulse">{trace.openedAt?<>Output ON {clock(trace.openedAt)}</>:<>Pulse requested {clock(marker)} · opening not reported</>}{trace.openedAt && trace.closedAt ? <> · OFF {clock(trace.closedAt)} · {((trace.closedAt-trace.openedAt)/1000).toFixed(2)} s</> : <> · nominal {trace.seconds} s</>}</p>}
       {seen.most>0&&<p className="dt-pulse dt-sampling">{seen.most} reading{seen.most>1?"s":""} per probe{seen.first?<> · first {Math.round(seen.first[0])}–{Math.round(seen.first[1])} s after opening</>:null}{seen.every?<> · every ~{Math.round(seen.every)} s</>:null} · {seen.captured===seen.total?"controller capture times":seen.captured?"some server receipt times":"server receipt times"}</p>}
     </section>
     <section className="dt-card"><div className="dt-heading"><div><h4>Probe readings</h4><p>{coverage?`${coverage.responding} of ${coverage.eligible} responding`:`${rows.length} responding`} · {unit==="raw"?"Raw counts":"VWC %"}</p></div>

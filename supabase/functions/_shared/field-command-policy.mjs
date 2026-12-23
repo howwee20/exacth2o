@@ -42,7 +42,7 @@ export function assertMachineRoutes({map, commands, pairings, bindings = []}) {
     if (enabling && row.requiresBinding) {
       const sensor = p?.sensor_key ?? (p?.Sensor && `${p.Sensor.boardSerialId}:${p.Sensor.address}`);
       if (!bindings.some(b => b.sensor_key === sensor && normalizedValveKey(b.valve_key) === normalizedValveKey(key) && ['researcher_confirmed', 'delivery_verified'].includes(b.physical_status))) {
-        throw new Error('Confirm this sensor and corrected valve destination before enabling automatic watering.');
+        throw new Error(`Pot ${row.pot} · sensor not confirmed on its valve. AutoPair this pot first.`);
       }
     }
   };

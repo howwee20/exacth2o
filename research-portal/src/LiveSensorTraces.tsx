@@ -51,7 +51,7 @@ const boardOf = (key:string) => key.slice(0, key.lastIndexOf(":"));
 const describeNothing = () => null;
 
 /** Calibration traces on the experiment page layout: the same header, toolbar, pot list, chart and time bar. */
-export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playbackControls,replayDecision}:{replayDecision?:(action:string,extra?:Record<string,unknown>)=>void;replayGraph?:Graph;playbackControls?:ReactNode;run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
+export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playbackControls}:{replayGraph?:Graph;playbackControls?:ReactNode;run:DiscoveryRun;busy:boolean;onAction?:(action:string,extra?:Record<string,unknown>)=>void;onUse?:()=>void;menu?:ReactNode}) {
   const [remoteGraph,setGraph] = useState<Graph|null>(null);
   const graph=replayGraph??remoteGraph;
   const replaying=!!replayGraph;
@@ -254,7 +254,7 @@ export function LiveSensorTraces({run,busy,onAction,onUse,menu,replayGraph,playb
               })}
             </div>
           </aside>
-          <AutoPairProgress run={run} sensors={series.length} sampled={reporting.length} busy={busy} onAction={replaying?replayDecision:onAction} onPot={showPot} onUse={onUse} />
+          <AutoPairProgress run={run} busy={busy} onAction={replaying?undefined:onAction} onPot={showPot} onUse={onUse} />
           <section className="chart-panel-main" aria-label={view==="watering" ? "Watering activity" : "Sensor chart"}>
             {view==="watering" ? <>
               {bounds && <div className="chart-bottom-controls watering-time-controls"><TimeRangeControl bounds={bounds} value={window} onChange={setWindow} initialHours={6}/></div>}

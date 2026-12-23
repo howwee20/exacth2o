@@ -250,7 +250,7 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   expect(controllerWrites).toEqual([]);
 });
 
-for(const result of ['matched','held','reloaded'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
+for(const result of ['matched','held','reloaded','flagged','valve fault'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
   await open(page,'/portal?view=new-experiment');
   const events:string[]=[];
   let run:Record<string,unknown>|null=null,saved=false,allowResult=result!=='reloaded';
@@ -264,6 +264,14 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
     if(b.action==='start'){
       events.push('start');expect(b).toMatchObject({projectId:project,deviceId:device,setup:{name,retest:true,pots:[{pot}],existing:[]}});
       run={id:'native-run',intent:{draft:b.intent.draft,phase:'pairing'},projectId:project,deviceId:device,owner:true,system:'Test lab',sequence:true,workerVersion:2,status:'running',phase:'baseline',pot,finished:0,message:'Baseline 1/2 · 11/41',setup:b.setup,matches:[],missing:[]};
+    }else if(b.action==='status'&&run?.status==='running'&&allowResult&&['flagged','valve fault'].includes(result)){
+      const valve=result==='valve fault';
+      run={...run,continueOnMiss:true,phase:'review',status:'review',pot:undefined,finished:1,missing:[pot],retryRevision:98,
+        evidence:{[pot]:{reason:valve?'Valve close not confirmed':'No VWC rise',rises:[]}},
+        unconfirmed:valve?[{pot,at:Date.now(),why:'Output timing'}]:[]};
+    }else if(b.action==='retry'){
+      expect(b.retryRevision).toBe(98);expect(b.repulse??[]).toEqual(result==='valve fault'?[pot]:[]);events.push('retry');allowResult=false;
+      run={...run,phase:'baseline',pot,status:'running',message:'Baseline 1/2 · 1/23',missing:[]};
     }else if(b.action==='status'&&run?.status==='running'&&allowResult){
       run={...run,status:'review',phase:'review',finished:1,matches:result==='held'?[]:[match],missing:result==='held'?[pot]:[],message:result==='held'?'No sensor rose.':'Review the results.'};
     }else if(b.action==='apply'){events.push('apply');run={...run,status:'ready',message:'Saved pairings confirmed.'};}
@@ -286,12 +294,23 @@ for(const result of ['matched','held','reloaded'] as const)test('native AutoPair
   await page.getByRole('button',{name:'AutoPair, then create'}).click();
   if(result==='reloaded'){
     await expect(page).toHaveURL(/discovery=native-run/);await page.evaluate(()=>sessionStorage.clear());await page.reload();
-    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('Before watering · Baseline 1/2 · 11/41 sensors checked');
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('Pot 13 · Baseline 1/2');
     await expect(page.locator('.trace-time-mark.is-opening')).toHaveCount(0);allowResult=true;
   }
+  if(result==='flagged'||result==='valve fault'){
+    const panel=page.getByRole('region',{name:'AutoPair progress'});
+    // A flagged pot never stops the screen: it names the pot and the reason, and one button tries it again.
+    await expect(panel).toContainText(result==='valve fault'?'Valve close not confirmed':'No VWC rise');
+    await expect(panel).toContainText('0/1 paired');
+    await expect(panel).not.toContainText(/stopped|blocked|locked/i);
+    await panel.getByRole('button',{name:result==='valve fault'?'Test pot 13 again':'Retry pot 13'}).click();
+    await expect(panel).toContainText('Pot 13 · Baseline 1/2');
+    expect(events).toEqual(['start','retry']);
+    return;
+  }
   if(result==='held'){
-    await expect(page.getByText('Paused at pot 13')).toBeVisible();
-    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('0/1 matched');
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('No sensor rose');
+    await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('0/1 paired');
     expect(events).toEqual(['start']);return;
   }
   await expect(page).toHaveURL(/experiment=pair-from-setup/);
@@ -380,4 +399,29 @@ test('Edit offers AutoPair for free additions without testing existing assignmen
   await page.getByRole('button',{name:'AutoPair new pots'}).click();
   await expect.poll(()=>requested).toEqual([[14]]);
   expect(controllerWrites).toEqual([]);
+});
+
+// A controller left stopped takes no readings and waters nothing. Every page says so, and an admin can start it.
+for (const role of ['admin', 'researcher'] as const) test(`a controller left stopped is shown to a ${role}`, async ({ page }) => {
+  await open(page, '/portal');
+  const at = (offset: number) => new Date(Date.now() + offset).toISOString();
+  await page.route('**/rest/v1/device_runtime_state*', route => route.fulfill({ json: { project_id: project, device_id: device, controller_state: 'STOPPED', pi_online: true,
+    controller_state_updated_at: at(-59 * 3600_000), state_observed_at: at(-10_000), state_fresh_until: at(300_000) } }));
+  await page.route('**/rest/v1/portal_access*', route => route.fulfill({ json: [{ project_id: project, role, access_scope: 'project', email: user.email, created_at: at(0), user_id: user.id }] }));
+  const sent: { command_type?: string; payload?: Record<string, unknown> }[] = [];
+  await page.route('**/functions/v1/create-control-command', async route => { sent.push(route.request().postDataJSON()); await route.fulfill({ status: 409, json: { error: 'This test sends nothing' } }); });
+  await page.reload();
+  const notice = page.locator('.px-stopped');
+  await expect(notice).toContainText('Rhee Lab controller stopped');
+  await expect(notice).toContainText('no readings, no automatic watering');
+  await page.screenshot({ path: test.info().outputPath(`stopped-${role}.png`) });
+  if (role === 'researcher') { await expect(notice.getByRole('button')).toHaveCount(0); return; }
+  await notice.getByRole('button', { name: 'Start' }).click();
+  await expect(notice).toContainText('can resume automatic watering');
+  await notice.getByRole('button', { name: 'Keep stopped' }).click();
+  expect(sent).toEqual([]);
+  await notice.getByRole('button', { name: 'Start' }).click();
+  await notice.getByRole('button', { name: 'Confirm start' }).click();
+  await expect.poll(() => sent.length).toBeGreaterThan(0);
+  expect(sent.at(-1)).toMatchObject({ command_type: 'update_system_state', payload: { state: 'running' } });
 });

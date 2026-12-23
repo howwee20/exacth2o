@@ -1,78 +1,101 @@
-import { useState, type CSSProperties } from "react";
+import { type CSSProperties } from "react";
 import { fixed } from "./countText";
 import { autoPairColor } from "./autoPairColors";
-import { stateLabel, type DiscoveryRun } from "./RheeDiscovery";
+import { type DiscoveryRun } from "./RheeDiscovery";
 
-type PotState = "matched" | "testing" | "held" | "waiting";
-const stateText: Record<PotState, string> = { matched: "matched", testing: "testing now", held: "needs review", waiting: "not tested" };
+type PotState = "matched" | "testing" | "flagged" | "waiting";
+const stateText: Record<PotState, string> = { matched: "paired", testing: "testing now", flagged: "flagged", waiting: "not tested" };
 
 function potState(run: DiscoveryRun, pot: number): PotState {
   if (run.matches.some(m => m.pot === pot)) return "matched";
-  if (run.status === "running" && run.phase !== "monitor" && run.pot === pot) return "testing";
-  return run.evidence?.[pot] || run.unconfirmed?.some(u => u.pot === pot) ? "held" : "waiting";
+  // In a replay a reason is final: the frame after a pot's last scan shows it flagged, not under test.
+  if (run.status === "running" && run.phase !== "monitor" && run.pot === pot && !(run.replay && run.evidence?.[pot])) return "testing";
+  return run.evidence?.[pot] || run.unconfirmed?.some(u => u.pot === pot) ? "flagged" : "waiting";
 }
 
-/** One line of status, one chip per pot, and the next decision when the run pauses. */
-export function AutoPairProgress({ run, sensors, sampled, busy, onAction, onPot, onUse }: {
-  run: DiscoveryRun; sensors: number; sampled?: number; busy: boolean;
+/** Which of the four steps the pot under test is on. */
+function stepOf(run: DiscoveryRun) {
+  if (run.phase === "baseline") return 0;
+  if (run.phase === "pulse" || run.phase === "receipt") return 1;
+  if (run.phase === "soak" || (run.recheckAt != null && run.recheckAt > Date.now())) return 2;
+  return 3;
+}
+
+/** The pot being tested, the four steps, one chip per pot, and at the end the pots that paired and the ones that did not. */
+export function AutoPairProgress({ run, busy, onAction, onPot, onUse }: {
+  run: DiscoveryRun; busy: boolean;
   onAction?: (action: string, extra?: Record<string, unknown>) => void; onPot: (pot: number) => void; onUse?: () => void;
 }) {
-  const [confirm, setConfirm] = useState<string | null>(null);
   const pots = run.setup.pots, total = pots.length;
   if (!total) return null;
   const seconds = run.pulse?.seconds ?? 7;
   const active = run.status === "running" && run.phase !== "monitor";
-  const paused = run.status === "review" && run.sequence && run.missing.length > 0;
-  const heldPots = new Set(run.unconfirmed?.map(u => u.pot));
-  const tried = pots.map(p => p.pot).filter(pot => run.missing.includes(pot));
-  // The pot the run stopped on: the one last judged, or the first still missing.
-  const stopped = paused ? (tried.find(pot => pot === run.pot) ?? tried[0]) : undefined;
-  const rest = tried.filter(pot => pot !== stopped && !heldPots.has(pot) && !run.evidence?.[pot]);
-  const uncertain = stopped !== undefined && heldPots.has(stopped);
-  // Sensors that stopped giving readings hold every verdict. A matched sensor can never be left out.
-  const lost = paused ? (run.coverage?.short ?? []).filter(key => !run.matches.some(m => m.sensorKey === key) && !run.leftOut?.includes(key)) : [];
-  const lostName = lost.length === 1 ? lost[0] : `${lost.length} sensors`;
-  const complete = run.status === "review" && run.matches.length === total && !run.missing.length;
-  // A save that was refused says why, next to the button.
-  const blocked = complete && !!run.message && !/Review the results/.test(run.message);
-  const choose = (key: string, act: () => void) => { if (confirm === key) { setConfirm(null); act(); } else setConfirm(key); };
-  const count = `${run.matches.length}/${total} matched`;
-  const sweep = run.message?.match(/^(Baseline|Confirmation) ([12])\/2 · (\d+)\/(\d+)$/);
-  const stage = sweep && ((run.phase==="baseline" && sweep[1]==="Baseline") || (run.phase==="observe" && sweep[1]==="Confirmation"))
-    ? `${run.phase==="baseline" ? "Before watering" : "Checking rise"} · ${sweep[1]} ${sweep[2]}/2 · ${sweep[3]}/${sweep[4]} sensors checked`
-    : stateLabel(run);
-  const status = active ? `Pot ${run.pot} · ${stage}` : paused ? `Paused at pot ${stopped}` : stateLabel(run);
+  const paired = run.matches.length;
+  const valveDoubt = (run.unconfirmed ?? []).map(u => u.pot);
+  const ended = run.status === "review";
+  const open = pots.map(p => p.pot).filter(pot => !run.matches.some(m => m.pot === pot));
+  // An older run that paused on a pot kept its reason in the run's message.
+  const paused = ended && !run.continueOnMiss && run.message && !/^Autopair stopped/.test(run.message) ? run.pot ?? open.find(pot => run.missing.includes(pot)) : undefined;
+  // Pots that were tried and have no sensor, in pot order. The rest of the unpaired pots were never tested.
+  const flagged = open.filter(pot => valveDoubt.includes(pot) || !!run.evidence?.[pot] || pot === paused);
+  const untested = ended ? open.filter(pot => !flagged.includes(pot)) : [];
+  const doubted = open.filter(pot => valveDoubt.includes(pot));
+  const pending = new Set(run.pendingPots);
+  // Count only outlets that the worker will pulse. A later response may be
+  // verified by retrying its source without watering the later pot again.
+  const others = open.filter(pot => !valveDoubt.includes(pot) && !pending.has(pot) &&
+    (!run.continueOnMiss || run.missing.includes(pot)));
+  // A close left unconfirmed in this run: nothing else is pulsed until that pot is tested again.
+  const blocking = (run.unconfirmed ?? []).some(u => !u.carried && open.includes(u.pot));
+  const complete = ended && paired === total;
+  const step = stepOf(run), pass = run.message?.match(/^(?:Baseline|Confirmation) ([12])\/2/)?.[1];
+  const steps = ["Baseline", `Water ${seconds} s`, "Wait 60 s", "Scan"];
+  const now = active
+    ? "Pot " + run.pot + " · " + (run.waitUntil && run.waitUntil > Date.now() ? "Baseline at " + new Date(run.waitUntil).toLocaleTimeString() : run.settling ? "Rechecking" : run.scan?.holdUntil && run.scan.holdUntil > Date.now() ? "Reader retrying" :
+      step === 2 && run.recheckAt ? "Scan at " + new Date(run.recheckAt).toLocaleTimeString() : steps[step] + (pass && step !== 1 ? " " + pass + "/2" : ""))
+    : run.status === "applying" ? "Saving" : run.status === "ready" ? "Paired" : ended ? (complete ? "Paired" : "Done") : "AutoPair";
+  const reason = (pot: number) => pending.has(pot) ? "Waiting for an earlier pot to be verified" : run.evidence?.[pot]?.reason ?? (valveDoubt.includes(pot) ? "Valve close not confirmed" : pot === paused ? run.message!.replace(/\.$/, "") : "No match");
+  const tested = paired + flagged.length;
   return <section className="ap-progress" aria-label="AutoPair progress">
     <div className="ap-line">
-      <p role="status"><b>{status}</b><span>{count}</span><span>{sensors} sensors{sampled!=null && sampled<sensors ? ` · ${sampled} with readings` : ""}</span>{run.leftOut?.length ? <span title={run.leftOut.join(", ")}>{run.leftOut.length} left out</span> : null}<span>{seconds} s per pot</span></p>
+      <p role="status"><b>{now}</b><span>{paired}/{total} paired</span>{flagged.length > 0 && <span>{flagged.length} flagged</span>}{!!run.flagged?.length && <span>{run.flagged.length} left out</span>}</p>
       {active && onAction && (run.owner || run.canClose) &&
         <button type="button" className="px-button is-small" disabled={busy} aria-label="Stop Autopair" onClick={() => onAction("stop")}>Stop</button>}
     </div>
+    <div className="ap-bar" role="progressbar" aria-label="Pots tested" aria-valuemin={0} aria-valuemax={total} aria-valuenow={tested}>
+      <i style={{ width: `${(100 * paired) / total}%` }} /><i data-state="flagged" style={{ width: `${(100 * flagged.length) / total}%` }} />
+    </div>
+    {active && <ol className="ap-steps" aria-label={`Pot ${run.pot}`}>{steps.map((label, n) =>
+      <li key={label} data-state={n < step ? "done" : n === step ? "now" : "next"} aria-current={n === step ? "step" : undefined}>{label}</li>)}</ol>}
     <ol className="ap-pots">{pots.map(({ pot }) => {
       const state = potState(run, pot), match = run.matches.find(m => m.pot === pot);
       const detail = match ? match.sensorKey.slice(match.sensorKey.lastIndexOf(":") + 1) : "";
       return <li key={pot}><button type="button" data-state={state} style={{ "--pot": autoPairColor(pots, pot) } as CSSProperties}
-        aria-label={`Pot ${pot}, ${stateText[state]}${match ? ` to ${match.sensorKey}` : ""}`}
-        title={match ? `${match.sensorKey} · +${fixed(match.delta, 2)} VWC points` : run.evidence?.[pot]?.reason ?? stateText[state]}
+        aria-label={`Pot ${pot}, ${stateText[state]}${match ? ` to ${match.sensorKey}` : state === "flagged" ? `, ${reason(pot)}` : ""}`}
+        title={match ? `${match.sensorKey} · +${fixed(match.delta, 2)} VWC points` : state === "flagged" ? reason(pot) : stateText[state]}
         onClick={() => onPot(pot)}><i aria-hidden="true" /><b>{pot}</b>{detail && <span>{detail}</span>}</button></li>;
     })}</ol>
-    {onAction && run.owner && complete && <div className={blocked ? "ap-paused" : "ap-done"} role={blocked ? "alert" : undefined}><p>{blocked ? run.message : "Saving pauses the controller briefly."}</p>
-      <button type="button" className="px-button is-small is-primary" disabled={busy} onClick={() => onAction("apply")}>Save matches and apply curve</button></div>}
-    {onUse && run.owner && run.status === "ready" && <div className="ap-done">
-      <button type="button" className="px-button is-small is-primary" disabled={busy} onClick={onUse}>Continue to create experiment</button></div>}
-    {paused && stopped !== undefined && <div className="ap-paused" role="alert">
-      <p>{run.evidence?.[stopped]?.reason ?? run.message}</p>
+    {ended && open.length > 0 && <div className="ap-flagged">
+      <ul aria-label="Flagged pots">{flagged.map(pot => <li key={pot}><b>Pot {pot}</b><span>{reason(pot)}</span></li>)}
+        {untested.length > 0 && <li><b>{untested.length === 1 ? "Pot " + untested[0] : untested.length + " pots"}</b><span>Not tested</span></li>}</ul>
+      {pending.size > 0 && <p>{pending.size === 1 ? "One reading is" : pending.size + " readings are"} on hold. Retry checks the earlier pots first.</p>}
       {onAction && run.owner && <div>
-        {lost.length > 0 && <button type="button" className="px-button is-small" disabled={busy} title={lost.join(", ")}
-          onClick={() => { setConfirm(null); onAction("leave_out", { keys: lost }); }}>Continue without {lostName}</button>}
-        <button type="button" className={`px-button is-small${uncertain ? "" : " is-primary"}`} disabled={busy}
-          onClick={() => choose("again", () => onAction("retry", { skip: tried.filter(pot => pot !== stopped && !rest.includes(pot)), ...(uncertain ? { repulse: [stopped] } : {}) }))}>
-          {confirm === "again" ? `Confirm ${seconds} s on pot ${stopped}` : run.evidence?.[stopped] || uncertain ? `Water pot ${stopped} again` : `Continue at pot ${stopped}`}</button>
-        {rest.length > 0 && <button type="button" className="px-button is-small" disabled={busy}
-          onClick={() => choose("skip", () => onAction("retry", { skip: tried.filter(pot => !rest.includes(pot)) }))}>
-          {confirm === "skip" ? `Confirm ${seconds} s on pot ${rest[0]}` : `Skip to pot ${rest[0]}`}</button>}
-        {confirm && <button type="button" className="px-button is-small" onClick={() => setConfirm(null)}>Cancel</button>}
+        {/* A valve whose close was not confirmed is tested again only by name, and before anything else. */}
+        {blocking && others.length > 0 && <p>After a confirmed close, AutoPair will resume the remaining {others.length === 1 ? "pot" : others.length + " pots"}.</p>}
+        {doubted.map(pot => <button key={pot} type="button" className="px-button is-small" disabled={busy}
+          onClick={() => onAction("retry", { repulse: [pot] })}>Test pot {pot} again</button>)}
+        {!blocking && others.length > 0 && <button type="button" className="px-button is-small" disabled={busy}
+          onClick={() => onAction("retry")}>{untested.length ? "Resume" : "Retry"} {others.length === 1 ? "pot " + others[0] : others.length + " pots"}</button>}
+        {paired > 0 && run.continueOnMiss && <button type="button" className="px-button is-small is-primary" disabled={busy}
+          onClick={() => onAction("apply", { matched: true })}>Continue with {paired} {paired === 1 ? "pot" : "pots"}</button>}
       </div>}
     </div>}
+    {!!run.flagged?.length && !ended && run.status !== "running" && <ul className="ap-flagged-list" aria-label="Pots left out">
+      {run.flagged.map(f => <li key={f.pot}><b>Pot {f.pot}</b><span>{f.reason}</span></li>)}</ul>}
+    {onAction && run.owner && complete && <div className="ap-done">
+      {!!run.message && !/Review the results|pots matched/.test(run.message) && <p role="alert">{run.message}</p>}
+      <button type="button" className="px-button is-small is-primary" disabled={busy} onClick={() => onAction("apply")}>Continue with {paired} {paired === 1 ? "pot" : "pots"}</button></div>}
+    {onUse && run.owner && run.status === "ready" && <div className="ap-done">
+      <button type="button" className="px-button is-small is-primary" disabled={busy} onClick={onUse}>Create experiment</button></div>}
   </section>;
 }

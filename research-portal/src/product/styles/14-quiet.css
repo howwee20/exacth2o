@@ -253,3 +253,6 @@
 .px-admin-actions :is(a, button) { margin-left: 14px; padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 13px var(--px-sans); text-decoration: none; cursor: pointer; }
 .px-admin-actions :is(a, button):hover { color: var(--px-text); }
 .px-admin-actions button:disabled { opacity: .5; cursor: default; }
+
+/* A controller left stopped: one line across the page, above everything else. */
+.px-shell > .px-stopped { flex-wrap: wrap; gap: 8px; width: min(100% - 32px, 960px); margin: 12px auto 0; align-items: center; justify-content: space-between; }

@@ -48,5 +48,8 @@ export function autopairReadiness(input = {}) {
     reasons.push(`${name} could not check its valves${lock.reason ? `: ${lock.reason}` : ''}.`);
   }
   for (const board of list(status.relay_boards_missing)) reasons.push(`Relay board ${board} is not answering.`);
-  return { ready: reasons.length === 0, reasons, darkAdapters: list(status.sensor_boards_dark), connected };
+  // An adapter is reported silent when none of its sensors has a recent reading. A controller that
+  // is not running takes no readings at all, so then the report says nothing about any adapter.
+  const running = String(runtime?.controller_state ?? '').toLowerCase() === 'running';
+  return { ready: reasons.length === 0, reasons, darkAdapters: running ? list(status.sensor_boards_dark) : [], connected };
 }

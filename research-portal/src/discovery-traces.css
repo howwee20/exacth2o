@@ -79,7 +79,17 @@
 .ap-pots [data-state=matched] { color:var(--px-ink) }.ap-pots [data-state=matched] i { border-color:var(--pot); background:var(--pot) }
 .ap-pots [data-state=testing] { color:var(--px-ink); border-color:#2d82c9; box-shadow:0 0 0 1px #2d82c9 }
 .ap-pots [data-state=testing] i { border-color:#2d82c9; animation:ap-pulse 1.4s ease-in-out infinite }
-.ap-pots [data-state=held] { color:#7a4a0c; border-color:#e3c78f; background:#fdf7ea }.ap-pots [data-state=held] i { border-color:#b97a17; background:#b97a17 }
+.ap-pots [data-state=flagged] { color:var(--px-ink) }.ap-pots [data-state=flagged] i { border-color:#b97a17 }
+.ap-bar { display:flex; height:4px; overflow:hidden; border-radius:2px; background:var(--px-rule) }
+.ap-bar i { background:var(--px-green, #1f7a4d); transition:width .4s ease }.ap-bar i[data-state=flagged] { background:#b97a17 }
+.ap-steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:0; padding:0; list-style:none; font-size:.8rem; font-variant-numeric:tabular-nums }
+.ap-steps li { padding:7px 0 0; border-top:2px solid var(--px-rule); color:var(--px-muted) }
+.ap-steps [data-state=done] { border-color:var(--px-ink); color:var(--px-ink) }
+.ap-steps [data-state=now] { border-color:#2d82c9; color:var(--px-ink); font-weight:600 }
+.ap-flagged { display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:10px 18px; padding-top:4px; font-size:.86rem }
+.ap-flagged ul, .ap-flagged-list { display:grid; gap:3px; margin:0; padding:0; list-style:none; font-size:.86rem }
+.ap-flagged li, .ap-flagged-list li { display:flex; gap:10px }.ap-flagged li b, .ap-flagged-list li b { min-width:58px; font-weight:600; color:var(--px-ink) }
+.ap-flagged li span, .ap-flagged-list li span { color:#7a4a0c }.ap-flagged > div { display:flex; flex-wrap:wrap; gap:8px }
 @keyframes ap-pulse { 50% { box-shadow:0 0 0 5px #2d82c933 } }
 @media (prefers-reduced-motion:reduce) { .ap-pots [data-state=testing] i { animation:none } }
 .ap-paused { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 14px; padding:9px 12px; border:1px solid #e3c78f; border-radius:10px; background:#fdf7ea; color:#5d3a0c; font-size:.86rem }

@@ -21,7 +21,7 @@ test('sensing-only disable and stop remain possible',()=>{
 test('ordinary Pan watering remains available',()=>run('update_pairing',{pairing_name:'Pan',target_vwc:30},[p('Pan','32:17')]));
 test('corrected automatic route requires sensor binding; manual known route remains usable',()=>{
  const pairings=[p('corrected','32:35')];
- assert.throws(()=>run('update_pairing',{pairing_name:'corrected',target_vwc:30},pairings),/Confirm/);
+ assert.throws(()=>run('update_pairing',{pairing_name:'corrected',target_vwc:30},pairings),/Pot 84 · sensor not confirmed on its valve\. AutoPair this pot first\.$/);
  run('update_pairing',{pairing_name:'corrected',target_vwc:30},pairings,{bindings:[{sensor_key:'board:A',valve_key:'0x20:35',physical_status:'researcher_confirmed'}]});
  run('manual_water',{pairing_names:['corrected']},pairings);
 });

@@ -74,6 +74,7 @@ import { controllerPresence } from "./settingsPresentation";
 import { supabase } from "./supabase";
 import { type PairingRow,type ValveEvent } from "./types";
 import { useControllerCommands } from "./useControllerCommands";
+import { ControllerStoppedNotice, controllerStoppedSince } from "./product/ControllerStoppedNotice";
 import { useControllerStatus } from "./useControllerStatus";
 import { clearExperimentArchives,useExperimentReadings } from "./useExperimentReadings";
 import { usePortalAccess } from "./usePortalAccess";
@@ -550,7 +551,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
   runPortalRefreshRef.current = runPortalRefresh;
   const { setCsvDownload, setCsvError, prepareCsvDownload, downloadPairingsCsv } = usePortalCsv({ route, experimentReadings, data, pairingByName, selectedExperiment, sortedPairings });
-  const { controlBusy, setControlBusy, controlNotice, setControlNotice, trackedCommand, setTrackedCommand, controlError, setControlError, queueSettingsPlan } = useControllerCommands({ canUseExperimentSettings, activeProjectId, activeDeviceId, isAdmin, prepareCsvDownload, downloadPairingsCsv, configState, runtimeState, sessionReady, loadExperimentCatalog });
+  const { controlBusy, setControlBusy, controlNotice, setControlNotice, trackedCommand, setTrackedCommand, controlError, setControlError, queueSettingsPlan, queueControlCommand } = useControllerCommands({ canUseExperimentSettings, activeProjectId, activeDeviceId, isAdmin, prepareCsvDownload, downloadPairingsCsv, configState, runtimeState, sessionReady, loadExperimentCatalog });
   // Walker's own experiment page reads the controller's record from here, the same one every other machine's page uses.
   const walkerControllerPairings = useMemo(() => visibleExperimentPairings(data.pairings), [data.pairings]);
   const walkerController = useMemo(() => activeProjectId === walkerProjectId ? {
@@ -1145,10 +1146,15 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     />
   );
 
+  const stoppedSince = runtimeState && runtimeState.project_id === activeProjectId && runtimeState.device_id === activeDeviceId
+    ? controllerStoppedSince(runtimeState, clockNowMs) : null;
   const productShell = (content: ReactNode) => (
     <main className="px-shell">
       {productHeader}
       <AutocalRunBanner onOpen={openAutocalibrate} />
+      {stoppedSince != null && !trackedCommand ? <ControllerStoppedNotice key={activeDeviceId + "/" + stoppedSince} machine={portalSystemName(activeProjectId, portalAccess?.projectName)} since={stoppedSince}
+        busy={controlBusy} error={controlError}
+        onStart={isAdmin && canUseExperimentSettings ? () => void queueControlCommand("update_system_state", { state: "running", reason: "Started from the portal after the controller was left stopped" }, { confirm: true }) : undefined} /> : null}
       {content}
       {!newExperimentPage ? experimentBuilder : null}
       {archivingExperiment && canCreateExperiment ? <FeatureBoundary name="Archive experiment"><ArchiveExperimentDialog

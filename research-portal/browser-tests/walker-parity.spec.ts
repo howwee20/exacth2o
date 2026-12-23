@@ -445,10 +445,10 @@ test("private six-pot replay preserves the experiment chart and one marker per w
       await expect(screen.getByRole("group",{name:/Change in VWC \(points\) for 45 sensors/})).toBeVisible();
       if(dir)await screen.screenshot({path:dir+"/pot-"+(51+i)+"-"+step+".png",animations:"disabled"});
     }
-    await expect(screen.getByRole("button",{name:new RegExp("Pot "+(51+i)+", matched to")})).toBeVisible();
+    await expect(screen.getByRole("button",{name:new RegExp("Pot "+(51+i)+", paired to")})).toBeVisible();
     if(i<5)await screen.getByRole("button",{name:"Continue simulation"}).click();
   }
-  await expect(screen.getByRole("status").filter({hasText:"6/6 matched"})).toBeVisible();
+  await expect(screen.getByRole("status").filter({hasText:"6/6 paired"})).toBeVisible();
   await screen.getByRole("button",{name:/Pot 51 · .*Simulated watering/}).click();
   await expect(screen.locator(".dt-moment")).toContainText("7.0 s");
   await page.setViewportSize({width:390,height:844});
@@ -493,8 +493,9 @@ test("a Walker researcher cannot open simulation or watering rules",async({page}
  expect(calls.some(p=>p.endsWith("/walker_water_rule_reviews"))).toBe(false);
 });
 
-for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose"],["missing","Missing reading"]] as const){
-  test("simulated hold and operator decisions · "+scenario,async({page})=>{
+// A pot that does not pair is flagged with its reason and the simulation goes on to the next pot, as a real run does.
+for(const [scenario,reason] of [["none","No VWC rise"],["two","Multiple probes rose"],["missing","Missing reading from"]] as const){
+  test("a simulated miss is flagged and the simulation moves on · "+scenario,async({page})=>{
     const fs=await import("node:fs/promises"),file=process.env.WALKER_AUTOPAIR_FIXTURE;
     test.skip(!file,"Private archive required");
     const rows=JSON.parse(await fs.readFile(file!,"utf8"));
@@ -504,20 +505,24 @@ for(const [scenario,reason] of [["none","No probe rose"],["two","Two probes rose
       return r.fulfill({json:new URL(r.request().url()).searchParams.get("select")==="study_id"?{study_id:studyId}:rows.map((evidence:unknown)=>({evidence}))});
     });
     await page.setViewportSize({width:390,height:844});
-    await page.goto("/portal?view=walker-new-experiment&setup=replay&case="+scenario+"&at=hold");
-    const hold=page.getByRole("alert").filter({hasText:reason});
-    await expect(hold).toBeVisible();
-    if(scenario==="two")await expect(hold).toContainText(/W and X|X and W/);
-    await expect(page.getByRole("button",{name:"Pot 51, needs review"})).toBeVisible();
-    await expect(page.getByRole("button",{name:"Continue simulation"})).toHaveCount(0);
+    await page.goto("/portal?view=walker-new-experiment&setup=replay&case="+scenario+"&at=flagged");
+    const progress=page.getByRole("region",{name:"AutoPair progress"});
+    const chip=progress.getByRole("button",{name:new RegExp("^Pot 51, flagged, "+reason)});
+    await expect(chip).toBeVisible();
+    if(scenario==="two")await expect(chip).toHaveAccessibleName(/W and X|X and W/);
+    await expect(progress.getByText("0/6 paired")).toBeVisible();
+    await expect(progress.getByText("1 flagged")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText(/held|stopped|blocked|locked|needs review/i);
+    await expect(progress.getByRole("button",{name:/Retry|Resume|Continue with|Test pot|Water pot|Skip/})).toHaveCount(0);
     await expect(page.locator(".trace-time-mark.is-opening")).toHaveCount(1);
-    await hold.getByRole("button",{name:"Water pot 51 again"}).click();
-    await expect(hold.getByRole("button",{name:"Confirm 7 s on pot 51"})).toBeVisible();
-    await hold.getByRole("button",{name:"Cancel"}).click();
-    await hold.getByRole("button",{name:"Skip to pot 52"}).click();
-    await hold.getByRole("button",{name:"Confirm 7 s on pot 52"}).click();
+    const dir=process.env.WALKER_AUTOPAIR_FRAMES;
+    if(dir){await fs.mkdir(dir,{recursive:true});await page.screenshot({path:dir+"/flagged-"+scenario+".png",animations:"disabled"});}
+    await page.getByRole("button",{name:"Continue simulation"}).click();
     await expect(page.getByRole("combobox",{name:"Pot",exact:true})).toHaveValue("1");
-    await expect(page.getByRole("button",{name:"Pot 51, needs review"})).toBeVisible();
+    await expect(progress.getByRole("button",{name:/^Pot 51, flagged/})).toBeVisible();
+    await expect(progress.getByRole("button",{name:"Pot 52, testing now"})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     expect(calls.some(path=>/control-command|manual-hold|rhee-discovery|save_walker/.test(path))).toBe(false);
   });
 }

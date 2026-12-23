@@ -69,7 +69,7 @@ const WATCH_YIELD_MS = Number(Deno.env.get("RHEE_WATCH_YIELD_MS") ?? 1500);
 type Trace = {
   pot: number; seconds: number; single?: boolean; command: string;
   before: Record<string, Sample[]>; after: Record<string, Sample[]>;
-  queuedAt: number; openedAt?: number; acknowledgedAt?: number;
+  queuedAt: number; openedAt?: number; closedAt?: number; acknowledgedAt?: number;
   baselinePasses?:number; recheckAt?:number; comparisonPasses?: number;
   // Every identity that was eligible, with the outcome of its last read. Absent on older traces.
   eligible?: string[]; reads?: Record<string, ReadNote>; decisions?: CoverageDecision[];
@@ -81,7 +81,25 @@ type FieldPlan = {
 type Progress = {
   intent?: {draft: Record<string, unknown>; alerts?: {enabled:boolean; bounds:{min:string; max:string}|null}; experimentId?: string; revision?: string; phase:"pairing"|"creating"};
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
-  // One pot at a time: the next valve opens only after this pot has a clear match.
+  // Opt in at creation. Never change the continuation policy of an in-flight run.
+  continueOnMiss?: boolean;
+  // The machine reports each pulse's own ON and OFF times (controller and command program 0.6+).
+  outputTiming?: boolean;
+  // Sensor adapters left out when the run started. The same set holds for the whole run, so a
+  // health flag that flickers cannot change which sensors a pot is judged against.
+  darkAtStart?: string[];
+  selectedValves?: Record<number, string>;
+  // Physical outlet => most recent fault or verified, explicitly requested retest in this run.
+  valveChecks?: Record<string, { at: number; why?: string }>;
+  deferred?: Record<number, { candidate?: Match; seen: string[] }>;
+  // An unanswered pulse can still account for a later unbound probe. Keep its
+  // dependent observations out of matches and out of the install payload.
+  unanswered?: number[];
+  pending?: Record<number, { match: Match; sources: number[]; reason: string }>;
+  settling?: { seen?: string[]; rounds: number; unsteady?: number; earlier: Record<string, Sample[]>; after: number };
+  quietUntil?: number; // no baseline is read before this: an earlier pulse's water may still be arriving
+  loose?: Record<string, number>; // sensors that rose in a pot's window without becoming that pot's match
+  output?: { pot: number; requestedMs: number; confirmedMs: number; reportLagMs: number };
   sequence?: boolean;
   installNext?: boolean; // the controller takes 19 pairings at a time
   outageAt?: number; // start of the outage this run is waiting through
@@ -121,6 +139,7 @@ type Progress = {
   acknowledgedAt?: number;
   intakeAt?: number;
   tries?: number; // attempts on the probe at `cursor`
+  reread?: number; // the pass (1 or 2) whose silent sensors were already asked a second time
   streak?: number; // failed reads in a row, across probes
   holds?: number; // reader outages in a row
   holdUntil?: number;
@@ -128,7 +147,9 @@ type Progress = {
   fill?: string[]; // candidates still short of three readings after pass 3
   readMs?: number;
   issues?: Issue[];
-  unconfirmed?: { pot: number; at: number; why: string }[];
+  // carried: known before this run began. reported: the controller's own fault report, which it clears itself.
+  unconfirmed?: { pot: number; at: number; why: string; carried?: boolean; reported?: boolean }[];
+  flagged?: { pot: number; reason: string }[]; // pots the operator went on without
   repulse?: number[];
 };
 type Issue = {
@@ -190,12 +211,15 @@ function requireData<T>(
   if (r.error) throw r.error.code ? Error(r.error.message) : new Outage("Waiting for the database.");
   return r.data as NonNullable<T>;
 }
-// One pot at a time, next valve only after a match. Every new run works this way.
+// One outlet at a time.
 const oneByOne = (g: Progress) => g.sequence === true && !g.singlePot;
+// The isolation window is a minimum wait, not proof that all the water has arrived.
+const LATE_MS = 10 * 60_000;
+const neverStops = (g: Progress) => g.continueOnMiss === true && g.rule === 2 && oneByOne(g) && !g.series;
 // Time limits follow the real pace: a full pass over 85 sensors takes about 7 minutes.
 const passMs = (g: Progress) => g.candidates.length * (g.readMs ?? 0) * 1.25;
 const baselineAgeMs = (g: Progress) => Math.max(15 * 60_000, 1.5 * passMs(g));
-const observeMs = (g: Progress) => Math.max(30 * 60_000, 5 * passMs(g) + 10 * 60_000);
+const observeMs = (g: Progress) => Math.max(30 * 60_000, (g.settling ? 16 : 5) * passMs(g) + 10 * 60_000);
 // Every query names the machine. One machine's run, readings and commands are never another's.
 const machineFor = (projectId: string, deviceId: string) =>
   loadMachine(db, projectId, deviceId, Deno.env.toObject()) as Promise<Machine>;
@@ -219,7 +243,7 @@ async function saved(m: Machine, id: unknown) {
 }
 function joinedTrace(g:Progress){
   const opening=openingSamples(g.openingWatch,g.openedAt);
-  return Object.fromEntries(g.candidates.map(k=>[k,[...(opening[k]??[]),...(g.after[k]??[])]]));
+  return Object.fromEntries(g.candidates.map(k=>[k,[...(opening[k]??[]),...(g.settling?.earlier[k]??[]),...(g.after[k]??[])]]));
 }
 function twoSweepPreview(g: Progress) {
   const trace=joinedTrace(g);
@@ -239,7 +263,7 @@ function liveTrace(r: Run, m: Machine): Trace | null {
     command: g.command,
     before: g.baseline, after: g.rule===2 && g.openingWatch ? joinedTrace(g) : g.timing && !g.openingWatch?.initialized && g.openingWatch?.command === g.command ? openingSamples(g.openingWatch,g.openedAt) : g.after, queuedAt: g.pulseAt || 0,
     ...(g.rule===2 ? {baselinePasses:2,comparisonPasses:2,recheckAt:g.openingWatch?.due}: g.series ? { comparisonPasses: 2 } : {}),
-    openedAt: g.openedAt, acknowledgedAt: g.acknowledgedAt,
+    openedAt: g.openedAt, closedAt: g.openingWatch?.closedAt, acknowledgedAt: g.acknowledgedAt,
     eligible: g.rule===2 ? g.candidates : g.probes.map((p) => p.key), reads: g.reads, decisions: g.decisions,
   };
 }
@@ -348,6 +372,14 @@ const visible = (
       updatedAt: r.updated_at,
       workerVersion: r.worker_version,
       sequence: r.progress.sequence === true,
+      continueOnMiss: r.progress.continueOnMiss === true,
+      // A held observation is re-evaluated when the source is identified. It
+      // is not itself a request to pulse another outlet.
+      pendingPots: Object.keys(r.progress.pending ?? {}).map(Number),
+      retryRevision: r.progress.continueOnMiss && r.status === "review" ? r.revision : undefined,
+      settling: !!r.progress.settling,
+      waitUntil: r.status === "running" && r.progress.phase === "baseline" ? r.progress.quietUntil : undefined,
+      output: r.progress.output,
       singlePot: r.progress.series ? undefined : r.progress.singlePot,
       continuation: r.field_continuation ? {
         ...r.field_continuation,
@@ -358,6 +390,7 @@ const visible = (
       lastPot: r.progress.lastPot,
       trace: detail ? liveTrace(r, m) : undefined,
       evidence: r.progress.evidence ?? {},
+      flagged: r.progress.flagged ?? [],
       coverage: shownCoverage(r),
       decisions: r.progress.decisions ?? [],
       leftOut: r.progress.leftOut?.map((p) => p.key) ?? [],
@@ -472,7 +505,22 @@ async function sensorInventory(machine: Machine) {
   };
 }
 const RUNTIME_COLUMNS = "controller_state,state_fresh_until,raw_status";
-const EXECUTOR_COLUMNS = "manual_water_enabled,dry_run,local_api_reachable,observed_at";
+const EXECUTOR_COLUMNS = "executor_version,sync_ready,manual_water_enabled,dry_run,local_api_reachable,observed_at";
+function pulseHold(machine: Machine, runtime: Inventory["runtime"], executor: Inventory["executor"]) {
+  if (!executor?.manual_water_enabled || Deno.env.get("RHEE_DISCOVERY_PULSES_ENABLED") !== "1" ||
+      Deno.env.get("CONTROL_COMMAND_INTAKE_ENABLED") !== "1") return "Timed pulses are disabled on " + machine.label + ".";
+  if (executor.sync_ready !== true) return "Controller settings sync is unavailable on " + machine.label + ".";
+  if (!reportsOutputTiming(runtime, executor))
+    return machine.label + " needs verified valve timing from controller 0.6.0 or later before AutoPair can start.";
+  if (machine.pulseSeconds !== autoPairPolicy.pulseSeconds || machine.singlePulseSeconds !== autoPairPolicy.pulseSeconds)
+    return "AutoPair pulse settings have not synchronized.";
+}
+// A successful legacy receipt cannot establish electrical shutoff. Require
+// the current executor and the controller's timing capability on every device.
+function reportsOutputTiming(runtime: Inventory["runtime"], executor: Inventory["executor"]) {
+  const version = /^exacth2o-control-executor\/(\d+)\.(\d+)\.\d+(?:\+.*)?$/.exec(executor?.executor_version ?? "");
+  return runtime?.raw_status?.valve_lock?.pulse_timing === 1 && !!version && (+version[1] > 0 || +version[2] >= 6);
+}
 /** What the portal shows before a run: the same checks the server refuses with. */
 function readerHold(machine: Machine) {
   return machine.quiet ? machine.label + " is not reporting right now." : machine.label + " needs a probe reader before AutoPair can start.";
@@ -485,7 +533,10 @@ async function readinessFor(machine: Machine) {
     db.from("device_control_executor_status").select(EXECUTOR_COLUMNS)
       .eq("project_id", project).eq("device_id", device).maybeSingle(),
   ]);
-  const state = autopairReadiness({ label: machine.label, runtime: requireData(rt), executor: requireData(ex) });
+  const runtime = requireData(rt), executor = requireData(ex);
+  const state = autopairReadiness({ label: machine.label, runtime, executor });
+  const hold = state.ready && pulseHold(machine, runtime!, executor!);
+  if (hold) return {...state, ready: false, reasons: [hold]};
   // A machine can still have a fresh heartbeat after the reported probe reader address expires.
   if (state.ready && !machine.reader) return {...state, ready:false, reasons:[readerHold(machine)]};
   return state;
@@ -502,7 +553,8 @@ async function inventory(machine: Machine) {
       .eq("device_id", device).eq("active", true).limit(1),
   ]);
   if (requireData(cs).length) throw Error("Another Autopair session is open on " + machine.label + ".");
-  const runtime = requireData(rt), dark = runtime.raw_status?.sensor_boards_dark;
+  // A controller that is not running takes no readings, so its report of silent adapters means nothing.
+  const runtime = requireData(rt), dark = String(runtime.controller_state ?? "").toLowerCase() === "running" ? runtime.raw_status?.sensor_boards_dark : null;
   return {...sensors, runtime, executor:requireData(ex),
     darkAdapters: new Set<string>(Array.isArray(dark) ? dark.filter((board: unknown) => typeof board === "string") : [])};
 }
@@ -544,7 +596,7 @@ async function calibrationGraph(r: Run, m: Machine) {
     for (const p of cmd.result.pulses) {
       if (p?.ok !== true || !String(p.pulseId).startsWith(cmd.id+":")) continue;
       const pot = routes.get(normalizedValveKey(String(p.pulseId).slice(cmd.id.length+1)) ?? "");
-      const at = Date.parse(p.startedAt);
+      const at = Date.parse(p.outputTiming?.onAt ?? p.startedAt);
       if (pot && Number.isFinite(at) && at >= since) {
         const closed=Date.parse(p.closedAt);
         events.push({id:p.pulseId,pot,at,...(Number.isFinite(closed) && closed>=at?{end:closed}:{}),source:"Valve pulse"});
@@ -794,20 +846,45 @@ async function checkpoint(r: Run) {
 }
 function resetScans(g: Progress) {
   delete g.localSweep;
+  delete g.reread;
   g.pass = 0;
   g.cursor = 0;
   g.tries = 0;
   delete g.fill;
 }
+// Before any water for this pot: a sensor that does not answer is left out and the baseline starts
+// again. It can no longer be matched, so its own pot ends flagged, and no other pot waits for it.
+// When no sensor answers at all the reader is out of reach, which is an outage, not a sensor.
+function leaveOutSilent(r: Run, i: Inventory, silent: string[], keys: string[]) {
+  const g = r.progress;
+  if (!neverStops(g) || g.phase !== "baseline" || !silent.length) return false;
+  if (silent.length >= keys.length) throw new Outage("No sensor answered on " + i.machine.label + ".");
+  g.leftOut = [...(g.leftOut ?? []), ...silent.map((key) => ({ key, by: "auto", at: Date.now() }))];
+  g.probes = g.probes.filter((p) => !silent.includes(p.key));
+  g.baseline = {};
+  resetScans(g);
+  g.message = "Left out " + silent.join(", ") + " · not answering. Reading the baseline again.";
+  return true;
+}
 // A point reader collects the same full passes as the Pi batch endpoint. Keep the
 // cursor between worker leases. Never turn a stale sample, missing key or read error into a zero.
 async function readPointPass(r:Run,i:Inventory,keys:string[],points:Record<string,Sample[]>,base:boolean) {
-  const g=r.progress, start=Date.now(), due=g.openingWatch?.due;
+  const g=r.progress, start=Date.now(), due=g.settling?.after ?? g.openingWatch?.due;
   if(!base && (due===undefined || start<due))throw Error("Confirmation sweep started before the one-minute recheck.");
   let saved=start;
   while(g.cursor<keys.length && Date.now()-start<READ_BUDGET_MS){
     const key=keys[g.cursor],probe=g.probes.find(p=>p.key===key)!;
+    // On the second time round only the sensors that did not answer are asked again.
+    if(points[key]?.length===g.pass+1){g.cursor++;continue;}
     const asked=Date.now(),value=await rawProbe(probe,i.machine),now=Date.now();
+    if ("fault" in value && !value.fatal && ["busy","timeout","unreachable"].includes(value.state) && (g.tries ?? 0) < 2) {
+      // Repeat only the failed acquisition, never the valve command.
+      g.tries = (g.tries ?? 0) + 1;
+      g.holdUntil = now + g.tries * 5000;
+      g.message = "Waiting for sensor " + key + ".";
+      return false;
+    }
+    g.tries = 0;
     const raw="raw" in value?value.raw:NaN,c="capturedAt" in value?value.capturedAt:undefined,v=vwc(g,raw);
     if(!Number.isFinite(raw)||raw<=0||!Number.isFinite(v)||c===undefined||!Number.isFinite(c)||
        c<asked-1000||c>now+1000||c<=(points[key]?.at(-1)?.c??0)||(!base&&c<due!)){
@@ -824,6 +901,10 @@ async function readPointPass(r:Run,i:Inventory,keys:string[],points:Record<strin
   if(g.cursor<keys.length)return false;
   const missing=keys.filter(key=>points[key]?.length!==g.pass+1);
   if(missing.length){
+    // One reading that fails says little. Ask the silent sensors once more, with no more water,
+    // before a sensor is left out or a pot is flagged.
+    if(neverStops(g)&&g.reread!==g.pass+1&&missing.length<keys.length){g.reread=g.pass+1;g.cursor=0;return false;}
+    if(leaveOutSilent(r,i,missing,keys))return false;
     if(!base)g.archive=liveTrace(r,i.machine)!;
     throw Error("Missing reading from "+missing.join(", ")+". Held pot "+r.setup.pots[g.potIndex].pot+".");
   }
@@ -838,8 +919,14 @@ async function strictScan(r:Run,i:Inventory) {
   const eligible=runProbes(r.setup,i,g).filter(p=>!assigned.has(p.key));
   const keys=eligible.map(p=>p.key).sort();
   if(!keys.length||keys.length!==g.probes.filter(p=>!assigned.has(p.key)).length||
-     eligible.some(p=>!g.probes.some(old=>old.id===p.id&&old.key===p.key)))throw Error("Eligible probes changed. Review the fleet.");
+     eligible.some(p=>!g.probes.some(old=>old.id===p.id&&old.key===p.key))){
+    // Another experiment took or returned a sensor. Before this pot's water, the pot is simply
+    // judged against the sensors that are free now, from a fresh baseline.
+    if(!keys.length||!neverStops(g)||!base)throw Error("Eligible probes changed. Review the fleet.");
+    g.probes=runProbes(r.setup,i,g);g.baseline={};resetScans(g);
+  }
   g.candidates=keys;
+  if (g.holdUntil && Date.now() < g.holdUntil) return;
   const points=base?g.baseline:g.after;
   if(g.pass<2){
     if(g.readerProtocol===1){
@@ -849,12 +936,19 @@ async function strictScan(r:Run,i:Inventory) {
       const call=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
         headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
         body:JSON.stringify({id,keys,existing}),signal:AbortSignal.timeout(12000)});
+      if ([408, 429, 502, 503, 504].includes(call.status) && (g.tries ?? 0) < 2) {
+        g.tries = (g.tries ?? 0) + 1;
+        g.holdUntil = Date.now() + g.tries * 5000;
+        g.message = "Waiting for the sensor reader.";
+        return;
+      }
       if(!call.ok)throw Error("Local fleet reader unavailable ("+call.status+").");
+      g.tries = 0;
       const job=await call.json();
       if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
       g.localSweep=id;g.cursor=job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
       if(job.end===null)return;
-      const due=g.openingWatch?.due;
+      const due=g.settling?.after ?? g.openingWatch?.due;
       if(!Number.isFinite(job.start)||!Number.isFinite(job.end)||job.end<job.start||job.end>Date.now()+1000||(!base&&(due===undefined||job.start<due)))throw Error("Invalid sweep time.");
       const values=new Map<string,Sample>();
       for(const row of job.rows){
@@ -868,8 +962,9 @@ async function strictScan(r:Run,i:Inventory) {
       delete g.localSweep;
       if(job.missing.length||values.size!==keys.length){
         for(const key of keys)if(!values.has(key))remember(g,key,"silent");
+        if(leaveOutSilent(r,i,keys.filter(key=>!values.has(key)),keys))return;
         if(!base)g.archive=liveTrace(r,i.machine)!;
-        throw Error("Missing reading. Held pot "+pot+".");
+        throw Error("Missing reading from "+keys.filter(key=>!values.has(key)).join(", ")+". Held pot "+pot+".");
       }
     }
     g.cursor=0;g.pass++;
@@ -877,12 +972,132 @@ async function strictScan(r:Run,i:Inventory) {
   }
   if(base){
     if(keys.some(k=>points[k]?.length!==2))throw Error("Incomplete baseline.");
+    if (g.continueOnMiss && !stable(keys, points)) {
+      // No water has moved for this pot, so waiting for the soil to settle costs nothing.
+      if ((g.baselineRetries ?? 0) >= (neverStops(g) ? 20 : 2)) throw Error("VWC is still changing. Check the probes.");
+      g.baselineRetries = (g.baselineRetries ?? 0) + 1;
+      resetScans(g);
+      g.baseline = {};
+      g.holdUntil = Date.now() + 15000;
+      g.message = "Waiting for a stable baseline.";
+      return;
+    }
     g.phase="pulse";g.command=crypto.randomUUID();g.openingWatch={command:g.command,cursor:0,samples:{}};g.message="Baseline ready for pot "+pot;return;
   }
   const judge=twoSweep(keys,g.baseline,g.after,g.openedAt??NaN,g.openingWatch?.due??NaN);
   const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:deltas.every(d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9)})).sort((a,b)=>b.delta-a.delta);
-  const best=rises.find(x=>x.key===judge.winner)??null;
-  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,judge.reason);
+  let best=rises.find(x=>x.key===judge.winner)??null;
+  let reason = judge.reason;
+  if (g.continueOnMiss && oneByOne(g) && !g.series) {
+    if (judge.missing.length) throw Error("Missing or stale confirmation. Check the probes.");
+    const steady = stable(keys, points);
+    const previous = g.settling;
+    // The display trace is capped. The decision must remember every probe
+    // crossing, including one seen only in a discarded middle round.
+    const early = openingSamples(g.openingWatch, g.openedAt);
+    const crossings = new Set(previous?.seen);
+    for (const {key, mean} of judge.comparisons) {
+      const samples = [...(early[key] ?? []), ...(previous?.earlier[key] ?? []), ...points[key]];
+      if (samples.some(s => s.v - mean >= autoPairPolicy.minRiseVwcPoints - 1e-9)) crossings.add(key);
+    }
+    const seen = [...crossings];
+    if (seen.length > 1) best = null;
+    // The sweeps just judged began at `asked`. With no rise yet, this valve stays alone until a
+    // sweep that began after the late window has also shown nothing.
+    const asked = previous?.after ?? g.openingWatch?.due ?? Date.now();
+    const lateUntil = (g.openingWatch?.closedAt ?? g.openedAt ?? asked) + LATE_MS;
+    const waitLate = neverStops(g) && steady && !best && !!previous && asked < lateUntil;
+    if (!steady || (!best && !previous) || waitLate) {
+      const unsteady = (previous?.unsteady ?? 0) + (steady ? 0 : 1);
+      if (unsteady > 6) {
+        g.archive = liveTrace(r, i.machine)!;
+        throw Error("VWC is still changing at pot " + pot + ". Check the probes before continuing.");
+      }
+      // Later evidence must come from this pot's own window, before another outlet can open.
+      // Only the newest sweeps are kept from a long wait; the first two are always kept.
+      const earlier = Object.fromEntries(keys.map(k => {
+        const kept = [...(previous?.earlier[k] ?? []), ...points[k]];
+        return [k, kept.length > 8 ? [...kept.slice(0, 2), ...kept.slice(-6)] : kept];
+      }));
+      const after = waitLate ? Math.max(Date.now(), Math.min(Date.now() + 60000, lateUntil))
+        : Date.now() + (previous ? 15000 : 50000);
+      g.settling = { earlier, seen, after, unsteady, rounds: (previous?.rounds ?? 0) + 1 };
+      g.openingWatch!.nextPass = after;
+      g.after = {};
+      resetScans(g);
+      g.message = "Checking for a delayed VWC rise.";
+      return;
+    }
+    if (previous) {
+      // A unique repeat winner that just needed to settle is already known.
+      // Remove it from the next candidate pool so its continued soak cannot
+      // be mistaken for the next pot. Only genuinely late wins wait for review.
+      const original = twoSweep(keys, g.baseline, Object.fromEntries(
+        keys.map(key => [key, previous.earlier[key].slice(0, 2)])
+      ), g.openedAt!, g.openingWatch!.due!);
+      if (!best || original.winner !== best.key) {
+        reason = seen.length > 1 ? "Multiple probes rose" : best ? "Delayed VWC rise" :
+          seen.length ? "Inconsistent rise" : "No VWC rise";
+        (g.deferred ??= {})[pot] = { seen };
+      }
+    }
+  }
+  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason);
+}
+
+function stable(keys: string[], points: Record<string, Sample[]>) {
+  return keys.every(k => points[k]?.length === 2 && Math.abs(points[k][1].v - points[k][0].v) <= 0.1 + 1e-9);
+}
+
+function unanswered(g: Progress, pot: number) {
+  if (!(g.unanswered ??= []).includes(pot)) g.unanswered.push(pot);
+}
+
+// A later rise alone cannot distinguish a dry outlet from water still
+// arriving at an earlier one. Only an independently identified source
+// (e.g. a successful operator retry) can release that observation.
+function recordMatch(g: Progress, m: Match) {
+  const sources = (g.unanswered ?? []).filter(p => p !== m.pot && !g.matches.some(other => other.pot === p));
+  if (neverStops(g) && !m.installed && sources.length) {
+    const evidence = g.evidence![m.pot];
+    (g.pending ??= {})[m.pot] = { match: m, sources, reason: evidence.reason };
+    evidence.reason = "Inconsistent rise";
+    if (!g.missing.includes(m.pot)) g.missing.push(m.pot);
+    return;
+  }
+  g.matches.push(m);
+}
+
+// Revisit only validated candidates from isolated, fully captured windows.
+// Never use "last sensor left", newer samples, or an extra pulse to fill a gap.
+function reviewDeferred(g: Progress) {
+  const pending = Object.values(g.deferred ?? {});
+  for (const row of pending) {
+    const m = row.candidate;
+    if (!m) continue;
+    const conflict = row.seen.length !== 1 || row.seen[0] !== m.sensorKey ||
+      pending.some(other => other !== row && other.candidate?.sensorKey === m.sensorKey) ||
+      g.matches.some(other => other.sensorKey === m.sensorKey || other.pot === m.pot);
+    if (conflict) {
+      g.evidence![m.pot].reason = "Sensor conflict";
+      continue;
+    }
+    g.matches.push(m);
+    g.missing = g.missing.filter(p => p !== m.pot);
+  }
+  delete g.deferred;
+  if (!g.pending) return;
+  for (const { match, sources, reason } of Object.values(g.pending)) {
+    if (g.matches.some(m => m.sensorKey === match.sensorKey) || g.loose?.[match.sensorKey] !== undefined) {
+      g.evidence![match.pot].reason = "Sensor conflict";
+    } else {
+      if (!sources.every(pot => g.matches.some(m => m.pot === pot))) continue;
+      g.matches.push(match);
+      g.evidence![match.pot].reason = reason;
+      g.missing = g.missing.filter(p => p !== match.pot);
+    }
+    delete g.pending[match.pot];
+  }
 }
 
 async function scan(r: Run, i: Inventory) {
@@ -1140,10 +1355,37 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     const first=[...(openingSamples(g.openingWatch,g.openedAt)[best.key]??[]),...(g.after[best.key]??[])].find(s=>s.c !== undefined && base !== undefined && s.v-base>=.3);
     if (first?.c) g.evidence![pot].firstRiseMs=first.c-g.openedAt;
   }
+  if (neverStops(g)) {
+    const crossings = g.deferred?.[pot]?.seen ?? (best ? [best.key] : []);
+    // A single spike or a contested rise cannot account for this pulse.
+    if (!best) unanswered(g, pot);
+    // A second claim on a withheld response invalidates both. Never
+    // release it just because its original source was retried.
+    for (const { match } of Object.values(g.pending ?? {})) {
+      if (!crossings.includes(match.sensorKey)) continue;
+      delete g.pending![match.pot];
+      g.evidence![match.pot].reason = "Sensor conflict";
+      (g.loose ??= {})[match.sensorKey] = match.pot;
+    }
+  }
   const prior = best
     ? g.matches.find((m) => m.sensorKey === best.key)
     : undefined;
-  if (prior) {
+  // A sensor that already rose for another pot in this run, without becoming its match, cannot be
+  // told apart from that pot's water still arriving.
+  const loose = best && !prior && g.loose?.[best.key] !== undefined && g.loose[best.key] !== pot;
+  if (loose) {
+    g.missing.push(pot);
+    evidence.reason = "Sensor conflict";
+  } else if (prior && neverStops(g)) {
+    // Two valves raised one sensor. Neither claim is kept; both pots are flagged.
+    g.matches = g.matches.filter((m) => m !== prior);
+    g.missing.push(pot);
+    if (!g.missing.includes(prior.pot)) g.missing.push(prior.pot);
+    evidence.reason = "Sensor conflict";
+    (g.evidence ??= {})[prior.pot] = { ...(g.evidence?.[prior.pot] ?? { rises: [] }), reason: "Sensor conflict" };
+    (g.loose ??= {})[best!.key] = pot;
+  } else if (prior) {
     if (g.sequence || g.series) {
       // A reserved probe can expose a plumbing conflict. Keep its first assignment and
       // evidence intact; the current outlet remains unresolved and the sequence pauses.
@@ -1170,7 +1412,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
       g.missing.push(pot);
       evidence.reason = "Saved sensor is " + sensorId(saved) + " but " + best.key + " responded";
     } else {
-      g.matches.push({
+      recordMatch(g, {
         pot,
         name: saved?.name ?? v.name,
         valveKey: v.key,
@@ -1182,6 +1424,23 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   } else g.missing.push(pot);
   g.lastPot = pot;
   g.archive = liveTrace(r, i.machine)!;
+  if (neverStops(g) && !g.pending?.[pot] && !g.matches.some((m) => m.pot === pot)) {
+    for (const rise of rises) if (rise.delta >= autoPairPolicy.minRiseVwcPoints - 1e-9 && g.loose?.[rise.key] === undefined) (g.loose ??= {})[rise.key] = pot;
+  }
+  // A second clear claim on a pending delayed sensor makes both ambiguous.
+  // Keep both claims together so neither wins by being scored first.
+  if (best && g.deferred && Object.values(g.deferred).some(row => row.candidate?.sensorKey === best.key)) {
+    g.deferred[pot] ??= { seen: [best.key] };
+  }
+  if (g.deferred?.[pot]) {
+    const candidate = g.matches.find(m => m.pot === pot);
+    if (candidate) {
+      g.deferred[pot].candidate = candidate;
+      g.matches = g.matches.filter(m => m.pot !== pot);
+      g.missing.push(pot);
+    }
+  }
+  delete g.settling;
   g.baselineRetries = 0;
   if (g.series) {
     g.missing = r.setup.pots.filter(p => !g.matches.some(m => m.pot === p.pot)).map(p => p.pot);
@@ -1203,8 +1462,9 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     g.message = "Pot " + pot + " · " + evidence.reason + ". Single-pot test finished.";
     return;
   }
-  if (g.sequence && !g.matches.some((m) => m.pot === pot)) {
-    // No match means no next valve. Pots not reached yet stay on the list for the retry.
+  const unmatched = !g.matches.some(m => m.pot === pot);
+  if (g.sequence && unmatched && !neverStops(g)) {
+    // Runs started under an older rule keep their hold.
     r.status = "review";
     g.phase = "review";
     g.missing = r.setup.pots.filter((p) => !g.matches.some((m) => m.pot === p.pot)).map((p) => p.pot);
@@ -1223,7 +1483,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   // Recent post-pulse measurements can seed the next pot. Always take one new
   // reading per probe and run the ordinary stability check before opening a valve.
   if(g.rule===2)g.candidates=g.candidates.filter(k=>!g.matches.some(m=>m.sensorKey===k));
-  const reuse = complete && g.candidates.every((key) => {
+  const reuse = complete && !unmatched && g.candidates.every((key) => {
     const samples = g.after[key];
     return oneByOne(g)
       ? samples.length >= 2 && Date.now() - samples[samples.length - 2].t < Math.max(15 * 60000, 3 * passMs(g))
@@ -1237,6 +1497,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   if (reuse) g.pass = 2;
   g.after = {};
   if (g.potIndex >= r.setup.pots.length) {
+    reviewDeferred(g);
     r.status = "review";
     g.phase = "review";
     g.message = g.matches.length + " of " + r.setup.pots.length +
@@ -1528,6 +1789,14 @@ async function pulse(r: Run, i: Inventory) {
         " has an unconfirmed pulse. Choose it explicitly to pulse this outlet again.",
     );
   }
+  if (!reportsOutputTiming(i.runtime, i.executor)) {
+    throw Error(m.label + " cannot verify valve timing. Check the controller before retrying.");
+  }
+  if (g.rule === 2) {
+    if (!g.timing || !g.openingWatch || g.openingWatch.command !== g.command) throw Error("Refresh the timed baseline.");
+    const hold = pulseHold(m, i.runtime, i.executor);
+    if (hold) throw Error(hold);
+  }
   if (g.series && (nextSeriesPot(r) !== pot || g.singlePot !== pot || g.queue?.length !== 0)) {
     throw Error("The outlet is outside the current continuation step.");
   }
@@ -1628,6 +1897,8 @@ async function pulse(r: Run, i: Inventory) {
   g.message = "Waiting for controller confirmation for pot " + pot;
 }
 function unconfirmed(g: Progress, pot: number, why: string) {
+  const key = normalizedValveKey(g.selectedValves?.[pot]);
+  if (key) (g.valveChecks ??= {})[key] = { at: Date.now(), why };
   g.unconfirmed = [
     ...(g.unconfirmed ?? []).filter((u) => u.pot !== pot),
     { pot, at: g.pulseAt || Date.now(), why },
@@ -1664,15 +1935,31 @@ async function receipt(r: Run, m: Machine) {
     );
   }
   const timed = c.result?.pulses?.[0];
-  const opened = Date.parse(timed?.startedAt);
+  const output = timed?.outputTiming;
+  // Saved runs can predate the capability flag. Never downgrade a two-sweep receipt.
+  const strict = g.rule === 2;
+  const opened = Date.parse(strict ? output?.onAt : timed?.startedAt);
+  const closed = Date.parse(timed?.closedAt);
+  const completed = Date.parse(c.completed_at);
   const routeKey = route(m.map, pot).key;
   const recordedRoute = String(timed?.pulseId ?? "").split(":").slice(1).join(":");
   const expectedSeconds = g.singlePot ? m.singlePulseSeconds : m.pulseSeconds;
-  const verifiedTimer = (!g.series && !g.timing) || (timed?.commandId === c.id && c.id &&
+  // Only the controller sees the full driver interval. Network delivery may be later.
+  const duration = expectedSeconds * 1000, tolerance = 500;
+  const verifiedOutput = !strict || (
+    timed?.ok === true && timed.status === "closed" && !timed.interruptedBy && output?.durationMs === duration &&
+    [output.openMs, output.offRequestedMs, output.offConfirmedMs].every(n => Number.isSafeInteger(n) && n >= 0) &&
+    output.openMs <= tolerance && output.offRequestedMs - output.openMs >= duration - tolerance &&
+    output.offConfirmedMs >= output.offRequestedMs && output.offConfirmedMs <= duration + tolerance &&
+    opened >= Date.parse(timed.startedAt) && opened >= g.pulseAt - 1000 &&
+    Math.abs(closed - opened - output.offConfirmedMs) <= tolerance &&
+    closed - opened >= duration - tolerance && closed - opened <= duration + tolerance &&
+    closed <= completed + 1000 && completed <= Date.now() + 1000);
+  const verifiedTimer = verifiedOutput && ((!g.series && !g.timing) || (timed?.commandId === c.id && c.id &&
     String(timed?.pulseId ?? "").startsWith(c.id + ":") && c.result?.failSafe === "controller_timed_pulse" &&
     normalizedValveKey(recordedRoute) === normalizedValveKey(routeKey) &&
     c.result?.durationSeconds === expectedSeconds && Number.isFinite(opened) &&
-    Date.parse(c.completed_at) - opened >= expectedSeconds * 1000 - 500);
+    completed - opened >= duration - 500));
   const clean = verifiedTimer && c.status === "succeeded" && c.result &&
     c.result.dryRun === false && Array.isArray(c.result.pulses) &&
     c.result.pulses.length === 1 && !c.result?.interruptions?.length &&
@@ -1689,7 +1976,7 @@ async function receipt(r: Run, m: Machine) {
     if (!settled && Date.now() - g.pulseAt <= 180000) return;
     // Claimed by the controller without a clean receipt: the valve may have opened.
     const why = c.status === "succeeded"
-      ? !verifiedTimer ? "the timed receipt did not verify the expected outlet, duration and opening" : mayBeOpen ? "the valve did not confirm that it closed, check this pot now" : "the controller reported an interrupted or simulated pulse"
+      ? !verifiedOutput ? "output timing or shutoff was not confirmed. Check this valve now" : !verifiedTimer ? "the timed receipt did not verify the expected outlet, duration and opening" : mayBeOpen ? "the valve did not confirm that it closed, check this pot now" : "the controller reported an interrupted or simulated pulse"
       : settled
       ? "the controller reported " + c.status +
         (c.error ? " · " + c.error : "")
@@ -1701,28 +1988,38 @@ async function receipt(r: Run, m: Machine) {
         "). The valve may have opened. Autopair will not pulse this outlet again on its own.",
     );
   }
-  g.unconfirmed = (g.unconfirmed ?? []).filter((u) => u.pot !== pot);
-  const openedAt = Date.parse(c.result.pulses[0]?.startedAt);
-  if (Number.isFinite(openedAt)) g.openedAt = openedAt;
+  if (Number.isFinite(opened)) g.openedAt = opened;
+  if (strict) g.output = { pot, requestedMs: output.offRequestedMs, confirmedMs: output.offConfirmedMs,
+    reportLagMs: Math.max(0, completed - closed) };
+  else delete g.output;
   g.acknowledgedAt = Date.parse(c.completed_at) || Date.now();
   if (g.timing) {
     const w=g.openingWatch;
     if (!w || w.command!==g.command || !g.openedAt) throw Error("Opening watch does not match this receipt.");
-    // Older executors return the verified completion time after observing closure.
-    const closed = timed.closedAt == null ? g.acknowledgedAt : Date.parse(timed.closedAt);
-    if (!Number.isFinite(closed) || closed < opened + expectedSeconds*1000-500 || closed > g.acknowledgedAt+1000)
+    const off = g.rule === 2 || timed.closedAt != null ? closed : g.acknowledgedAt;
+    if (!Number.isFinite(off) || off < opened + expectedSeconds*1000-500 || off > g.acknowledgedAt+1000)
       throw Error("The closing time on this pulse could not be verified.");
-    w.closedAt=closed; w.due=closed+RECHECK_MS;
+    w.closedAt=off; w.due=off+RECHECK_MS;
   }
+  if (g.repulse?.includes(pot)) {
+    const key = normalizedValveKey(routeKey);
+    if (!key || !Number.isFinite(closed)) throw Error("The closing time on this pulse could not be verified.");
+    (g.valveChecks ??= {})[key] = { at: Date.now() };
+    g.repulse = g.repulse.filter(p => p !== pot);
+  }
+  g.unconfirmed = (g.unconfirmed ?? []).filter((u) => u.pot !== pot);
   g.phase = "observe";
   resetScans(g);
-  g.message = g.timing ? "Valve closed. Watching the probes until the one-minute recheck." : g.singlePot ? "Pulse confirmed. Reading the first sensor responses." : "Pulse confirmed. Waiting for water to reach the probes.";
+  g.message = g.timing ? "Output off. Watching VWC until the one-minute recheck." : g.singlePot ? "Pulse confirmed. Reading the first sensor responses." : "Pulse confirmed. Waiting for water to reach the probes.";
 }
 async function apply(r: Run, i: Inventory) {
   const matches = r.progress.matches;
   if (
-    !matches.length || r.progress.missing.length ||
-    matches.length !== r.setup.pots.length
+    !matches.length || r.progress.missing.length || r.progress.unconfirmed?.length ||
+    matches.length !== r.setup.pots.length || new Set(matches.map(m => m.pot)).size !== matches.length ||
+    new Set(matches.map(m => m.sensorKey)).size !== matches.length ||
+    matches.some(m => !r.setup.pots.some(p => p.pot === m.pot) ||
+      normalizedValveKey(m.valveKey) !== normalizedValveKey(route(i.machine.map, m.pot).key))
   ) {
     throw Error(
       "Every selected pot needs a clear match before creating this experiment.",
@@ -1846,7 +2143,11 @@ async function step(r: Run, action: string) {
   // Switching calibration off for a machine stops its run at the next step.
   if (!m.enabled) throw Error(m.reason ?? "Calibration is not enabled here.");
   const i = await inventory(m);
+  if (g.darkAtStart && r.status === "running") i.darkAdapters = new Set(g.darkAtStart);
   checkController(i);
+  if (g.selectedValves && r.setup.pots.some(({pot}) => g.selectedValves![pot] !== route(m.map, pot).key)) {
+    throw Error("The selected valve map changed. Review the outlets and start a new run.");
+  }
   delete g.outageAt;
   const coeff = checkSelection(
     i,
@@ -1870,6 +2171,15 @@ async function step(r: Run, action: string) {
   }
   if ((g.timing || (g.sequence && !g.singlePot)) && g.phase === "observe" && await otherWatering(r, i)) {
     throw Error("Other watering overlapped this trial. Review the response before advancing.");
+  }
+  if (g.phase === "baseline" && g.quietUntil) {
+    if (Date.now() < g.quietUntil) {
+      g.message = "Baseline for pot " + r.setup.pots[g.potIndex].pot + " at " + clock(g.quietUntil);
+      return;
+    }
+    delete g.quietUntil;
+    resetScans(g);
+    g.baseline = {};
   }
   if (g.phase === "baseline") await scan(r, i);
   else if (g.phase === "pulse") await pulse(r, i);
@@ -1900,6 +2210,112 @@ async function step(r: Run, action: string) {
     await scan(r, i);
   }
 }
+// One pot's failure never stops the run. The pot is flagged with its reason and the next pot
+// starts from a fresh baseline. The controller alone decides whether an output may open, and it
+// refuses while any output is not confirmed closed, so a flagged valve cannot add water to the
+// next pot. With `rest`, every pot not yet tried is flagged with the same reason and the run ends.
+function flagAndMoveOn(r: Run, pot: number, reason: string, rest = false) {
+  const g = r.progress;
+  // A close that was not confirmed in this run: no other valve is asked to open. The run ends here
+  // with the pots that paired, this pot flagged, and the rest not tested.
+  const doubt = !!g.unconfirmed?.some((u) => !u.carried);
+  // Water left this valve and the pot was not judged. Its sensor may still rise.
+  const watered = !doubt && g.phase === "observe";
+  if (watered) unanswered(g, pot);
+  const quietUntil = (g.openingWatch?.closedAt ?? Date.now()) + LATE_MS;
+  const flag = (p: number) => {
+    if (g.matches.some(m => m.pot === p)) return;
+    if (!g.missing.includes(p)) g.missing.push(p);
+    const old = g.evidence?.[p];
+    (g.evidence ??= {})[p] = { ...old, rises: old?.rises ?? [], complete: false,
+      reason: g.unconfirmed?.some(u => u.pot === p) ? "Valve close not confirmed" : reason };
+  };
+  flag(pot);
+  if (doubt) {
+    for (const p of r.setup.pots) if (!g.matches.some((m) => m.pot === p.pot) && !g.missing.includes(p.pot)) g.missing.push(p.pot);
+    if (g.queue) g.queue = [];
+    rest = true;
+  } else if (rest) {
+    const left = g.queue ? g.queue : r.setup.pots.map((_, index) => index).filter(index => index > g.potIndex);
+    for (const index of left) flag(r.setup.pots[index].pot);
+    if (g.queue) g.queue = [];
+  }
+  if (g.deferred) delete g.deferred[pot];
+  g.lastPot = pot;
+  g.command = "";
+  g.pulseAt = 0;
+  delete g.openedAt;
+  delete g.acknowledgedAt;
+  delete g.openingWatch;
+  delete g.settling;
+  delete g.outageAt;
+  g.potIndex = rest ? r.setup.pots.length : g.queue ? (g.queue.shift() ?? r.setup.pots.length) : g.potIndex + 1;
+  resetScans(g);
+  g.baseline = {};
+  g.after = {};
+  g.baselineRetries = 0;
+  g.holdUntil = 0;
+  if (g.potIndex >= r.setup.pots.length) {
+    reviewDeferred(g);
+    r.status = "review";
+    g.phase = "review";
+    g.message = g.matches.length + " of " + r.setup.pots.length + " pots matched.";
+  } else {
+    g.phase = "baseline";
+    if (watered) g.quietUntil = quietUntil;
+    g.message = "Pot " + pot + " flagged. Collecting a fresh baseline for pot " + r.setup.pots[g.potIndex].pot;
+  }
+}
+// Pots whose valve was last left with an unconfirmed close, by this machine's own run records or by
+// the controller's report. A new run does not water them; each is retested only by name.
+async function heldValves(m: Machine, i: Inventory, pots: number[]) {
+  const held = new Map<number, { at: number; why: string; reported?: boolean }>();
+  // Page only the safety fields. A later setup, Continue, or an unrelated
+  // job is not evidence of recovery. Compare event times, not edit times.
+  type History = Pick<Run, "id" | "updated_at"> &
+    Pick<Progress, "valveChecks" | "unconfirmed" | "flagged" | "selectedValves">;
+  const latest = new Map<string, { at: number; why?: string }>();
+  const remember = (key: string, event: { at: number; why?: string }) => {
+    const old = latest.get(key);
+    if (!old || event.at > old.at || (event.at === old.at && event.why)) latest.set(key, event);
+  };
+  const outlets = new Map(pots.map(p => [p, normalizedValveKey(route(m.map, p).key)!]));
+  let cursor = "";
+  for (;;) {
+    const query = table().select("id,updated_at,valveChecks:progress->valveChecks,unconfirmed:progress->unconfirmed,flagged:progress->flagged,selectedValves:progress->selectedValves")
+      .eq("project_id", m.projectId).eq("device_id", m.deviceId).order("id").limit(100);
+    const page = requireData(await (cursor ? query.gt("id", cursor) : query)) as unknown as History[];
+    for (const row of page) {
+      for (const [key, event] of Object.entries(row.valveChecks ?? {})) remember(key, event);
+      // Older jobs only recorded a pot number, sometimes just a flag after Continue.
+      const previous = (pot: number, at: number, why: string) => {
+        const key = normalizedValveKey(row.selectedValves?.[pot]) ?? outlets.get(pot);
+        if (key && !row.valveChecks?.[key]) remember(key, { at, why });
+      };
+      for (const u of row.unconfirmed ?? []) if (!u.reported && !u.carried) previous(u.pot, u.at, u.why);
+      for (const f of row.flagged ?? []) if (f.reason === "Valve close not confirmed")
+        previous(f.pot, Date.parse(row.updated_at), f.reason);
+    }
+    if (page.length < 100) break;
+    cursor = page[page.length - 1].id;
+  }
+  for (const [pot, key] of outlets) {
+    const event = latest.get(key);
+    if (event?.why !== undefined) held.set(pot, { at: event.at, why: event.why });
+  }
+  const faults = i.runtime?.raw_status?.valve_lock?.outlets;
+  if (Array.isArray(faults)) {
+    for (const pot of pots) {
+      const key = normalizedValveKey(route(m.map, pot).key);
+      const reported = faults.some((f: { relayAddress?: unknown; address?: unknown }) =>
+        normalizedValveKey("0x" + Number(f?.relayAddress).toString(16) + ":" + f?.address) === key);
+      if (reported && !held.has(pot)) held.set(pot, { at: Date.now(), why: "The controller reports a fault on this valve", reported: true });
+    }
+  }
+  return held;
+}
+// The first sentence of a refusal, without its full stop: the reason shown beside a flagged pot.
+const flagReason = (e: unknown) => msg(e).split(/(?<=[.!?])\s/)[0].replace(/[.]$/, "").slice(0, 120);
 async function advance(r: Run, action: string, ticket?: string) {
   if (r.lease_until && Date.parse(r.lease_until) > Date.now()) return;
   let claim = table().update({
@@ -1928,7 +2344,7 @@ async function advance(r: Run, action: string, ticket?: string) {
     const g = r.progress;
     const pot = r.setup.pots[g.potIndex]?.pot;
     // Ride out a short outage. Each phase still has its own time limit, so nothing stale is used.
-    const waiting = e instanceof Outage && action === "tick" &&
+    const waiting = e instanceof Outage && action === "tick" && (g.phase !== "receipt" || neverStops(g)) &&
       (r.status === "applying" || (oneByOne(g) && g.phase !== "monitor")) &&
       Date.now() - (g.outageAt ??= Date.now()) < OUTAGE_MS;
     if (action === "tick" && !waiting && g.phase === "receipt" && pot != null &&
@@ -1940,7 +2356,12 @@ async function advance(r: Run, action: string, ticket?: string) {
       : "");
     if (waiting) {
       g.message += " Continues on its own until " + clock(g.outageAt! + OUTAGE_MS) + ".";
+    } else if (action === "tick" && r.status === "running" && neverStops(g) && pot != null) {
+      if (g.phase === "receipt" && !g.unconfirmed?.some((u) => u.pot === pot)) unconfirmed(g, pot, msg(e));
+      // A machine that stayed out of reach cannot be asked about any remaining pot either.
+      flagAndMoveOn(r, pot, flagReason(e), e instanceof Outage && Date.now() - (g.outageAt ?? Date.now()) >= OUTAGE_MS);
     } else if (action === "tick") {
+      reviewDeferred(g);
       delete g.outageAt;
       r.status = "review";
       r.progress.phase = "review";
@@ -2082,10 +2503,17 @@ Deno.serve(async (req) => {
           409,
         );
       }
-      if (r) {
+      // A finished run that was left open never refuses the next one: it is closed and its record kept.
+      // Only a run that is working right now, or one another person finished minutes ago, holds the machine.
+      const done = r && (r.status === "review" || r.status === "ready") &&
+        (r.owner_id === user.id || Date.now() - Date.parse(r.updated_at) > 30 * 60_000);
+      if (r && done) {
+        const closed = await db.rpc("stop_rhee_discovery", { run_id: r.id, keep_setup: false });
+        if (closed.error) throw Error(closed.error.message);
+      } else if (r) {
         return reply({
           run: visible(r, m, user.id, access.role === "admin"),
-          error: "Another discovery is open.",
+          error: "AutoPair in use on " + m.label + ".",
         }, 409);
       }
       const setup: Setup = body.setup;
@@ -2093,8 +2521,11 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       const coefficients = checkSelection(i, setup);
-      if(m.pulseSeconds!==autoPairPolicy.pulseSeconds || m.singlePulseSeconds!==autoPairPolicy.pulseSeconds)
-        throw Error("AutoPair pulse settings have not synchronized.");
+      const hold = pulseHold(m, i.runtime, i.executor);
+      if (hold) throw Error(hold);
+      const selectedValves = Object.fromEntries(setup.pots.map(({pot}) => [pot, route(m.map, pot).key]));
+      if (new Set(Object.values(selectedValves).map(key => normalizedValveKey(key))).size !== setup.pots.length)
+        throw Error("Two selected pots share an outlet. Check the valve map.");
       const prospective = runProbes(setup,i);
       if (prospective.length < setup.pots.length) {
         throw Error("There are too few free probes.");
@@ -2115,12 +2546,18 @@ Deno.serve(async (req) => {
         }
         intent = {draft, ...(alerts ? {alerts:{enabled:alerts.enabled,bounds:alerts.bounds}} : {}), phase:"pairing", ...(experimentId ? {experimentId,revision} : {})};
       }
+      // A valve left in doubt is not watered by a new run. Its pot starts flagged; the others run.
+      const held = await heldValves(m, i, setup.pots.map((p) => p.pot));
+      const order = setup.pots.flatMap((p, index) => held.has(p.pot) ? [] : [index]);
       const progress: Progress = {
         ...(intent ? {intent} : {}),
-        sequence: true, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
-        evidence: {},
-        phase: "baseline",
-        potIndex: 0,
+        sequence: true, continueOnMiss: true, outputTiming: reportsOutputTiming(i.runtime, i.executor),
+        darkAtStart: [...i.darkAdapters], selectedValves, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
+        evidence: Object.fromEntries([...held.keys()].map((pot) => [pot, { rises: [], complete: false, reason: "Valve close not confirmed" }])),
+        unconfirmed: [...held].map(([pot, h]) => ({ pot, ...h, carried: true })),
+        phase: order.length ? "baseline" : "review",
+        potIndex: order[0] ?? setup.pots.length,
+        queue: order.slice(1),
         pass: 0,
         cursor: 0,
         probes: prospective,
@@ -2128,7 +2565,7 @@ Deno.serve(async (req) => {
         baseline: {},
         after: {},
         matches: [],
-        missing: [],
+        missing: [...held.keys()],
         coefficients,
         message: setup.retest
           ? "Reading available probes before the first pulse."
@@ -2142,10 +2579,10 @@ Deno.serve(async (req) => {
           project_id: m.projectId,
           device_id: m.deviceId,
           owner_id: user.id,
-          status: "running",
+          status: order.length ? "running" : "review",
           worker_version: 2,
           setup,
-          progress,
+          progress: order.length ? progress : { ...progress, message: "0 of " + setup.pots.length + " pots matched." },
         }).select().single(),
       ) as Run;
       return reply({ run: visible(r, m, user.id, access.role === "admin") });
@@ -2326,6 +2763,13 @@ Deno.serve(async (req) => {
       const i = await inventory(m);
       checkController(i);
       checkSelection(i, r.setup, r.progress.matches);
+      if (r.progress.rule === 2) {
+        const hold = pulseHold(m, i.runtime, i.executor);
+        if (hold) throw Error(hold);
+      }
+      if (r.progress.continueOnMiss && body.retryRevision !== r.revision) {
+        return reply({ error: "This run changed. Review the remaining pots before retrying." }, 409);
+      }
       const held = (r.progress.unconfirmed ?? []).map((u) => u.pot);
       const repulse: number[] = Array.isArray(body.repulse)
         ? body.repulse.filter((p: unknown) => held.includes(p as number))
@@ -2334,12 +2778,19 @@ Deno.serve(async (req) => {
       const skip: number[] = Array.isArray(body.skip)
         ? body.skip.filter((p: unknown) => r!.progress.missing.includes(p as number))
         : [];
-      const remaining = r.setup.pots.flatMap((p, index) =>
-        r!.progress.missing.includes(p.pot) && !skip.includes(p.pot) &&
+      const fresh = (r.progress.unconfirmed ?? []).filter((u) => !u.carried && !repulse.includes(u.pot));
+      if (fresh.length) {
+        return reply({ error: "Test pot " + fresh[0].pot + " again first." }, 409);
+      }
+      const chosen = r.setup.pots.flatMap((p, index) =>
+        r!.progress.missing.includes(p.pot) && !skip.includes(p.pot) && !r!.progress.pending?.[p.pot] &&
           (!held.includes(p.pot) || repulse.includes(p.pot))
           ? [index]
           : []
       );
+      // The valve in doubt goes first. If it does not close cleanly again, nothing else is pulsed.
+      const first = (index: number) => repulse.includes(r!.setup.pots[index].pot) ? 0 : 1;
+      const remaining = [...chosen].sort((a, b) => first(a) - first(b) || a - b);
       const [potIndex, ...queue] = remaining;
       if (potIndex === undefined) {
         throw Error(
@@ -2348,12 +2799,18 @@ Deno.serve(async (req) => {
             : "No unresolved pots.",
         );
       }
-      const g = {
+      // Explicit retry starts a fresh baseline. Recheck probes that timed out
+      // automatically, while preserving every exclusion made by an operator.
+      const retryProgress = {
         ...r.progress,
+        leftOut: r.progress.leftOut?.filter((p) => p.by !== "auto"),
+      };
+      const g = {
+        ...retryProgress,
         phase: "baseline",
         potIndex,
         queue,
-        probes: runProbes(r.setup, i, r.progress),
+        probes: runProbes(r.setup, i, retryProgress),
         candidates: [],
         baseline: {},
         after: {},
@@ -2365,7 +2822,7 @@ Deno.serve(async (req) => {
         pulseAt: 0,
         // Pots left out of this retry stay unresolved instead of silently disappearing.
         missing: r.progress.missing.filter((p) =>
-          skip.includes(p) || (held.includes(p) && !repulse.includes(p))
+          skip.includes(p) || !!r!.progress.pending?.[p] || (held.includes(p) && !repulse.includes(p))
         ),
         repulse,
         tries: 0,
@@ -2376,6 +2833,18 @@ Deno.serve(async (req) => {
         message: "Reading a new baseline for the unresolved pots.",
       };
       delete g.localSweep;
+      // Only the operator-selected source pots get another trial. A new
+      // miss reinstates the guard before the next pot is evaluated.
+      g.unanswered = g.unanswered?.filter(p => !remaining.some(index => r!.setup.pots[index].pot === p));
+      delete g.settling;
+      delete g.openingWatch;
+      delete g.quietUntil;
+      // What rose for a pot that is tried again no longer counts against another pot.
+      if (g.loose) {
+        const again = new Set(remaining.map((index) => r!.setup.pots[index].pot));
+        g.loose = Object.fromEntries(Object.entries(g.loose).filter(([, p]) => !again.has(p)));
+      }
+      delete g.deferred;
       delete g.fill;
       delete g.unsure;
       delete g.coverage;
@@ -2394,6 +2863,27 @@ Deno.serve(async (req) => {
         .select("id").single();
       if (restarted.error) throw Error(restarted.error.message);
     } else if (action === "apply" && r.status === "review") {
+      // A finished run never holds the experiment back. It is made from the pots that matched;
+      // the others stay on the record as flagged and can be paired in a later run.
+      const g = r.progress, got = new Set(g.matches.map((m) => m.pot));
+      const left = r.setup.pots.filter((p) => !got.has(p.pot));
+      if (body.matched === true && g.continueOnMiss && got.size && left.length) {
+        const kept = await table().update({
+          setup: { ...r.setup, pots: r.setup.pots.filter((p) => got.has(p.pot)) },
+          progress: {
+            ...g,
+            missing: [],
+            pending: undefined,
+            unconfirmed: [],
+            flagged: left.map((p) => ({ pot: p.pot, reason: g.evidence?.[p.pot]?.reason ?? "Not tested" })),
+          },
+          revision: r.revision + 1,
+          updated_at: new Date().toISOString(),
+        }).eq("id", r.id).eq("revision", r.revision).eq("status", "review").select("*").maybeSingle();
+        if (kept.error) throw Error(kept.error.message);
+        if (!kept.data) return reply({ error: "This run changed. Open it again." }, 409);
+        r = kept.data as Run;
+      }
       await advance(r, "apply");
     } else {return reply({
         error: "This action is unavailable in the current phase.",

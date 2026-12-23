@@ -126,6 +126,11 @@ test("Rhee shows all 100 inventoried probes and charts an unpaired measurement",
  const file=process.env.RHEE_PROBE_FIXTURE;
  test.skip(!file,"Private read-only Rhee snapshot required");
  const fs=await import("node:fs/promises"), snapshot=JSON.parse(await fs.readFile(file!,"utf8"));
+ // The live chart starts at the last six hours. Replay at capture time even
+ // when the fixture is older than the chart window. Leave all readings intact.
+ const captured=snapshot.independent.reduce((last:number,row:{points:number[][]})=>
+   row.points.reduce((at,p)=>Math.max(at,p[0]),last),0);
+ if(captured) await page.clock.setFixedTime(new Date(captured+1000));
  await page.addInitScript(()=>{
    const draw=CanvasRenderingContext2D.prototype.fillText;
    CanvasRenderingContext2D.prototype.fillText=function(...args:Parameters<typeof draw>){

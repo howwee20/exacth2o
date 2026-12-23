@@ -63,3 +63,11 @@ test('on a GPIO-relay machine the relay agent\'s own lock decides, even with the
   assert.deepEqual(unread, { ready: false, reasons: ['4 Pot Testbed could not check its valves: the GPIO relay agent did not answer.'], darkAdapters: [], connected: true });
   assert.deepEqual(check(runtime({ valve_lock: { checked: true, locked: false, reason: null } })), { ready: true, reasons: [], darkAdapters: [], connected: true });
 });
+
+test('a stopped controller takes no readings, so its silent adapters are not reported', () => {
+  const stopped = { ...runtime({ sensor_boards_dark: ['D30GQN2D', 'D30GQN2E'] }), controller_state: 'STOPPED' };
+  const r = check(stopped);
+  assert.equal(r.ready, false);
+  assert.deepEqual(r.darkAdapters, []);
+  assert.deepEqual(check(runtime({ sensor_boards_dark: ['D30GQN2D'] })).darkAdapters, ['D30GQN2D']);
+});

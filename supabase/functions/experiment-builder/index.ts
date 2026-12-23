@@ -68,6 +68,7 @@ import {
   scheduleInputForNormalization,
   sha256,
 } from "./request-utils.mjs";
+import { checkFieldCommands } from "../_shared/field-command-policy.mjs";
 import { handleWateringAction } from "./watering-action.ts";
 import { practiceContext } from "./watering-policy.mjs";
 
@@ -1020,6 +1021,7 @@ Deno.serve(async (request) => {
       return response({ error: "Controller plan could not be compiled." }, 500, origin);
     }
 
+    let controllerStateBefore = "";
     if (plan.commands.length) {
       const [tokenResult, quarantineResult, executorStatusResult] = await Promise.all([
         admin
@@ -1061,6 +1063,17 @@ Deno.serve(async (request) => {
         return response({
           code: channelIssue.code,
           error: channelIssue.message,
+        }, 409, origin);
+      }
+      controllerStateBefore = String(executorStatusResult.data?.controller_state ?? "").toLowerCase();
+      // Every step is checked before the first is queued. The first step stops the controller, so a
+      // later step that is refused must be found here, while the machine is still running.
+      try {
+        await checkFieldCommands(admin, projectId, configState.device_id, plan.commands);
+      } catch (error) {
+        return response({
+          code: "PLAN_STEP_REFUSED",
+          error: error instanceof Error ? error.message : "A controller step would be refused.",
         }, 409, origin);
       }
     }
@@ -1278,49 +1291,97 @@ Deno.serve(async (request) => {
     const commandIds: string[] = [];
     let dependsOnCommandId: string | null = null;
 
+    // The command can commit before a response is lost or truncated. Reconcile
+    // each ambiguous attempt, including the last one, using the same request ID.
+    const queueCommand = async (body: Record<string, unknown>) => {
+      const payload = JSON.stringify({ project_id: projectId, device_id: configState.device_id, ...body });
+      const accepted = (id: string) => ({ id, error: "", uncertain: false });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const sent = await fetch(`${supabaseUrl}/functions/v1/create-control-command`, {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${jwt}`,
+              apikey: anonKey,
+              "content-type": "application/json",
+              origin: origin && allowedOrigins.has(origin) ? origin : "https://exacth2o.com",
+            },
+            body: payload,
+            signal: AbortSignal.timeout(12000),
+          });
+          const reply = record(await sent.json().catch(() => ({})));
+          const id = clean(record(reply.command).id, 80);
+          if (sent.ok && isUuid(id)) return accepted(id);
+          if (!attempt && sent.status >= 400 && sent.status < 500 && ![408, 429].includes(sent.status)) {
+            return { id: "", error: clean(reply.error, 300) || `Controller command refused (${sent.status})`, uncertain: false };
+          }
+        } catch { /* Reconcile before retrying. */ }
+        const { data, error } = await admin.from("project_control_commands").select("id,status")
+          .eq("project_id", projectId).eq("device_id", configState.device_id)
+          .eq("client_request_id", String(body.client_request_id))
+          .abortSignal(AbortSignal.timeout(5000)).maybeSingle();
+        if (!error && data && isUuid(data.id)) {
+          if (["failed", "expired", "canceled"].includes(data.status))
+            return { id: "", error: `Controller command ${data.status}`, uncertain: false };
+          return accepted(String(data.id));
+        }
+      }
+      return { id: "", error: "Command receipt unconfirmed. Check controller state", uncertain: true };
+    };
+
     for (const command of plan.commands) {
-      const commandResponse = await fetch(`${supabaseUrl}/functions/v1/create-control-command`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${jwt}`,
-          apikey: anonKey,
-          "content-type": "application/json",
-          origin: origin && allowedOrigins.has(origin) ? origin : "https://exacth2o.com",
-        },
-        body: JSON.stringify({
-          project_id: projectId,
-          device_id: configState.device_id,
-          client_request_id: command.client_request_id,
-          command_type: command.command_type,
-          payload: command.payload,
-          confirm: command.confirm,
-          depends_on_command_id: dependsOnCommandId,
-          batch_id: batchId,
-          experiment_id: experimentId,
-          operation_id: launchOperation.id,
-          operation_intent: `${editing ? "Apply edits to" : "Activate"} experiment ${draft.name} from the reviewed specification.`,
-        }),
+      const queued = await queueCommand({
+        client_request_id: command.client_request_id,
+        command_type: command.command_type,
+        payload: command.payload,
+        confirm: command.confirm,
+        depends_on_command_id: dependsOnCommandId,
+        batch_id: batchId,
+        experiment_id: experimentId,
+        operation_id: launchOperation.id,
+        operation_intent: `${editing ? "Apply edits to" : "Activate"} experiment ${draft.name} from the reviewed specification.`,
       });
-      const commandBody = record(await commandResponse.json().catch(() => ({})));
-      const commandRecord = record(commandBody.command);
-      const commandId = clean(commandRecord.id, 80);
-      if (!commandResponse.ok || !commandId) {
-        const enqueueError = clean(commandBody.error, 300) ||
-          `Controller command could not be queued (${commandResponse.status}).`;
+      const commandId = queued.id;
+      if (!commandId) {
+        const enqueueError = queued.error.replace(/[.\s]+$/, "") + ".";
+        // Never restart over partially applied or uncertain settings. If the
+        // only possible change was Stop, intake must verify that exact Stop
+        // is still the latest command before it accepts a separate restore.
+        const stop = plan.commands[0];
+        let restart: "not_needed" | "queued" | "failed" | "unconfirmed" = "not_needed";
+        if (controllerStateBefore === "running" && stop?.command_type === "update_system_state" &&
+            record(stop.payload).state === "stopped") {
+          if ((!commandIds.length && queued.uncertain) || (commandIds.length === 1 && !queued.uncertain)) {
+            const restore = await queueCommand({
+              client_request_id: crypto.randomUUID(),
+              command_type: "restore_after_launch_stop",
+              stop_request_id: stop.client_request_id,
+              stop_batch_id: batchId,
+              payload: { state: "running", reason: `Restore after a failed start of ${draft.name}` },
+              confirm: true,
+              operation_intent: `Restart the controller after ${draft.name} could not be started.`,
+            });
+            restart = restore.id ? "queued" : restore.uncertain ? "unconfirmed" : "failed";
+          } else if (commandIds.length) restart = "unconfirmed";
+        }
+        const outcome = restart === "queued" ? " The controller restart is queued."
+          : restart === "failed" ? " The controller restart could not be queued. Check controller state."
+          : restart === "unconfirmed" ? " Controller state unconfirmed. Check settings before restarting." : "";
         if (planId) {
           await admin.rpc("mark_experiment_activation_enqueue_failed", {
             requested_plan_id: planId,
-            failure_message: enqueueError,
+            failure_message: enqueueError + outcome,
           });
         }
         await markOperationFailed(admin, {
           operationId: launchOperation.id,
           projectId,
-          errorCode: "controller_enqueue_failed",
-          errorMessage: enqueueError,
+          errorCode: restart === "failed" || restart === "unconfirmed" ? "controller_state_unconfirmed" : "controller_enqueue_failed",
+          errorMessage: enqueueError + outcome,
         });
         return response({
-          error: `Experiment was ${editing ? "updated" : "created"} but remains safely paused. ${enqueueError}`,
+          error: `Experiment was ${editing ? "updated" : "created"} and is not running. ${enqueueError}${outcome}`,
+          controller_restart: restart,
           experiment_id: experimentId,
           experiment_slug: experimentSlug,
         }, 409, origin);

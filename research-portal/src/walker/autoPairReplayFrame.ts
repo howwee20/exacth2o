@@ -12,7 +12,7 @@ export function replayFrame(rows:ArchivedTrial[],index:number,stage:number,sim:b
   const carried=new Map<string,{raw:number;vwc:number}>();
   let current!:ReturnType<typeof replay>, verdict:string|null=null, isolated=true, pulse=7,simStart=first;
   const attempts:Attempt[]=[...(sim&&history?history:rows.slice(0,index).map((_,i)=>({index:i,scenario:"match" as const}))),{index,scenario}];
-  let stoppedReason="",endMs=0;
+  let flagged="",endMs=0; // flagged: why the pot on screen did not pair
   const evidence:NonNullable<DiscoveryRun["evidence"]>={};
   for(const [j,attempt] of attempts.entries()){
     const i=attempt.index,lastAttempt=j===attempts.length-1;
@@ -44,24 +44,26 @@ export function replayFrame(rows:ArchivedTrial[],index:number,stage:number,sim:b
     if(sim)simStart+=Date.parse(t.window_end)-open;
     if(sim && phase===4&&!verdict){
       const address=(k:string)=>k.split(":").at(-1);
-      const reason=scored.missing.length?"Missing reading in the second sweep: "+scored.missing.map(address).join(", ")+".":scored.risers.some(a=>a.length>1)?"Two probes rose: "+Array.from(new Set(scored.risers.flat())).map(address).join(" and ")+".":"No probe rose by 0.30 VWC points on both sweeps.";
-      evidence[pot]={rises:[],reason};if(lastAttempt)stoppedReason=reason;
+      // The same words a real run gives.
+      const reason=scored.missing.length?"Missing reading from "+scored.missing.map(address).join(", "):scored.risers.some(a=>a.length>1)?"Multiple probes rose · "+Array.from(new Set(scored.risers.flat())).map(address).join(" and "):"No VWC rise";
+      evidence[pot]={rises:[],reason};if(lastAttempt)flagged=reason;
     }
     const winner=sim?verdict:(phase===4?orig.accepted_match.probe:null);
     if(winner){
       matched.push({pot,name:"Pot "+pot,sensorKey:winner,valveKey:"",delta:current.lastRisePoints??0});
+      delete evidence[pot];
     }
   }
   graph.keys=[...seen];graph.startAt=first-(sim?18000:90000);
   const pot=original.target.pot,done=sim&&stage===4&&index===rows.length-1;
   const name=sim?"AutoPair simulation · Walker Pi":"AutoPair field replay · Walker Pi";
-  const run:DiscoveryRun={id:"offline-walker-replay",system:"Walker Pi",owner:!!stoppedReason,canClose:false,readOnly:true,replay:true,workerVersion:2,
+  const run:DiscoveryRun={id:"offline-walker-replay",system:"Walker Pi",owner:false,canClose:false,readOnly:true,replay:true,workerVersion:2,
     projectId:"walker-replay",sequence:true,setup:{name,mode:"calibration",curve:"Field calibration",pots:rows.map(r=>({pot:r.target.pot,group:"",target:null}))},
-    status:stoppedReason||done||(!sim&&stage===3)?"review":"running",phase:stoppedReason||done?"review":stage===0?"pulse":"observe",matches:matched,evidence,missing:stoppedReason||done?rows.filter(r=>!matched.some(m=>m.pot===r.target.pot)).map(r=>r.target.pot):!sim&&stage===3?[pot]:[],finished:matched.length,pot,
-    message:stoppedReason||(!sim&&stage===3?"Incomplete fleet recheck. The operator confirmed this field trial.":""),
+    status:done||(!sim&&stage===3)?"review":"running",phase:done?"review":stage===0?"pulse":"observe",matches:matched,evidence,missing:done?rows.filter(r=>!matched.some(m=>m.pot===r.target.pot)).map(r=>r.target.pot):!sim&&stage===3?[pot]:[],finished:matched.length,pot,
+    message:!sim&&stage===3?"Incomplete fleet recheck. The operator confirmed this field trial.":"",
     preview:current.suggested&&stage>=2?[{key:current.suggested,delta:current.lastRisePoints??0,rawDelta:0}]:[],
     pulse:{seconds:Math.round(pulse),single:Math.round(pulse)}};
   const start=Date.parse(original.receipt.startedAt);
   const stops=[0,pulse*1000,Date.parse(original.accepted_match.first_observed_at)-start,(pulse*1000)+60000, endMs];
-  return {graph,run,result:current,isolated,pot,pulse,verdict,held:!!stoppedReason,end:4,stops};
+  return {graph,run,result:current,isolated,pot,pulse,verdict,flagged,end:4,stops};
 }

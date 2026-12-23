@@ -8,9 +8,8 @@ test('the replay ends with seven matched pots and one mark per opening', async (
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(replay('?play=0'));
   const progress = page.getByRole('region', { name: 'AutoPair progress' });
-  await expect(progress.getByText('7/12 matched')).toBeVisible();
-  await expect(progress.getByText('10 s per pot')).toBeVisible();
-  await expect(progress.getByRole('button', { name: 'Pot 6, matched to D30GQN2D:F' })).toBeVisible();
+  await expect(progress.getByText('7/12 paired')).toBeVisible();
+  await expect(progress.getByRole('button', { name: 'Pot 6, paired to D30GQN2D:F' })).toBeVisible();
   await expect(progress.getByRole('button', { name: 'Pot 8, not tested' })).toBeVisible();
   await expect(page.getByRole('group', { name: /Change in VWC \(points\) for 85 sensors/ })).toBeVisible();
   await page.getByRole('button', { name: 'Entire experiment', exact: true }).click();
@@ -20,31 +19,50 @@ test('the replay ends with seven matched pots and one mark per opening', async (
   await expect(page.getByText('Irrigation', { exact: true })).toBeVisible();
 });
 
+// A run always finishes. The pots that did not pair are listed with the reason, and nothing is locked.
 for (const [width, height] of [[1440, 900], [390, 844]]) {
-  test(`a pause at ${width}px asks twice before any water`, async ({ page }) => {
+  test(`a finished run at ${width}px shows the paired and the flagged pots`, async ({ page }) => {
     await page.setViewportSize({ width, height });
-    await page.goto(replay('?state=paused'));
+    await page.goto(replay('?state=missed'));
     const progress = page.getByRole('region', { name: 'AutoPair progress' });
-    await expect(progress.getByText('Paused at pot 8')).toBeVisible();
-    await progress.getByRole('button', { name: 'Skip to pot 9' }).click();
-    await expect(page).toHaveTitle('AutoPair replay · ExactH2O');
-    await progress.getByRole('button', { name: 'Cancel' }).click();
-    await progress.getByRole('button', { name: 'Water pot 8 again' }).click();
-    await expect(page).toHaveTitle('AutoPair replay · ExactH2O');
-    await progress.getByRole('button', { name: 'Confirm 10 s on pot 8' }).click();
-    await expect(page).toHaveTitle('retry {"skip":[]}');
-    await progress.getByRole('button', { name: 'Skip to pot 9' }).click();
-    await progress.getByRole('button', { name: 'Confirm 10 s on pot 9' }).click();
-    await expect(page).toHaveTitle('retry {"skip":[8]}');
+    await expect(progress.getByText('7/12 paired')).toBeVisible();
+    await expect(progress.getByText('5 flagged')).toBeVisible();
+    const list = progress.getByRole('list', { name: 'Flagged pots' });
+    await expect(list.getByRole('listitem')).toHaveText(['Pot 8No VWC rise', 'Pot 9Multiple probes rose', 'Pot 10Sensor conflict', 'Pot 11Sensor conflict', 'Pot 12Missing reading from D30GQN2E:J']);
+    await expect(page.locator('body')).not.toContainText(/stopped|blocked|locked|paused/i);
+    await progress.getByRole('button', { name: 'Retry 5 pots' }).click();
+    await expect(page).toHaveTitle('retry {}');
+    await progress.getByRole('button', { name: 'Continue with 7 pots' }).click();
+    await expect(page).toHaveTitle('apply {"matched":true}');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+
+  // A valve whose close was not confirmed ends the run. No button waters another pot before that one is tested by name.
+  test(`a valve in doubt at ${width}px is tested again by name before anything else`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.goto(replay('?state=flagged'));
+    const progress = page.getByRole('region', { name: 'AutoPair progress' });
+    await expect(progress.getByText('7/12 paired')).toBeVisible();
+    await expect(progress.getByRole('list', { name: 'Flagged pots' }).getByRole('listitem'))
+      .toHaveText(['Pot 8No VWC rise', 'Pot 9Multiple probes rose', 'Pot 10Valve close not confirmed', '2 potsNot tested']);
+    await expect(progress.getByRole('button', { name: 'Pot 10, flagged, Valve close not confirmed' })).toBeVisible();
+    await expect(progress.getByRole('button', { name: /^(Retry|Resume)/ })).toHaveCount(0);
+    await expect(page.locator('body')).not.toContainText(/stopped|blocked|locked|paused/i);
+    await progress.getByRole('button', { name: 'Test pot 10 again' }).click();
+    await expect(page).toHaveTitle('retry {"repulse":[10]}');
+    await progress.getByRole('button', { name: 'Continue with 7 pots' }).click();
+    await expect(page).toHaveTitle('apply {"matched":true}');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 }
 
-test('a sensor that stops answering can be left out in one step, with no water', async ({ page }) => {
-  await page.goto(replay('?state=sensor'));
-  const progress = page.getByRole('region', { name: 'AutoPair progress' });
-  await expect(progress.getByText(/D30GQN2E:J stopped giving readings/)).toBeVisible();
-  await expect(progress.getByRole('button', { name: 'Continue at pot 8' })).toBeVisible();
-  await progress.getByRole('button', { name: 'Continue without D30GQN2E:J' }).click();
-  await expect(page).toHaveTitle('leave_out {"keys":["D30GQN2E:J"]}');
+test('a delayed reading stays visible without inflating the number of retry pulses', async ({page}) => {
+  await page.setViewportSize({width:375, height:812});
+  await page.goto(replay('?state=held'));
+  const progress = page.getByRole('region', {name:'AutoPair progress'});
+  await expect(progress.getByText(/4 readings are on hold/)).toBeVisible();
+  await expect(progress.getByRole('button',{name:'Retry pot 8'})).toBeVisible();
+  await expect(progress.getByRole('button',{name:'Retry 5 pots'})).toHaveCount(0);
+  await expect(progress.getByRole('button',{name:'Continue with 7 pots'})).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
