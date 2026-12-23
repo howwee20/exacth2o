@@ -5,6 +5,11 @@ travels with the pairing's Bull transition job through capacity and recovery wai
 A later request cannot open ahead of an earlier waiting request. Ordinary sensor
 and closing transitions continue to run on the existing single worker.
 
+Use only one-shot delayed jobs for transitions. Each transition must recheck
+live conditions. Bull 4's recurring cron jobs require an older parser API
+that the patched cron-parser 5 override does not provide. The controller
+does not schedule recurring Bull jobs. The Redis tests check this assumption.
+
 After successful automatic closure, the controller promotes the oldest delayed
 valve request once the configured supply recovery period has elapsed. Manual
 release, topology rewrite completion, and fault reconciliation also notify the

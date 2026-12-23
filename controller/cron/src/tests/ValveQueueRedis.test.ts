@@ -40,6 +40,12 @@ redisDescribe('FIFO wake-up with real Bull and Redis', () => {
     await service.queueStateTransition(c, 'DELAY')
     await service.queueStateTransition(b, 'DELAY')
     expect(await service.getQueue().getDelayedCount()).toBe(2)
+    // Repeating jobs would replay a stale valve decision. Each transition must be one-shot.
+    for (const job of await service.getQueue().getDelayed()) {
+      expect(job.opts.repeat).toBeUndefined()
+      expect(job.opts.delay).toBeGreaterThan(0)
+    }
+    expect(await service.getQueue().getRepeatableJobs()).toHaveLength(0)
     await service.close()
     service = create()
     await service.getQueue().pause(true)
