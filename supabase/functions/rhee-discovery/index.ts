@@ -43,6 +43,7 @@ import {autoPairPolicy,twoSweep} from "../_shared/two-sweep.mjs";
 import {adaptivePolicy, adaptiveSweep} from "../_shared/adaptive-sweep.mjs";
 import type {AdaptiveEvidence} from "../_shared/adaptive-sweep.d.mts";
 import { type HeldMatch, inspectWindow, isolatedResponse, LATE_MS, type WeakSignal } from "./window-review.ts";
+import { greedyMatches, type GreedyRow, scorePulse } from "./greedy.ts";
 type Phase =
   | "baseline"
   | "pulse"
@@ -90,6 +91,7 @@ type Progress = {
   handoffError?: string;
   experimentSlug?: string;
   adaptiveVersion?: 1;
+  greedy?: {version: 1; rows: GreedyRow[]};
   // Only new AutoPair-and-create requests opt in. Saved decisions keep their original review policy.
   verifySettling?: true;
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
@@ -886,8 +888,19 @@ function leaveOutSilent(r: Run, i: Inventory, silent: string[], keys: string[]) 
   g.leftOut = [...(g.leftOut ?? []), ...silent.map((key) => ({ key, by: "auto", at: Date.now() }))];
   withdrawProposals(g, silent, "Probe stopped responding");
   g.probes = g.probes.filter((p) => !silent.includes(p.key));
-  g.baseline = {};
-  resetScans(g);
+  // A subset of a verified fleet pass is still a valid acquisition for
+  // the responding probes. Recheck inventory before the next pass or pulse.
+  const retained = keys.filter(key => !silent.includes(key));
+  if (g.greedy && g.readerProtocol === 2 && retained.every(k => g.baseline[k]?.length === g.pass + 1)) {
+    for (const k of silent) delete g.baseline[k];
+    g.candidates = retained;
+    g.cursor = 0;
+    g.pass++;
+    delete g.reread;
+  } else {
+    g.baseline = {};
+    resetScans(g);
+  }
   g.message = "Left out " + silent.join(", ") + " · not answering. Reading the baseline again.";
   return true;
 }
@@ -976,6 +989,23 @@ async function strictScan(r:Run,i:Inventory) {
   }
   g.candidates=keys;
   if (g.holdUntil && Date.now() < g.holdUntil) return;
+  // A controller may have acquired sweep support since registration.
+  // Looking up an unknown receipt never starts a read or changes its configuration.
+  if (base && g.greedy && g.readerProtocol === 1) {
+    try {
+      const reply = await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep", {
+        method:"POST", redirect:"error", signal:AbortSignal.timeout(8000),
+        headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
+        body:JSON.stringify({id:crypto.randomUUID(), keys, existing:true}),
+      });
+      if (reply.status === 409 && (await reply.json()).error === "Local sweep unavailable") {
+        g.readerProtocol = 2;
+      } else await reply.body?.cancel();
+    } catch { /* Keep the registered reader when the capability is unknown. */ }
+    // The serial reader can take longer than a response window for a
+    // single pass. Keep its original long-window policy on old devices.
+    if (g.readerProtocol === 1) delete g.greedy;
+  }
   const points=base?g.baseline:g.after;
   const completedSweeps = g.pass === 2;
   let flatCheck = false;
@@ -983,11 +1013,13 @@ async function strictScan(r:Run,i:Inventory) {
     if(g.readerProtocol===1){
       if(!await readPointPass(r,i,keys,points,base))return;
     }else{
+      const retry = !!g.greedy && g.reread === g.pass + 1;
+      const requested = retry ? keys.filter(k => points[k]?.length !== g.pass + 1) : keys;
       const existing=!!g.localSweep, id=g.localSweep??crypto.randomUUID();
       const call=await fetch(reader.baseUrl.replace(/\/$/,"")+"/api/probe-sweep",{method:"POST",redirect:"error",
         headers:{Authorization:"Basic "+btoa(reader.user+":"+reader.password),"Content-Type":"application/json"},
-        body:JSON.stringify({id,keys,existing}),signal:AbortSignal.timeout(12000)});
-      if ([408, 429, 502, 503, 504].includes(call.status) && (g.tries ?? 0) < 2) {
+        body:JSON.stringify({id,keys:requested,existing}),signal:AbortSignal.timeout(12000)});
+      if ([408, 429, 500, 502, 503, 504].includes(call.status) && (g.tries ?? 0) < 2) {
         g.tries = (g.tries ?? 0) + 1;
         g.holdUntil = Date.now() + g.tries * 5000;
         g.message = "Waiting for the sensor reader.";
@@ -996,26 +1028,35 @@ async function strictScan(r:Run,i:Inventory) {
       if(!call.ok)throw Error("Local fleet reader unavailable ("+call.status+").");
       g.tries = 0;
       const job=await call.json();
-      if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(keys)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
-      g.localSweep=id;g.cursor=job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
+      if(job.id!==id||JSON.stringify(job.keys)!==JSON.stringify(requested)||!Array.isArray(job.rows)||!Array.isArray(job.missing))throw Error("Wrong sweep receipt.");
+      g.localSweep=id;g.cursor=keys.length-requested.length+job.rows.length;g.message=(base?"Baseline":"Confirmation")+" "+(g.pass+1)+"/2 · "+g.cursor+"/"+keys.length;
       if(job.end===null)return;
       const due=g.settling?.after ?? g.openingWatch?.due;
       if(!Number.isFinite(job.start)||!Number.isFinite(job.end)||job.end<job.start||job.end>Date.now()+1000||(!base&&(due===undefined||job.start<due)))throw Error("Invalid sweep time.");
       const values=new Map<string,Sample>();
       for(const row of job.rows){
         const v=vwc(g,row.raw);
-        if(!keys.includes(row.key)||values.has(row.key)||!Number.isFinite(row.raw)||row.raw<=0||!Number.isFinite(v)||
+        if(!requested.includes(row.key)||values.has(row.key)||!Number.isFinite(row.raw)||row.raw<=0||!Number.isFinite(v)||
           !Number.isFinite(row.began)||!Number.isFinite(row.c)||row.began<job.start||row.c<row.began||row.c>job.end||
           row.began<=(points[row.key]?.at(-1)?.c??0))throw Error("Invalid or repeated sensor acquisition.");
         values.set(row.key,{v,raw:row.raw,c:row.c,t:row.c});
       }
       for(const [key,v] of values){(points[key]??=[]).push(v);remember(g,key,"ok")}
       delete g.localSweep;
-      if(job.missing.length||values.size!==keys.length){
-        for(const key of keys)if(!values.has(key))remember(g,key,"silent");
-        if(leaveOutSilent(r,i,keys.filter(key=>!values.has(key)),keys))return;
+      const missing = requested.filter(key => !values.has(key));
+      if (job.missing.length !== missing.length || missing.some(k => !job.missing.includes(k))) {
+        throw Error("Inconsistent sweep receipt.");
+      }
+      if(missing.length){
+        for(const key of missing)remember(g,key,"silent");
+        if (g.greedy && !retry) {
+          g.reread = g.pass + 1;
+          g.message = "Rechecking " + missing.length + " silent probes.";
+          return;
+        }
+        if(leaveOutSilent(r,i,missing,keys))return;
         if(!base)g.archive=liveTrace(r,i.machine)!;
-        throw Error("Missing reading from "+keys.filter(key=>!values.has(key)).join(", ")+". Held pot "+pot+".");
+        throw Error("Missing reading from "+missing.join(", ")+". Held pot "+pot+".");
       }
     }
     g.cursor=0;g.pass++;
@@ -1052,6 +1093,47 @@ async function strictScan(r:Run,i:Inventory) {
   const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:judge.winner===key || deltas.every(d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9)})).sort((a,b)=>b.delta-a.delta);
   let best=rises.find(x=>x.key===judge.winner)??null;
   let reason = judge.reason;
+  if (g.greedy) {
+    const watch = g.openingWatch!;
+    if (!adaptive || g.output?.pot !== pot || !watch.closedAt || !watch.due ||
+        watch.command !== g.command || !g.openedAt) throw Error("Missing verified irrigation event.");
+    const row = scorePulse(pot, keys, g.baseline, points, g.openedAt, watch.closedAt,
+      watch.due, openingSamples(watch, g.openedAt));
+    const rows = [...g.greedy.rows, row];
+    const selection = greedyMatches(rows);
+    const winner = selection.get(pot);
+    best = rises.find(x => x.key === winner) ?? null;
+    const proof = best && judge.winner === winner ? metrics : null;
+    // Keep the normal automatic-install threshold. A smaller, clearly
+    // separated rise is a proposal only. An unstable peer vetoes handoff.
+    if (proof && best) {
+      if (!stable(keys.filter(k => k !== best!.key), points) ||
+          (!proof.falling && !stable([best.key], points))) proof.review = true;
+      else if (proof.falling && proof.review && best.delta >= autoPairPolicy.minRiseVwcPoints &&
+          g.verifySettling && !g.missing.length && !g.unanswered?.length) {
+        if (!completedSweeps) {
+          g.message = "Verifying the response for pot " + pot + ".";
+          return;
+        }
+        await verifySettledWinner(g, i, keys, best.key, proof);
+      }
+    }
+    if (await otherWatering(r, i)) throw Error("Other watering overlapped this trial.");
+    // Scores stay in the leased run. New evidence may withdraw a previous
+    // proposal, but a disconnected sensor can never be reinstated from history.
+    g.greedy.rows = rows;
+    withdrawProposals(g, g.matches.filter(m => selection.get(m.pot) !== m.sensorKey)
+      .map(m => m.sensorKey), "Sensor conflict");
+    for (const rise of rises) {
+      rise.strong = rise === best && !!proof && !proof.review;
+      if (rise === best) rise.sustained = true;
+    }
+    reason = best ? (proof ? "Matched" : "Small sustained VWC rise") :
+      row.candidate ? "Sensor conflict" : row.spikes.length ? "Inconsistent rise" :
+      reason === "Matched" ? "Competing probe response" : reason;
+    finishScan(r,i,pot,true,covered(g,2),rises,best,reason,proof);
+    return;
+  }
   if (g.continueOnMiss && oneByOne(g) && !g.series) {
     if (judge.missing.length) throw Error("Missing or stale confirmation. Check the probes.");
     const crossingFloor = adaptive ? adaptivePolicy.minimum : autoPairPolicy.minRiseVwcPoints;
@@ -1179,7 +1261,7 @@ function stable(keys: string[], points: Record<string, Sample[]>) {
 // A response observed after a miss is a reviewable match, never a reservation.
 // Keep sampling that probe through the rest of the batch and any operator retry.
 // A second claim (including a transient one) withdraws the proposal.
-const reservedMatches = (g: Progress) => g.matches.filter(m => !g.evidence?.[m.pot]?.isolated);
+const reservedMatches = (g: Progress) => g.greedy ? [] : g.matches.filter(m => !g.evidence?.[m.pot]?.isolated);
 
 function withdrawProposals(g: Progress, keys: string[], reason: string) {
   if (!keys.length) return;
@@ -1194,10 +1276,14 @@ function withdrawProposals(g: Progress, keys: string[], reason: string) {
     }
   }
   for (const m of g.matches) {
-    if (!g.evidence?.[m.pot]?.isolated || !keys.includes(m.sensorKey)) continue;
+    if ((!g.greedy && !g.evidence?.[m.pot]?.isolated) || !keys.includes(m.sensorKey)) continue;
     g.matches = g.matches.filter(candidate => candidate !== m);
     if (!g.missing.includes(m.pot)) g.missing.push(m.pot);
-    g.evidence[m.pot].reason = reason;
+    g.evidence![m.pot].reason = reason;
+    if (g.greedy) {
+      unanswered(g, m.pot);
+      for (const rise of g.evidence![m.pot].rises) rise.strong = false;
+    }
     (g.loose ??= {})[m.sensorKey] = m.pot;
   }
 }
@@ -1271,7 +1357,9 @@ function unanswered(g: Progress, pot: number) {
 // proposal for review. Ambiguous responses still need a verified source.
 function recordMatch(g: Progress, m: Match) {
   const sources = (g.unanswered ?? []).filter(p => p !== m.pot && !g.matches.some(other => other.pot === p));
-  if (neverStops(g) && !m.installed && sources.length) {
+  if (g.greedy && sources.length) {
+    g.evidence![m.pot].isolated = true;
+  } else if (neverStops(g) && !m.installed && sources.length) {
     const evidence = g.evidence![m.pot];
     (g.pending ??= {})[m.pot] = { match: m, sources, reason: evidence.reason };
     evidence.reason = "Inconsistent rise";
@@ -1577,14 +1665,14 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     const crossings = g.deferred?.[pot]?.seen ?? (best ? [best.key] : []);
     // A single spike or a contested rise cannot account for this pulse.
     if (!best) unanswered(g, pot);
-    withdrawProposals(g, crossings, "Sensor conflict");
+    if (!g.greedy) withdrawProposals(g, crossings, "Sensor conflict");
   }
   const prior = best
     ? g.matches.find((m) => m.sensorKey === best.key)
     : undefined;
   // A sensor that already rose for another pot in this run, without becoming its match, cannot be
   // told apart from that pot's water still arriving.
-  const loose = best && !prior && g.loose?.[best.key] !== undefined && g.loose[best.key] !== pot;
+  const loose = !g.greedy && best && !prior && g.loose?.[best.key] !== undefined && g.loose[best.key] !== pot;
   if (loose) {
     g.missing.push(pot);
     evidence.reason = "Sensor conflict";
@@ -1635,7 +1723,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   } else g.missing.push(pot);
   g.lastPot = pot;
   g.archive = liveTrace(r, i.machine)!;
-  if (neverStops(g) && !g.pending?.[pot] && !g.matches.some((m) => m.pot === pot)) {
+  if (!g.greedy && neverStops(g) && !g.pending?.[pot] && !g.matches.some((m) => m.pot === pot)) {
     for (const rise of rises) if (rise.delta >= (g.adaptiveVersion ? adaptivePolicy.minimum : autoPairPolicy.minRiseVwcPoints) - 1e-9 && g.loose?.[rise.key] === undefined) (g.loose ??= {})[rise.key] = pot;
   }
   // A second clear claim on a pending delayed sensor makes both ambiguous.
@@ -1698,8 +1786,9 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     g.candidates = g.candidates.filter(k => !reserved.has(k));
   }
   // Keep unanswered pulses on the record even when a later match is isolated.
-  // Only a fully observed, quiet late check can supply the next baseline on a miss.
-  const reuse = complete && (!unmatched || flatCheck) && g.candidates.every((key) => {
+  // Greedy runs always measure the whole fleet again. A stable, complete
+  // pair is also the next baseline. Never use a partial or stale pass.
+  const reuse = complete && (!unmatched || flatCheck || !!g.greedy) && g.candidates.every((key) => {
     const samples = g.after[key];
     return oneByOne(g)
       ? samples.length >= 2 && Date.now() - samples[samples.length - 2].t < Math.max(15 * 60000, 3 * passMs(g))
@@ -1710,6 +1799,10 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
       g.candidates.map((key) => [key, g.after[key].slice(-2)]),
     )
     : {};
+  if (reuse && g.greedy && metrics?.verification && !metrics.review) {
+    const point = metrics.verification;
+    g.baseline[point.key] = [g.baseline[point.key][1], point];
+  }
   if (reuse) g.pass = 2;
   g.after = {};
   if (g.potIndex >= r.setup.pots.length) {
@@ -2896,7 +2989,9 @@ Deno.serve(async (req) => {
         ...(intent ? {intent} : {}),
         ...(body.handsOff === true && intent && !intent.experimentId && !setup.retest && !setup.existing?.length &&
           !intent.alerts?.enabled && Array.isArray(intent.draft.assignments) && !intent.draft.assignments.length &&
-          !(intent.draft.questions as unknown[] | undefined)?.length ? {handoffVersion:1 as const} : {}),
+          !(intent.draft.questions as unknown[] | undefined)?.length ? {
+            handoffVersion:1 as const, greedy: {version:1 as const, rows:[]},
+          } : {}),
         adaptiveVersion: adaptivePolicy.version,
         ...(intent && !intent.experimentId && !setup.retest ? {verifySettling: true as const} : {}),
         sequence: true, continueOnMiss: true, outputTiming: reportsOutputTiming(i.runtime, i.executor),
@@ -3183,6 +3278,12 @@ Deno.serve(async (req) => {
         message: "Reading a new baseline for the unresolved pots.",
       };
       delete g.localSweep;
+      // A manual retry uses fresh isolated windows. Earlier greedy proposals
+      // remain observable and review-only across that change of policy.
+      if (g.greedy) {
+        for (const m of g.matches) g.evidence![m.pot].isolated = true;
+        delete g.greedy;
+      }
       // Only the operator-selected source pots get another trial. A new
       // miss reinstates the guard before the next pot is evaluated.
       g.unanswered = g.unanswered?.filter(p => !remaining.some(index => r!.setup.pots[index].pot === p));

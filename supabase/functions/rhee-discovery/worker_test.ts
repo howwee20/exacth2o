@@ -1145,6 +1145,9 @@ const pair = (name: string, key: string, channel: number) => ({
 });
 // One pot: baseline, one pulse, then `rise` happens and the verdict is read.
 async function trial(pot: number, rise: string | null) {
+  // Fast machines can otherwise stamp two independent mock reads in
+  // the same millisecond. Leave scripted stale-read fixtures untouched.
+  if (reader === normal) reader = key => { skew++; return normal(key); };
   await until(() => run.progress.phase === "receipt");
   check(commands.at(-1)!.pot === pot, "the pulse went to pot " + pot);
   confirm();
@@ -2238,13 +2241,14 @@ Deno.test("AutoPair and create verifies a falling winner without another pulse o
   }
 });
 
-Deno.test("hands-off start survives a closed tab through two batches and one launch", options, async () => {
+for (const fleet of [false,true]) Deno.test("hands-off start survives a closed tab through two batches and one launch, fleet "+fleet, options, async () => {
   const batches: number[] = [], launched: any[] = [];
   const previous = curve[0];
   try {
     curve[0] = 110.68;
     const w = await wholeRun({pots:35, sensors:39, handsOff:true});
     const t = w.target;
+    if (fleet) localFleet(t,w.truth);
     check(t.progress.handoffVersion === 1, "durable intent");
     // No user requests after start. Only one-use scheduler tickets can advance the worker.
     install = b => {
@@ -2412,3 +2416,198 @@ for (const fault of ["unrelated", "same probe", "earlier rise", "early gap", "tw
       "a signal with missing or conflicting evidence must stay held "+fault);
   });
 }
+
+// Two boards behind the controller's shared serial mutex. Each scheduler tick
+// polls the same receipt, and no browser requests are made after start.
+function localFleet(t: any, truth: (p: number) => string, fault = "") {
+  const jobs = new Map<string, any>();
+  const asked: string[][] = [];
+  let negotiated = 0, reread = false;
+  sweepMock = ({ id, keys, existing, stop }) => {
+    if (existing && !jobs.has(id)) {
+      negotiated++;
+      return json({ error: "Local sweep unavailable" }, 409);
+    }
+    if (!existing) {
+      const start = Date.now();
+      const now = t.progress,
+        post = now.phase === "observe" && start >= now.openingWatch.due;
+      const missing = fault === "disconnect"
+        ? [truth(1)].filter((k) => keys.includes(k))
+        : fault === "retry" && post && !reread
+        ? [truth(1)]
+        : [];
+      if (missing.length) reread = true;
+      const rows = keys.filter((k: string) => !missing.includes(k)).map(
+        (key: string, i: number) => {
+          const began = start + Math.floor(i * 26 / 39) * 1450;
+          let raw = 2000;
+          for (const c of commands) {
+            if (
+              !c.pot || c.status !== "succeeded" ||
+              (fault === "quiet" && c.pot === 1)
+            ) continue;
+            const source = fault === "duplicate" && c.pot === 2
+              ? truth(1)
+              : truth(c.pot);
+            if (source === key) {
+              raw += fault === "weak" && c.pot === 1
+                ? 1.5
+                : 40;
+            }
+          }
+          return { key, began, c: began + 1450, raw };
+        },
+      );
+      if (post) asked.push(keys);
+      jobs.set(id, {
+        id,
+        keys,
+        rows,
+        missing,
+        start,
+        end: start + Math.ceil(keys.length * 26 / 39) * 1450,
+      });
+    }
+    const j = jobs.get(id);
+    if (stop) j.end = Date.now();
+    return json({
+      ...j,
+      rows: j.rows.filter((r: any) => r.c <= Date.now()),
+      end: j.end <= Date.now() ? j.end : null,
+    });
+  };
+  return { asked, negotiated: () => negotiated };
+}
+
+Deno.test(
+  "greedy fleet completes 35 clean pots unattended under five minutes each including setup",
+  options,
+  async () => {
+    const w = await wholeRun({ pots: 35, sensors: 39, handsOff: true });
+    const fleet = localFleet(w.target, w.truth);
+    const out = await w.drive(), g = w.target.progress;
+    console.log("Greedy fleet simulation", out);
+    check(
+      fleet.negotiated() === 1 && g.readerProtocol === 2 &&
+        g.greedy.rows.length === 35,
+      "automatic fleet selection",
+    );
+    check(
+      out.right === 35 && out.wrongMatches === 0 && out.pulses === 35 &&
+        out.minutes < 175 &&
+        out.status === "applying" && g.handoffPhase === "install",
+      JSON.stringify(out),
+    );
+    check(
+      fleet.asked.length === 70 && fleet.asked.every((a) => a.length === 39),
+      "every proof needs the complete fleet",
+    );
+    check(
+      commands.every((c, i) =>
+        !i ||
+        Date.parse(c.started_at) - Date.parse(commands[i - 1].started_at) <
+          300000
+      ),
+      "pulse spacing",
+    );
+  },
+);
+
+for (const fault of ["quiet", "duplicate", "weak", "retry", "disconnect"]) {
+  Deno.test(
+    "greedy reader protects the handoff on " + fault,
+    options,
+    async () => {
+      const w = await wholeRun({ pots: 4, sensors: 8, handsOff: true });
+      const fleet = localFleet(w.target, w.truth, fault);
+      const out = await w.drive(), g = w.target.progress;
+      check(
+        out.pulses === 4 && !out.wrongMatches && g.greedy && out.minutes < 20,
+        JSON.stringify(out),
+      );
+      if (fault === "retry") {
+        check(
+          out.right === 4 && out.status === "applying" &&
+            fleet.asked.some((a) => a.length === 1),
+          "only reread the missing sensor",
+        );
+      } else {
+        check(
+          out.status === "review" && !g.handoffPhase,
+          "unresolved or weak rows never auto-install",
+        );
+        if (fault === "weak") {
+          check(
+            out.right === 4 && !g.evidence[1].adaptive &&
+              !g.evidence[1].isolated,
+            "weak rise proposed for review",
+          );
+        } else if (fault === "duplicate") {
+          check(
+            out.right === 2 && g.missing.sort().join() === "1,2",
+            "revoke both claims",
+          );
+        } else {check(
+            out.right === 3 && g.missing.join() === "1" &&
+              g.evidence[2].isolated,
+            "no cascade from one miss",
+          );}
+      }
+    },
+  );
+}
+
+Deno.test(
+  "greedy proposals require repeatable timed raw and VWC readings and two-sided separation",
+  options,
+  async () => {
+    const { scorePulse, greedyMatches } = await import("./greedy.ts");
+    const ks = ["B:A", "B:a"];
+    const sample = (c: number, v = 0) => ({
+      c,
+      t: c,
+      raw: 2000 + v * 100,
+      v: 20 + v,
+    });
+    const b = Object.fromEntries(ks.map((k) => [k, [sample(1), sample(2)]]));
+    const after = (x: number, y: number) => ({
+      "B:A": [sample(67003, x), sample(67004, x)],
+      "B:a": [sample(67003, y), sample(67004, y)],
+    });
+    const row = (p: number, x: number, y: number) =>
+      scorePulse(p, ks, b, after(x, y), 3, 7003, 67003);
+    const early = row(13, .031, .01),
+      real = row(79, 1.85, .013),
+      peer = row(28, .01, .55);
+    for (const rows of [[early, real, peer], [peer, real, early]]) {
+      const m = greedyMatches(rows);
+      check(
+        m.size === 2 && m.get(79) === "B:A" && m.get(28) === "B:a",
+        "weak early claim must yield regardless of order",
+      );
+    }
+    check(
+      !greedyMatches([row(1, .04, .025)]).size &&
+        !greedyMatches([row(1, .04, 0), row(2, .035, 0)]).size,
+      "ties in both directions",
+    );
+    check(!greedyMatches([row(1, .029, 0)]).size, "no guess on noise");
+    for (
+      const change of ["missing", "early", "repeat", "raw", "reversed", "spike"]
+    ) {
+      const a = after(.4, 0);
+      if (change === "missing") a["B:a"].pop();
+      if (change === "early") a["B:A"][0].c--;
+      if (change === "repeat") a["B:A"][1].c--;
+      if (change === "raw") a["B:A"][1].raw = NaN;
+      if (change === "reversed") a["B:A"][1].raw = 1999;
+      if (change === "spike") a["B:A"][1] = sample(67004, .01);
+      let accepted = false;
+      try {
+        accepted = !!scorePulse(1, ks, b, a, 3, 7003, 67003).candidate;
+      } catch { /* invalid acquisition */ }
+      check(!accepted, "unsafe candidate on " + change);
+    }
+  },
+);
