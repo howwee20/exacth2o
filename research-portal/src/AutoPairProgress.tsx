@@ -58,14 +58,24 @@ export function AutoPairProgress({ run, busy, onAction, onPot, onUse }: {
     ? "Pot " + run.pot + " · " + (run.waitUntil && run.waitUntil > Date.now() ? "Baseline at " + new Date(run.waitUntil).toLocaleTimeString() : run.settling ? "Rechecking" : run.scan?.holdUntil && run.scan.holdUntil > Date.now() ? "Reader retrying" :
       step === 2 && run.recheckAt ? "Scan at " + new Date(run.recheckAt).toLocaleTimeString() : steps[step] + (pass && step !== 1 ? " " + pass + "/2" : ""))
     : run.status === "applying" ? "Saving" : run.status === "ready" ? "Paired" : ended ? (review ? "Review matches" : complete ? "Paired" : /^Autopair stopped/i.test(run.message) ? "Stopped" : "Review results") : "AutoPair";
-  const reason = (pot: number) => pending.has(pot) ? "Waiting for an earlier pot to be verified" : run.evidence?.[pot]?.reason ?? (valveDoubt.includes(pot) ? "Valve close not confirmed" : pot === paused ? run.message!.replace(/\.$/, "") : "No match");
+  const reason = (pot: number) => {
+    if (pending.has(pot)) return "Waiting for an earlier pot to be verified";
+    const evidence = run.evidence?.[pot], weak = evidence?.weak;
+    if (weak && evidence.reason === "No VWC rise") {
+      return (weak.sustained ? "Sustained low rise" : "Weak signal") + " on " + weak.key +
+        " · peak +" + fixed(weak.peak, 3) + " VWC points · below the pairing threshold";
+    }
+    return evidence?.reason ?? (valveDoubt.includes(pot) ? "Valve close not confirmed" :
+      pot === paused ? run.message!.replace(/\.$/, "") : "No match");
+  };
   const tested = paired + flagged.length;
   return <section className="ap-progress" aria-label="AutoPair progress">
     <div className="ap-line">
-      <p role="status"><b>{now}</b><span>{paired}/{total} {review ? "matched" : "paired"}</span>{flagged.length > 0 && <span>{flagged.length} flagged</span>}{!!run.flagged?.length && <span>{run.flagged.length} left out</span>}</p>
+      <p role="status"><b>{now}</b><span>{paired}/{total} {(active || ended) && proposals.length ? "matched" : "paired"}</span>{flagged.length > 0 && <span>{flagged.length} flagged</span>}{!!run.flagged?.length && <span>{run.flagged.length} left out</span>}</p>
       {active && onAction && (run.owner || run.canClose) &&
         <button type="button" className="px-button is-small" disabled={busy} aria-label="Stop Autopair" onClick={() => onAction("stop")}>Stop</button>}
     </div>
+    {active && proposals.length > 0 && <p role="status">{proposals.length === 1 ? "One match needs" : proposals.length + " matches need"} review before saving.</p>}
     {run.handsOff && (active || run.status === "applying") && <p role="status">You can close this tab. The experiment starts when every match is verified.</p>}
     {run.handoffError && !complete && <p role="alert">{run.handoffError}</p>}
     <div className="ap-bar" role="progressbar" aria-label="Pots tested" aria-valuemin={0} aria-valuemax={total} aria-valuenow={tested}>
@@ -75,14 +85,16 @@ export function AutoPairProgress({ run, busy, onAction, onPot, onUse }: {
       <li key={label} data-state={n < step ? "done" : n === step ? "now" : "next"} aria-current={n === step ? "step" : undefined}>{label}</li>)}</ol>}
     <ol className="ap-pots">{pots.map(({ pot }) => {
       const state = potState(run, pot), match = run.matches.find(m => m.pot === pot);
+      const proposed = (active || ended) && state === "matched" && run.reviewPots?.includes(pot);
       const detail = match ? match.sensorKey.slice(match.sensorKey.lastIndexOf(":") + 1) : "";
       return <li key={pot}><button type="button" data-state={state} style={{ "--pot": autoPairColor(pots, pot) } as CSSProperties}
-        aria-label={`Pot ${pot}, ${stateText[state]}${match ? ` to ${match.sensorKey}` : state === "flagged" ? `, ${reason(pot)}` : ""}`}
+        aria-label={`Pot ${pot}, ${proposed ? "proposed match" : stateText[state]}${match ? ` to ${match.sensorKey}` : state === "flagged" ? `, ${reason(pot)}` : ""}`}
         title={match ? `${match.sensorKey} · +${fixed(match.delta, 2)} VWC points` : state === "flagged" ? reason(pot) : stateText[state]}
         onClick={() => onPot(pot)}><i aria-hidden="true" /><b>{pot}</b>{detail && <span>{detail}</span>}</button></li>;
     })}</ol>
     {review && <div className="ap-flagged">
       <p>Verify these probe responses before saving the pairings and continuing setup.</p>
+      {proposals.some(m => run.evidence?.[m.pot]?.isolated) && <p>AutoPair detected distinct responses after earlier pots showed no rise. Check the traces for delayed water before confirming.</p>}
       <ul aria-label="Proposed matches">{proposals.map(m => <li key={m.pot}>
         <b>Pot {m.pot}</b><span>{m.sensorKey} · +{fixed(m.delta, 2)} VWC points</span>
       </li>)}</ul>

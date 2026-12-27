@@ -42,6 +42,7 @@ import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
 import {autoPairPolicy,twoSweep} from "../_shared/two-sweep.mjs";
 import {adaptivePolicy, adaptiveSweep} from "../_shared/adaptive-sweep.mjs";
 import type {AdaptiveEvidence} from "../_shared/adaptive-sweep.d.mts";
+import { type HeldMatch, inspectWindow, isolatedResponse, LATE_MS, type WeakSignal } from "./window-review.ts";
 type Phase =
   | "baseline"
   | "pulse"
@@ -108,7 +109,7 @@ type Progress = {
   // An unanswered pulse can still account for a later unbound probe. Keep its
   // dependent observations out of matches and out of the install payload.
   unanswered?: number[];
-  pending?: Record<number, { match: Match; sources: number[]; reason: string }>;
+  pending?: Record<number, HeldMatch & { checked?: boolean }>;
   settling?: { checkFlat?: true; seen?: string[]; rounds: number; unsteady?: number; earlier: Record<string, Sample[]>; after: number };
   quietUntil?: number; // no baseline is read before this: an earlier pulse's water may still be arriving
   loose?: Record<string, number>; // sensors that rose in a pot's window without becoming that pot's match
@@ -127,7 +128,7 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { flatCheck?: true; rises: Rise[]; complete: boolean; reason: string; postVwc?: number[]; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
+    { isolated?: true; weak?: WeakSignal; flatCheck?: true; rises: Rise[]; complete: boolean; reason: string; postVwc?: number[]; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
   >;
   watch?: Watch;
   reads?: Record<string, ReadNote>; // last outcome for every eligible probe
@@ -226,14 +227,12 @@ function requireData<T>(
 }
 // One outlet at a time.
 const oneByOne = (g: Progress) => g.sequence === true && !g.singlePot;
-// The isolation window is a minimum wait, not proof that all the water has arrived.
-const LATE_MS = 10 * 60_000;
 const neverStops = (g: Progress) => g.continueOnMiss === true && g.rule === 2 && oneByOne(g) && !g.series;
 // Time limits follow the real pace: a full pass over 85 sensors takes about 7 minutes.
 // Explicit retries can release a pending observation recorded by an older matcher.
 // Keep these mixed-policy batches in review even when the retry itself was strong.
 const reviewPots = (g: Progress) => g.matches.filter(m =>
-  g.handoffError || (g.adaptiveVersion === adaptivePolicy.version && (g.evidence?.[m.pot]?.adaptive?.review ?? true))
+  g.handoffError || g.evidence?.[m.pot]?.isolated || (g.adaptiveVersion === adaptivePolicy.version && (g.evidence?.[m.pot]?.adaptive?.review ?? true))
 ).map(m => m.pot);
 const passMs = (g: Progress) => g.candidates.length * (g.readMs ?? 0) * 1.25;
 const baselineAgeMs = (g: Progress) => Math.max(15 * 60_000, 1.5 * passMs(g));
@@ -885,6 +884,7 @@ function leaveOutSilent(r: Run, i: Inventory, silent: string[], keys: string[]) 
   if (!neverStops(g) || g.phase !== "baseline" || !silent.length) return false;
   if (silent.length >= keys.length) throw new Outage("No sensor answered on " + i.machine.label + ".");
   g.leftOut = [...(g.leftOut ?? []), ...silent.map((key) => ({ key, by: "auto", at: Date.now() }))];
+  withdrawProposals(g, silent, "Probe stopped responding");
   g.probes = g.probes.filter((p) => !silent.includes(p.key));
   g.baseline = {};
   resetScans(g);
@@ -962,7 +962,7 @@ function quietWindow(g: Progress, keys: string[], late: boolean) {
 async function strictScan(r:Run,i:Inventory) {
   const g=r.progress, base=g.phase==="baseline", pot=r.setup.pots[g.potIndex].pot;
   const reader=i.machine.reader;if(!reader)throw noReader(i.machine);
-  const assigned=new Set(g.matches.map(p=>p.sensorKey));
+  const assigned=new Set(reservedMatches(g).map(p=>p.sensorKey));
   const eligible=runProbes(r.setup,i,g).filter(p=>!assigned.has(p.key));
   const keys=eligible.map(p=>p.key).sort();
   if(!keys.length||keys.length!==g.probes.filter(p=>!assigned.has(p.key)).length||
@@ -970,6 +970,8 @@ async function strictScan(r:Run,i:Inventory) {
     // Another experiment took or returned a sensor. Before this pot's water, the pot is simply
     // judged against the sensors that are free now, from a fresh baseline.
     if(!keys.length||!neverStops(g)||!base)throw Error("Eligible probes changed. Review the fleet.");
+    withdrawProposals(g, g.probes.filter(p => !eligible.some(n => n.id === p.id && n.key === p.key))
+      .map(p => p.key), "Eligible probe changed");
     g.probes=runProbes(r.setup,i,g);g.baseline={};resetScans(g);
   }
   g.candidates=keys;
@@ -1137,6 +1139,7 @@ async function strictScan(r:Run,i:Inventory) {
     throw Error("Other watering overlapped this trial. Review the response before advancing.");
   }
   finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason, best ? metrics : null, flatCheck);
+  if (adaptive && !r.setup.retest && g.outputTiming && g.archive) await reviewWindows(r);
 }
 
 async function verifySettledWinner(
@@ -1173,13 +1176,85 @@ function stable(keys: string[], points: Record<string, Sample[]>) {
   return keys.every(k => points[k]?.length === 2 && Math.abs(points[k][1].v - points[k][0].v) <= 0.1 + 1e-9);
 }
 
+// A response observed after a miss is a reviewable match, never a reservation.
+// Keep sampling that probe through the rest of the batch and any operator retry.
+// A second claim (including a transient one) withdraws the proposal.
+const reservedMatches = (g: Progress) => g.matches.filter(m => !g.evidence?.[m.pot]?.isolated);
+
+function withdrawProposals(g: Progress, keys: string[], reason: string) {
+  if (!keys.length) return;
+  for (const m of g.matches) {
+    if (!g.evidence?.[m.pot]?.isolated || !keys.includes(m.sensorKey)) continue;
+    g.matches = g.matches.filter(candidate => candidate !== m);
+    if (!g.missing.includes(m.pot)) g.missing.push(m.pot);
+    g.evidence[m.pot].reason = reason;
+    (g.loose ??= {})[m.sensorKey] = m.pot;
+  }
+}
+
+async function reviewWindows(r: Run) {
+  const g = r.progress, current = g.archive!, evidence = g.evidence!;
+  const held = Object.values(g.pending ?? {}).filter(p => !p.checked);
+  const windows = new Map<number, NonNullable<ReturnType<typeof inspectWindow>>>();
+  const add = (t: Trace) => {
+    const e = evidence[t.pot];
+    if (!e?.complete || !e.coverage?.recorded || e.coverage.short.length || e.coverage.blind.length ||
+        e.coverage.eligible !== t.eligible?.length) return;
+    const w = inspectWindow(t);
+    if (!w) return;
+    if (w.weak && e.reason === "No VWC rise") e.weak = w.weak;
+    windows.set(t.pot,w);
+  };
+  add(current);
+  if (!held.length || g.unconfirmed?.length) return;
+  // Only fetch the necessary receipts when a new response needs them. This also
+  // handles trials completed before this worker took over an existing run.
+  const needed = new Set(held.flatMap(p => [p.match.pot,...p.sources]));
+  needed.delete(current.pot);
+  if (needed.size) {
+    try {
+      const history = await db.from("rhee_discovery_traces").select("pot,command_id,trace")
+        .eq("run_id",r.id).in("pot",[...needed]).order("saved_at",{ascending:false})
+        .abortSignal(AbortSignal.timeout(8000));
+      if (history.error || !history.data) return;
+      const loaded = new Set<number>();
+      for (const row of history.data) {
+        if (!needed.has(row.pot) || loaded.has(row.pot)) continue;
+        loaded.add(row.pot);
+        if (row.trace?.pot === row.pot && row.trace.command === row.command_id) add(row.trace);
+      }
+    } catch {
+      // Missing history cannot release a hold or interrupt the next outlet.
+      return;
+    }
+  }
+  for (const p of held) {
+    const {match:m, sources} = p, e = evidence[m.pot];
+    if (!windows.has(m.pot) || !sources.every(pot => windows.has(pot))) continue;
+    p.checked = true;
+    if (!e?.adaptive || !e.complete || e.reason !== "Inconsistent rise" || !g.missing.includes(m.pot) ||
+        g.selectedValves?.[m.pot] !== m.valveKey || g.loose?.[m.sensorKey] !== undefined ||
+        g.leftOut?.some(k => k.key === m.sensorKey) || !g.probes.some(k => k.key === m.sensorKey) ||
+        g.matches.some(x => x.sensorKey === m.sensorKey || x.pot === m.pot) ||
+        held.some(other => other !== p && other.match.sensorKey === m.sensorKey) ||
+        !sources.every(pot => evidence[pot]?.reason === "No VWC rise" && g.unanswered?.includes(pot)) ||
+        !isolatedResponse(p, windows)) continue;
+    e.isolated = true;
+    e.adaptive.review = true;
+    e.reason = "Matched";
+    g.matches.push(m);
+    g.missing = g.missing.filter(pot => pot !== m.pot);
+    delete g.pending![m.pot];
+  }
+  if (r.status === "review") g.message = g.matches.length + " of " + r.setup.pots.length + " pots matched. Review the results.";
+}
+
 function unanswered(g: Progress, pot: number) {
   if (!(g.unanswered ??= []).includes(pot)) g.unanswered.push(pot);
 }
 
-// A later rise alone cannot distinguish a dry outlet from water still
-// arriving at an earlier one. Only an independently identified source
-// (e.g. a successful operator retry) can release that observation.
+// Start with a hold. A completed negative window can release an isolated
+// proposal for review. Ambiguous responses still need a verified source.
 function recordMatch(g: Progress, m: Match) {
   const sources = (g.unanswered ?? []).filter(p => p !== m.pot && !g.matches.some(other => other.pot === p));
   if (neverStops(g) && !m.installed && sources.length) {
@@ -1488,6 +1563,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     const crossings = g.deferred?.[pot]?.seen ?? (best ? [best.key] : []);
     // A single spike or a contested rise cannot account for this pulse.
     if (!best) unanswered(g, pot);
+    withdrawProposals(g, crossings, "Sensor conflict");
     // A second claim on a withheld response invalidates both. Never
     // release it just because its original source was retried.
     for (const { match } of Object.values(g.pending ?? {})) {
@@ -1611,8 +1687,11 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   resetScans(g);
   // Two recent, complete confirmation passes can double as the next baseline.
   // The worker rechecks eligibility, stability and age before the next pulse.
-  if(g.rule===2)g.candidates=g.candidates.filter(k=>!g.matches.some(m=>m.sensorKey===k));
-  // An unanswered pulse remains unresolved and holds subsequent candidates.
+  if (g.rule === 2) {
+    const reserved = new Set(reservedMatches(g).map(m => m.sensorKey));
+    g.candidates = g.candidates.filter(k => !reserved.has(k));
+  }
+  // Keep unanswered pulses on the record even when a later match is isolated.
   // Only a fully observed, quiet late check can supply the next baseline on a miss.
   const reuse = complete && (!unmatched || flatCheck) && g.candidates.every((key) => {
     const samples = g.after[key];
@@ -3001,7 +3080,7 @@ Deno.serve(async (req) => {
       checkSelection(i, r.setup, r.progress.matches);
       // New trials use the fleet candidate set. Old records retain their original selection logic.
       const allowed = m.singleProbePattern;
-      const eligible = r.progress.rule===2 ? runProbes(r.setup,i,r.progress).filter(p=>!r!.progress.matches.some(m=>m.sensorKey===p.key))
+      const eligible = r.progress.rule===2 ? runProbes(r.setup,i,r.progress).filter(p=>!reservedMatches(r!.progress).some(m=>m.sensorKey===p.key))
         : unpairedProbes(i).filter(probe=>!allowed || allowed.test(probe.key.slice(probe.key.lastIndexOf(":")+1)));
       requireData(await db.rpc("start_rhee_single_pot", {
         run_id: r.id, expected_revision: r.revision, target_pot: body.pot, eligible_probes: eligible,
@@ -3088,6 +3167,7 @@ Deno.serve(async (req) => {
       // Only the operator-selected source pots get another trial. A new
       // miss reinstates the guard before the next pot is evaluated.
       g.unanswered = g.unanswered?.filter(p => !remaining.some(index => r!.setup.pots[index].pot === p));
+      for (const held of Object.values(g.pending ?? {})) delete held.checked;
       delete g.settling;
       delete g.openingWatch;
       delete g.quietUntil;

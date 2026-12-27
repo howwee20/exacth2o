@@ -324,7 +324,16 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
   }
   if (req.method === "PATCH") {
     const patch = await req.json();
-    for (const row of rows) Object.assign(row, structuredClone(patch));
+    // Mirror the archive trigger. Keep the last trace on the test run as well
+    // so existing assertions can inspect the exact data sent to persistence.
+    for (const row of rows) {
+      Object.assign(row, structuredClone(patch));
+      const trace = patch.progress?.archive;
+      if (name === "rhee_discovery_runs" && trace?.command &&
+          !traceRows.some(t => t.run_id === row.id && t.command_id === trace.command)) {
+        traceRows.unshift({run_id:row.id, pot:trace.pot, command_id:trace.command, trace:structuredClone(trace)});
+      }
+    }
     if (!(req.headers.get("Prefer") ?? "").includes("return=representation")) {
       return new Response(null, { status: 204 });
     }
@@ -1364,7 +1373,7 @@ Deno.test("a long controller outage ends the run with the remaining pots flagged
   check(out.status === "review" && pulses <= 2 && !out.wrongMatches && g.matches.length + left.length === 4 &&
     left.length >= 2 && /has not reported recently/.test(g.evidence[left.at(-1)!].reason), JSON.stringify(out) + JSON.stringify(g.evidence));
 });
-Deno.test("a silent pulse holds later unbound observations while every pot is still tested", options, async () => {
+Deno.test("a miss holds unsettled observations but independent repeat winners are reviewable", options, async () => {
   const none = await wholeRun({ pots: 4, sensors: 40, wrong: { 2: null } }), a = await none.drive();
   const held = (trial: typeof none) => [3,4].every(p =>
     trial.target.progress.pending[p].match.sensorKey === trial.truth(p) &&
@@ -1373,8 +1382,9 @@ Deno.test("a silent pulse holds later unbound observations while every pot is st
     none.target.progress.missing.join() === "2,3,4" && held(none), "no response: " + JSON.stringify(a));
   const w = await wholeRun({ pots: 4, sensors: 40, tauMs: 60000 });
   const shared = await wholeRun({ pots: 4, sensors: 40, tauMs: 60000, wrong: { 2: w.truth(1) } }), b = await shared.drive();
-  check(b.status === "review" && b.pulses === 4 && b.right === 1 && !b.wrongMatches &&
-    shared.target.progress.missing.join() === "2,3,4" && held(shared), "another pot's sensor: " + JSON.stringify(b));
+  check(b.status === "review" && b.pulses === 4 && b.right === 3 && !b.wrongMatches &&
+    shared.target.progress.missing.join() === "2" &&
+    [3,4].every(p => shared.target.progress.evidence[p].isolated && shared.target.progress.evidence[p].adaptive.review), "another pot's sensor: " + JSON.stringify(b));
 });
 Deno.test("a sensor that drops out is left out before water and the run finishes without it", options, async () => {
   const w = await wholeRun({ pots: 4, sensors: 40, bad: (k, n) => k === "Q1:3" && n > 1 }), out = await w.drive();
@@ -2323,12 +2333,54 @@ for (const fault of ["late","weak","stale","spike","held"]) {
     const data = await w.drive(), g = w.target.progress;
     check(data.status==="review" && data.pulses===(fault==="held"?2:1), JSON.stringify(data));
     if (fault==="held") {
-      check(g.evidence[1].flatCheck && g.pending?.[2]?.match.sensorKey===key && !g.matches.length,
-        "a later rise could still belong to the earlier valve");
+      check(g.evidence[1].flatCheck && g.matches.length===1 && g.matches[0].pot===2 &&
+        g.matches[0].sensorKey===key && g.missing.join()==="1" && g.evidence[2].isolated &&
+        g.evidence[2].adaptive.review && !g.handoffPhase && !g.intent.experimentId,
+        "a quiet earlier valve cannot suppress an isolated, review-only match");
+      const stale=await w.call({action:"apply", id:w.target.id, matched:true});
+      check(stale.error?.includes("confirm") && w.target.status==="review" && commands.length===2,
+        "a stale tab cannot install a response recovered after a miss");
     } else {
       check(!g.evidence[1].flatCheck, "changed data passed as quiet");
       if (fault==="late") check(counts[0]>=144 && g.matches[0]?.sensorKey===key, "delayed response needs a second late capture");
       else check(!g.matches.length && g.missing.includes(1),"unreliable data must stay unresolved");
+    }
+  });
+}
+
+for (const fault of ["claim","spike","disconnect","missing archive","clean"]) {
+  Deno.test("a recovered match stays under observation through the batch: "+fault,options,async()=>{
+    const w=await wholeRun({pots:3,sensors:36,handsOff:true});
+    const k=w.list[8], second=w.list[6];
+    let seen=false;
+    reader=key=>{
+      const g=w.target.progress, pot=g.potIndex+1;
+      const post=g.phase==="observe" && Date.now()>=g.openingWatch.due;
+      if(pot===2 && fault==="missing archive")traceRows=[];
+      if(pot===3 && key===k){
+        seen=true;
+        if(fault==="disconnect" && g.phase==="baseline")return json({error:"The probe returned no valid reading."},503);
+      }
+      const newClaim=pot===3 && key===k && (fault==="claim" || (fault==="spike" && !g.settling && g.pass===0));
+      const wet=post && ((pot===2 && key===k) || newClaim || (pot===3 && key===second && fault==="clean"));
+      skew+=5800;
+      return json({sensorKey:key,rawValue:wet?1890:1830,capturedAt:new Date().toISOString()});
+    };
+    const data=await w.drive(),g=w.target.progress,status=(await w.call({action:"status"})).run;
+    check(seen && data.pulses===3 && data.status==="review" && !g.intent.experimentId && !g.handoffPhase,
+      "no second pulse or unreviewed launch: "+JSON.stringify(data));
+    if(fault==="clean"){
+      check(status.reviewPots.join()==="2,3" && g.missing.join()==="1" &&
+        g.matches[0].sensorKey===k && g.matches[1].sensorKey===second && !status.pendingPots.length,
+        "multiple independent responses should survive a dry pot");
+      check((await w.call({action:"apply",id:w.target.id,matched:true,reviewRevision:w.target.revision-1})).error,
+        "a stale confirmation cannot save either proposal");
+    }else if(fault==="missing archive"){
+      check(g.pending[2]?.match.sensorKey===k && !g.matches.length,"missing history must preserve the hold");
+    }else{
+      check(!g.matches.length && g.missing.includes(2) &&
+        g.evidence[2].reason===(fault==="disconnect"?"Probe stopped responding":"Sensor conflict"),
+        "second claim or dropout must withdraw the proposal: "+JSON.stringify(data));
     }
   });
 }

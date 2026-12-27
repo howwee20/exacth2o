@@ -84,3 +84,69 @@ Deno.test("pot 1 positive: without the wet board the same pulse stays unresolved
   const ranked = rankResponses(before, after, visible);
   if (clearResponse(ranked, true)) throw Error("a dry bystander must not match: " + JSON.stringify(ranked[0]));
 });
+
+import { inspectWindow, isolatedResponse } from "./window-review.ts";
+
+// Recorded-time pattern in milliseconds, independent of probe names or pot order.
+function timedTrial(pot: number, rise: number[], first = 1_000_000 + pot * 900_000) {
+  const eligible = ["x:B","x:b","y:d","x:f","x:D"];
+  const point = (c: number, d=0) => ({v:9+d, c, t:c+12, raw:1800+d*60});
+  const byKey = (get:(k:string) => ReturnType<typeof point>[]) =>
+    Object.fromEntries(eligible.map(k => [k,get(k)]));
+  return {
+    pot, seconds:7, single:false, command:"c"+pot, openedAt:first, closedAt:first+7000,
+    queuedAt:first-1000, acknowledgedAt:first+8600, baselinePasses:2, comparisonPasses:2,
+    recheckAt:first+67000, eligible,
+    before:byKey(()=>[point(first-170000),point(first-80000)]),
+    after:byKey(k=>rise.map((d,j)=>point(first+[86000,300000,750000,970000,1170000,1390000][j],k==="x:b"?d:0))),
+  };
+}
+function isolatedTrial(prior=timedTrial(1,[0,0,0]), next=timedTrial(2,[.6,.5])) {
+  const windows=new Map<number,NonNullable<ReturnType<typeof inspectWindow>>>();
+  for (const t of [prior,next]) {
+    const w=inspectWindow(t);
+    if(w)windows.set(t.pot,w);
+  }
+  return isolatedResponse({match:{name:"B",pot:2,sensorKey:"x:b",valveKey:"0x20:2",delta:.5},
+    reason:"Matched",sources:[1]}, windows);
+}
+Deno.test("a verified late negative clears only an isolated two-pass candidate",()=>{
+  if (!isolatedTrial()) throw Error("complete late negative held a distinct match");
+  const rejected = [
+    timedTrial(1,[0,0]), timedTrial(1,[0,.11,0]), timedTrial(1,[.02,.032,.038]),
+    timedTrial(1,[0,0,.05]),timedTrial(1,[0,0,0],1_200_000+900_000)
+  ];
+  for(const t of rejected) if(isolatedTrial(t))throw Error("uncertain negative accepted");
+  for(const fault of ["silent","stale","partial","short","missing","early","raw","timing","duplicate","gap"]){
+    const t=timedTrial(1,[0,0,0]), k="x:B", points=t.after[k];
+    if(fault==="silent")delete t.after[k];
+    if(fault==="stale")points[1].c=points[0].c;
+    if(fault==="partial")points.pop();
+    if(fault==="short")for(const a of Object.values(t.after))a[2].c=t.closedAt+605000;
+    if(fault==="missing")t.before[k].pop();
+    if(fault==="early")points[0].c=t.openedAt-5;
+    if(fault==="raw")points[1].raw=0;
+    if(fault==="timing")t.closedAt+=1000;
+    if(fault==="duplicate")t.eligible[0]=t.eligible[1];
+    if(fault==="gap")t.eligible.splice(1,1);
+    if(isolatedTrial(t))throw Error(fault+" not held");
+  }
+  const rival=timedTrial(2,[.6,.5]);
+  rival.after["x:B"][0].v+=.12;
+  if(isolatedTrial(undefined,rival))throw Error("early peer spike missed");
+  for (const changes of [[0,.6,.5],[.6,0],[.5,.2],[.04,.03]]) {
+    if(isolatedTrial(undefined,timedTrial(2,changes)))throw Error("incorrect response promoted");
+  }
+});
+Deno.test("subthreshold patterns are diagnostics only and require separation from peers",()=>{
+  for(const changes of [[.016,.020,.034],[.010,.016,.039],[.056,.055,.052,.048,.043,.036]]){
+    const t=timedTrial(1,changes), w=inspectWindow(t);
+    if(w?.winner || w?.weak?.key!=="x:b" || w.weak.sustained!==(changes.length>3))
+      throw Error("wrong diagnostic");
+    t.after["x:B"]=structuredClone(t.after["x:b"]);
+    if(inspectWindow(t)?.weak)throw Error("competing response mislabelled");
+  }
+  for (const changes of [[0,0,.046],[.03,.03,-.01],[.01,.012,.015]]) {
+    if(inspectWindow(timedTrial(1,changes))?.weak)throw Error("noise shown as weak response");
+  }
+});
