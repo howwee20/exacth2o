@@ -1391,7 +1391,11 @@ Deno.test("unrelated experiment watering is isolated, overlapping water leaves t
     const out = await w.drive();
     const g = w.target.progress;
     check(added && out.status === "review" && !out.wrongMatches && (own ? out.right === 3 :
-      out.right === 0 && g.missing.join() === "1,2,3" && [2,3].every(p=>g.pending[p].match.sensorKey===w.truth(p)) &&
+      out.right === 0 && g.missing.join() === "1,2,3" &&
+      // The still-soaking first probe also rises by 0.106 points during pot 2.
+      // Neither response may be installed, even if pot 1 is later identified.
+      g.evidence[2].reason === "Multiple probes rose" && !g.pending[2] &&
+      g.pending[3].match.sensorKey === w.truth(3) && g.pending[3].sources.join() === "1,2" &&
       g.evidence[1].reason === "Other watering overlapped this trial"), own + JSON.stringify(out));
   }
 });
@@ -1520,7 +1524,7 @@ Deno.test("local sweeps run the two-pass rule, remove the matched key and hold o
 
 Deno.test("both reader protocols score blinded addresses from two baselines and two confirmations identically",options,async()=>{
   const original=[...curve];
-  const scenarios=["threshold","below","double","different","missing","early","retest","wrong-pair","baseline-missing","second-baseline-missing"];
+  const scenarios=["threshold","relative","below","double","different","missing","early","retest","wrong-pair","baseline-missing","second-baseline-missing"];
   const seed=crypto.getRandomValues(new Uint32Array(1))[0];
   console.log("Blinded fleet test seed",seed);
   try {
@@ -1543,7 +1547,7 @@ Deno.test("both reader protocols score blinded addresses from two baselines and 
         if(g.phase==="baseline")return g.pass===0?19960:20040;
         if(g.phase==="observe" && Date.now()>=(g.openingWatch?.due??Infinity)){
           const up=scenario==="double"?(key===winner||key===other):scenario==="different"?key===(g.pass===0?winner:other):key===winner;
-          return 20000+(up?(scenario==="below"?299:300):0);
+          return 20000+(up?(scenario==="below"?99:scenario==="relative"?299:300):0);
         }
         return 20000;
       };
@@ -1568,7 +1572,21 @@ Deno.test("both reader protocols score blinded addresses from two baselines and 
       confirmTimed(7);await tick(t);const due=t.progress.openingWatch.due;
       check(due-Date.parse(commands[0].result.pulses[0].closedAt)===60000,"wait from confirmed closure");
       await until(()=>t.status==="review",220,t);
-      check((scenario==="threshold"||scenario==="retest"||silentBaseline) ? t.progress.matches.length===1&&t.progress.matches[0].sensorKey===winner : t.progress.matches.length===0&&t.progress.missing.includes(pot),scenario+" protocol "+transport+" "+t.progress.message);
+      check((scenario==="threshold"||scenario==="relative"||scenario==="retest"||silentBaseline) ? t.progress.matches.length===1&&t.progress.matches[0].sensorKey===winner : t.progress.matches.length===0&&t.progress.missing.includes(pot),scenario+" protocol "+transport+" "+t.progress.message);
+      if(scenario==="relative"){
+        const status=(await call({action:"status",id:t.id})).run;
+        check(status.reviewPots.join()===String(pot),"below the old cutoff requires explicit review");
+        check((await call({action:"apply",id:t.id})).error?.includes("Review"),"no implicit install");
+        check((await call({action:"apply",id:t.id,reviewRevision:t.revision-1})).error?.includes("Review"),"reject stale approval");
+        check(t.status==="review" && commands.length===1,"review cannot write to the controller");
+        const submitted:any[]=[];
+        install=batch=>submitted.push(batch);
+        try { await call({action:"apply",id:t.id,reviewRevision:status.retryRevision}); }
+        finally { install=null; }
+        check(submitted.length===1 && submitted[0].commands.length===1 &&
+          submitted[0].commands[0].payload.sensor_key===winner && submitted[0].commands[0].payload.disable_watering,
+          "explicit confirmation only submits the proposed, disabled pairing");
+      }
       if(scenario==="missing"){
         check(t.progress.evidence[pot].reason==="Missing reading from "+other, "the flag names only the sensor that missed its confirmation: "+t.progress.evidence[pot].reason);
       }
@@ -1718,6 +1736,9 @@ for (const protocol of [1, 2]) {
     const first = truth(1);
     check(first === "Q1:2" && t.progress.leftOut.some((p: any) => p.key === first && p.by === "auto"), "expected a baseline timeout");
     check(commands.length === 4 && t.progress.matches.length === 0, "never guess after an unanswered outlet");
+    // Simulate resuming a saved pre-upgrade review without promoting its pending evidence.
+    delete t.progress.adaptiveVersion;
+    for(const row of Object.values(t.progress.evidence) as any[]) delete row.adaptive;
     t.progress.leftOut.push({key: "operator:excluded", by: "operator", at: Date.now()});
     const retry = async () => {
       const reply = await call({ action: "retry", id: t.id, retryRevision: t.revision });
@@ -1731,6 +1752,9 @@ for (const protocol of [1, 2]) {
     await retry();
     check(commands.map(c => c.pot).join() === "1,2,3,4,1,1", "only the unanswered source should be retried");
     check(!t.progress.missing.length && t.progress.matches.length === 4, "reconnected source should release the other matches");
+    const shown=(await call({action:"status",id:t.id})).run;
+    check(t.progress.adaptiveVersion===1 && shown.reviewPots.sort().join()==="2,3,4",
+      "an explicit retry upgrades scoring and requires review of legacy proposals");
   });
 }
 for (const protocol of [1,2]) {
@@ -2036,4 +2060,76 @@ Deno.test("a claimed pulse with a missing, conflicting or misrouted refusal neve
     await tick(w.target);
     check(w.target.status==="review" && w.target.progress.unconfirmed?.[0]?.pot===1 && commands.length===1,"must hold "+edit);
   }
+});
+
+// Optional private replay. Only captured raw values enter the mock reader.
+// No field names, order or labels are used by the production matcher.
+const capturedFile = Deno.env.get("AUTOPAIR_RHEE_TRACES");
+if (capturedFile) Deno.test("four recorded pulses through the dispatcher with rolling baselines", options, async () => {
+  const trials = JSON.parse(await Deno.readTextFile(capturedFile)).map((row:any)=>row.trace)
+    .filter((t:any)=>t.seconds===7 && t.recheckAt).sort((a:any,b:any)=>a.openedAt-b.openedAt);
+  check(trials.length===4, "expected four recorded trials");
+  for(const transport of [1,2]){
+    twoMachines();
+    run.status="closed";
+    benchKeys=Object.keys(trials[0].before);
+    benchOutlets=4;
+    for (const k of benchKeys) asked[k]=0;
+    machineRows[1]={...benchRecord(),autopair_reader_version:transport};
+    const start=await act({projectId:BENCH.project_id,action:"start",version:2,setup:benchSetup([1,2,3,4])});
+    const t=others[0];
+    check(!!start.run,"start fresh replay: "+start.error);
+    const baselineReads:number[]=[], confirmationReads:number[]=[];
+    const value=(key:string)=>{
+      const g=t.progress, trial=trials[g.potIndex], baseline=g.phase==="baseline";
+      if(!baseline && (g.phase!=="observe" || Date.now()<g.openingWatch.due))
+        return trial.before[key][1].raw;
+      (baseline?baselineReads:confirmationReads).push(g.potIndex);
+      const data=baseline?trial.before[key]:trial.after[key].filter((a:any)=>a.c>=trial.recheckAt);
+      return data[g.pass].raw;
+    };
+    reader=key=>{skew+=5000;return json({sensorKey:key,rawValue:value(key),capturedAt:new Date().toISOString()})};
+    const jobs=new Map();
+    sweepMock=({id,keys,existing})=>{
+      if(existing)return json(jobs.get(id));
+      const start=Date.now();skew+=100;
+      const rows=keys.map((key:string)=>({key,began:start,c:Date.now(),raw:value(key)}));
+      jobs.set(id,{id,keys,start,end:Date.now(),rows,missing:[]});
+      return json({id,keys,start,end:null,rows:[],missing:[]});
+    };
+    for(let n=0;n<400 && t.status==="running";n++){
+      skew+=5000;
+      if(t.progress.phase==="receipt" && commands.at(-1)?.status==="queued")confirmTimed(7);
+      await tick(t);
+    }
+    const g=t.progress;
+    // A separately computed reference ranks the smaller change in raw counts,
+    // using each recorded baseline, independent of the worker's rolling baseline.
+    const expected=trials.map((trial:any)=>benchKeys.map(key=>{
+      const [b1,b2]=trial.before[key], post=trial.after[key].filter((s:any)=>s.c>=trial.recheckAt);
+      return {key,rise:Math.min(post[0].raw,post[1].raw)-(b1.raw+b2.raw)/2};
+    }).sort((a,b)=>b.rise-a.rise)[0].key);
+    check(t.status==="review" && commands.length===4 && g.matches.map((m:any)=>m.sensorKey).join()===expected.join(),
+      "replay candidates: "+JSON.stringify({matches:g.matches,missing:g.missing,reason:g.message,problems:Object.values(g.evidence).map((e:any)=>e.reason)}));
+    check(baselineReads.length===80 && confirmationReads.length===308,"exactly two initial sweeps and two per outlet: "+baselineReads.length+" "+confirmationReads.length);
+    check(g.matches.filter((m:any)=>g.evidence[m.pot].adaptive?.review).map((m:any)=>m.pot).join()==="1,2,3","new decisions are proposals");
+  }
+});
+
+Deno.test("a competing pulse during the last confirmation read vetoes the winner", options, async () => {
+  const w = await wholeRun({pots:1,sensors:4});
+  const inner=reader;
+  let added=false;
+  reader=(key,n)=>{
+    const g=w.target.progress;
+    if(!added && g.phase==="observe" && g.pass===1 && g.cursor===3) {
+      added=true;
+      commands.unshift({client_request_id:"overlap",pot:8,command_type:"manual_water",status:"succeeded",
+        requested_at:new Date().toISOString(),payload:{valve_keys:["0x20:8"]}});
+    }
+    return inner(key,n);
+  };
+  const out=await w.drive();
+  check(added && out.status==="review" && w.target.progress.matches.length===0 &&
+    w.target.progress.evidence[1].reason==="Other watering overlapped this trial","last-pass water cannot become a proposal");
 });

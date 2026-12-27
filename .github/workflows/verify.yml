@@ -124,6 +124,7 @@ jobs:
           node --test supabase/functions/_shared/machine-scope.test.mjs
           node --test supabase/functions/_shared/watering-rule.test.mjs
           node --test supabase/functions/_shared/autopair-readiness.test.mjs
+          node --test scripts/two-sweep.test.mjs scripts/adaptive-sweep.test.mjs
           npm test --prefix controller/control-executor
           npm test --prefix controller-release/walker-telemetry-publisher
           npm test --prefix platform/controller-simulator

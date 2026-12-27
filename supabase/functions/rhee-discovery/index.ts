@@ -39,6 +39,8 @@ import {
 import { appendCapture, openingSamples, sinceRecheck, latestThree, RECHECK_MS, type OpeningWatch } from "./trial-clock.ts";
 import { isRunId, SAVED_STATUSES, savedRecord } from "./record.ts";
 import {autoPairPolicy,twoSweep} from "../_shared/two-sweep.mjs";
+import {adaptivePolicy, adaptiveSweep} from "../_shared/adaptive-sweep.mjs";
+import type {AdaptiveEvidence} from "../_shared/adaptive-sweep.d.mts";
 type Phase =
   | "baseline"
   | "pulse"
@@ -80,6 +82,7 @@ type FieldPlan = {
 };
 type Progress = {
   intent?: {draft: Record<string, unknown>; alerts?: {enabled:boolean; bounds:{min:string; max:string}|null}; experimentId?: string; revision?: string; phase:"pairing"|"creating"};
+  adaptiveVersion?: 1;
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // Opt in at creation. Never change the continuation policy of an in-flight run.
   continueOnMiss?: boolean;
@@ -116,7 +119,7 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { rises: Rise[]; complete: boolean; reason: string; firstRiseMs?: number; coverage?: Coverage }
+    { rises: Rise[]; complete: boolean; reason: string; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
   >;
   watch?: Watch;
   reads?: Record<string, ReadNote>; // last outcome for every eligible probe
@@ -219,6 +222,11 @@ const oneByOne = (g: Progress) => g.sequence === true && !g.singlePot;
 const LATE_MS = 10 * 60_000;
 const neverStops = (g: Progress) => g.continueOnMiss === true && g.rule === 2 && oneByOne(g) && !g.series;
 // Time limits follow the real pace: a full pass over 85 sensors takes about 7 minutes.
+// Explicit retries can release a pending observation recorded by an older matcher.
+// Keep these mixed-policy batches in review even when the retry itself was strong.
+const reviewPots = (g: Progress) => g.matches.filter(m =>
+  g.adaptiveVersion === adaptivePolicy.version && (g.evidence?.[m.pot]?.adaptive?.review ?? true)
+).map(m => m.pot);
 const passMs = (g: Progress) => g.candidates.length * (g.readMs ?? 0) * 1.25;
 const baselineAgeMs = (g: Progress) => Math.max(15 * 60_000, 1.5 * passMs(g));
 const observeMs = (g: Progress) => Math.max(30 * 60_000, (g.settling ? 16 : 5) * passMs(g) + 10 * 60_000);
@@ -377,6 +385,7 @@ const visible = (
       continueOnMiss: r.progress.continueOnMiss === true,
       // A held observation is re-evaluated when the source is identified. It
       // is not itself a request to pulse another outlet.
+      reviewPots: reviewPots(r.progress),
       pendingPots: Object.keys(r.progress.pending ?? {}).map(Number),
       retryRevision: r.progress.continueOnMiss && r.status === "review" ? r.revision : undefined,
       settling: !!r.progress.settling,
@@ -990,13 +999,17 @@ async function strictScan(r:Run,i:Inventory) {
     }
     g.phase="pulse";g.command=crypto.randomUUID();g.openingWatch={command:g.command,cursor:0,samples:{}};g.message="Baseline ready for pot "+pot;return;
   }
-  const judge=twoSweep(keys,g.baseline,g.after,g.openedAt??NaN,g.openingWatch?.due??NaN);
-  const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:deltas.every(d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9)})).sort((a,b)=>b.delta-a.delta);
+  // Freeze policy for a running trial. An explicit retry starts a new timed baseline.
+  const adaptive = g.adaptiveVersion === adaptivePolicy.version && neverStops(g);
+  const decide = adaptive ? adaptiveSweep : twoSweep;
+  const judge = decide(keys,g.baseline,g.after,g.openedAt??NaN,g.openingWatch?.due??NaN);
+  const metrics = "adaptive" in judge ? (judge.adaptive as AdaptiveEvidence | null) : null;
+  const rises=judge.comparisons.map(({key,deltas})=>({key,delta:Math.min(...deltas),rawDelta:(points[key][1].raw??0)-((g.baseline[key][0].raw??0)+(g.baseline[key][1].raw??0))/2,strong:judge.winner===key,sustained:judge.winner===key || deltas.every(d=>d>=autoPairPolicy.minRiseVwcPoints-1e-9)})).sort((a,b)=>b.delta-a.delta);
   let best=rises.find(x=>x.key===judge.winner)??null;
   let reason = judge.reason;
   if (g.continueOnMiss && oneByOne(g) && !g.series) {
     if (judge.missing.length) throw Error("Missing or stale confirmation. Check the probes.");
-    const steady = stable(keys, points);
+    const crossingFloor = adaptive ? adaptivePolicy.minimum : autoPairPolicy.minRiseVwcPoints;
     const previous = g.settling;
     // The display trace is capped. The decision must remember every probe
     // crossing, including one seen only in a discarded middle round.
@@ -1004,10 +1017,12 @@ async function strictScan(r:Run,i:Inventory) {
     const crossings = new Set(previous?.seen);
     for (const {key, mean} of judge.comparisons) {
       const samples = [...(early[key] ?? []), ...(previous?.earlier[key] ?? []), ...points[key]];
-      if (samples.some(s => s.v - mean >= autoPairPolicy.minRiseVwcPoints - 1e-9)) crossings.add(key);
+      if (samples.some(s => s.v - mean >= crossingFloor - 1e-9)) crossings.add(key);
     }
     const seen = [...crossings];
     if (seen.length > 1) best = null;
+    const steady = stable(keys, points) || (!!best && !!metrics?.falling &&
+      stable(keys.filter(key => key !== judge.winner), points));
     // The sweeps just judged began at `asked`. With no rise yet, this valve stays alone until a
     // sweep that began after the late window has also shown nothing.
     const asked = previous?.after ?? g.openingWatch?.due ?? Date.now();
@@ -1038,7 +1053,7 @@ async function strictScan(r:Run,i:Inventory) {
       // A unique repeat winner that just needed to settle is already known.
       // Remove it from the next candidate pool so its continued soak cannot
       // be mistaken for the next pot. Only genuinely late wins wait for review.
-      const original = twoSweep(keys, g.baseline, Object.fromEntries(
+      const original = decide(keys, g.baseline, Object.fromEntries(
         keys.map(key => [key, previous.earlier[key].slice(0, 2)])
       ), g.openedAt!, g.openingWatch!.due!);
       if (!best || original.winner !== best.key) {
@@ -1048,7 +1063,11 @@ async function strictScan(r:Run,i:Inventory) {
       }
     }
   }
-  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason);
+  // A point-reader pass may spend 40 s in I/O after the tick's first check.
+  if (adaptive && best && await otherWatering(r, i)) {
+    throw Error("Other watering overlapped this trial. Review the response before advancing.");
+  }
+  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason, best ? metrics : null);
 }
 
 function stable(keys: string[], points: Record<string, Sample[]>) {
@@ -1353,12 +1372,12 @@ async function scan(r: Run, i: Inventory) {
   const best = (g.series || oneByOne(g)) && winner && winner.delta < .3 ? null : winner;
   finishScan(r,i,pot,complete,cov,rises,best,best?"Clear response":gap||(!complete?"Incomplete readings":rises.length?"No distinct, sustained rise":"No rise recorded"));
 }
-function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string) {
+function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string, metrics?:AdaptiveEvidence|null) {
   const g=r.progress;
-  const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason};
+  const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason,...(metrics ? {adaptive:metrics} : {})};
   if (best && g.timing && g.openedAt) {
     const base=g.rule===2 ? (g.baseline[best.key][0].v+g.baseline[best.key][1].v)/2 : g.baseline[best.key]?.at(-1)?.v;
-    const first=[...(openingSamples(g.openingWatch,g.openedAt)[best.key]??[]),...(g.after[best.key]??[])].find(s=>s.c !== undefined && base !== undefined && s.v-base>=.3);
+    const first=[...(openingSamples(g.openingWatch,g.openedAt)[best.key]??[]),...(g.after[best.key]??[])].find(s=>s.c !== undefined && base !== undefined && s.v-base>=(metrics?.required ?? autoPairPolicy.minRiseVwcPoints)-1e-9);
     if (first?.c) g.evidence![pot].firstRiseMs=first.c-g.openedAt;
   }
   if (neverStops(g)) {
@@ -1431,7 +1450,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   g.lastPot = pot;
   g.archive = liveTrace(r, i.machine)!;
   if (neverStops(g) && !g.pending?.[pot] && !g.matches.some((m) => m.pot === pot)) {
-    for (const rise of rises) if (rise.delta >= autoPairPolicy.minRiseVwcPoints - 1e-9 && g.loose?.[rise.key] === undefined) (g.loose ??= {})[rise.key] = pot;
+    for (const rise of rises) if (rise.delta >= (g.adaptiveVersion ? adaptivePolicy.minimum : autoPairPolicy.minRiseVwcPoints) - 1e-9 && g.loose?.[rise.key] === undefined) (g.loose ??= {})[rise.key] = pot;
   }
   // A second clear claim on a pending delayed sensor makes both ambiguous.
   // Keep both claims together so neither wins by being scored first.
@@ -1486,8 +1505,8 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     ? (g.queue.shift() ?? r.setup.pots.length)
     : g.potIndex + 1;
   resetScans(g);
-  // Recent post-pulse measurements can seed the next pot. Always take one new
-  // reading per probe and run the ordinary stability check before opening a valve.
+  // Two recent, complete confirmation passes can double as the next baseline.
+  // The worker rechecks eligibility, stability and age before the next pulse.
   if(g.rule===2)g.candidates=g.candidates.filter(k=>!g.matches.some(m=>m.sensorKey===k));
   const reuse = complete && !unmatched && g.candidates.every((key) => {
     const samples = g.after[key];
@@ -1510,7 +1529,7 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
       " pots matched. Review the results.";
   } else {
     g.phase = "baseline";
-    g.message = "Collecting a fresh baseline for pot " +
+    g.message = (reuse ? "Checking the recent baseline for pot " : "Collecting a fresh baseline for pot ") +
       r.setup.pots[g.potIndex].pot;
   }
 }
@@ -2464,7 +2483,7 @@ Deno.serve(async (req) => {
       }, 409);
     }
     const m = await machineFor(project, device);
-    if (action === "machine") return reply({ machine: shownMachine(m), autoPairPolicy });
+    if (action === "machine") return reply({ machine: shownMachine(m), autoPairPolicy, adaptivePolicy });
     if (action === "readiness") return reply({ readiness: await readinessFor(m) });
     let r = await current(m);
     if (action === "graph") {
@@ -2582,6 +2601,7 @@ Deno.serve(async (req) => {
       const order = setup.pots.flatMap((p, index) => held.has(p.pot) ? [] : [index]);
       const progress: Progress = {
         ...(intent ? {intent} : {}),
+        adaptiveVersion: adaptivePolicy.version,
         sequence: true, continueOnMiss: true, outputTiming: reportsOutputTiming(i.runtime, i.executor),
         darkAtStart: [...i.darkAdapters], selectedValves, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
         evidence: Object.fromEntries([...held.keys()].map((pot) => [pot, { rises: [], complete: false, reason: "Valve close not confirmed" }])),
@@ -2838,6 +2858,7 @@ Deno.serve(async (req) => {
       };
       const g = {
         ...retryProgress,
+        ...(neverStops(r.progress) ? {adaptiveVersion:adaptivePolicy.version} : {}),
         phase: "baseline",
         potIndex,
         queue,
@@ -2897,6 +2918,10 @@ Deno.serve(async (req) => {
       // A finished run never holds the experiment back. It is made from the pots that matched;
       // the others stay on the record as flagged and can be paired in a later run.
       const g = r.progress, got = new Set(g.matches.map((m) => m.pot));
+      // An old browser's automatic apply cannot install a new, review-only decision.
+      if (reviewPots(g).length && body.reviewRevision !== r.revision) {
+        return reply({error:"Review the proposed probe matches and confirm them before saving."}, 409);
+      }
       const left = r.setup.pots.filter((p) => !got.has(p.pot));
       if (body.matched === true && g.continueOnMiss && got.size && left.length) {
         const kept = await table().update({

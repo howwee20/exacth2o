@@ -71,7 +71,7 @@
     "rules": [
       {
         "id": "matching.1",
-        "text": "Exactly one eligible probe must rise by at least 0.30 VWC points above its two-sweep baseline on both consecutive confirmation sweeps. A missing reading or another riser holds the pot without another pulse."
+        "text": "One probe must lead both confirmation sweeps in raw counts and VWC, rising above noise and at least four times as much as the nearest positive competitor. With only one probe left, it must rise at least 0.30 points. A missing reading or competing rise holds the pot without an automatic second pulse."
       }
     ]
   },
@@ -84,7 +84,7 @@
       },
       {
         "id": "one-pot-at-a-time.2",
-        "text": "The next outlet waits for a match."
+        "text": "The next outlet waits for the previous trial to finish. A missed response can put later matches on hold."
       },
       {
         "id": "one-pot-at-a-time.3",

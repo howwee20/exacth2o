@@ -884,7 +884,7 @@ function ExperimentBuilderContent({
       if(saved&&deviceId&&(phase==="apply"||phase==="create"))rememberCreation(projectId,deviceId,discovery.id,{...saved,phase:phase==="apply"?"applying":"creating"});
       void fn();
     };
-    if(discovery.status==="review")once("apply",()=>discoveryAction("apply"));
+    if(discovery.status==="review" && !discovery.reviewPots?.length)once("apply",()=>discoveryAction("apply"));
     if(discovery.status!=="ready")return;
     if(!usingRun)once("matches",continueWithMatches);
     else if(editing)return;

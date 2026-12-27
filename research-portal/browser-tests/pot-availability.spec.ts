@@ -250,7 +250,7 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   expect(controllerWrites).toEqual([]);
 });
 
-for(const result of ['matched','held','reloaded','flagged','valve fault'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
+for(const result of ['matched','adaptive','held','reloaded','flagged','valve fault'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
   await open(page,'/portal?view=new-experiment');
   const events:string[]=[];
   let run:Record<string,unknown>|null=null,saved=false,allowResult=result!=='reloaded';
@@ -274,7 +274,10 @@ for(const result of ['matched','held','reloaded','flagged','valve fault'] as con
       run={...run,phase:'baseline',pot,status:'running',message:'Baseline 1/2 · 1/23',missing:[]};
     }else if(b.action==='status'&&run?.status==='running'&&allowResult){
       run={...run,status:'review',phase:'review',finished:1,matches:result==='held'?[]:[match],missing:result==='held'?[pot]:[],message:result==='held'?'No sensor rose.':'Review the results.'};
-    }else if(b.action==='apply'){events.push('apply');run={...run,status:'ready',message:'Saved pairings confirmed.'};}
+      if(result==='adaptive')run={...run,reviewPots:[pot],retryRevision:43,matches:[{...match,delta:0.22}]};
+    }else if(b.action==='apply'){
+      if(result==='adaptive')expect(b.reviewRevision).toBe(43);
+      events.push('apply');run={...run,status:'ready',message:'Saved pairings confirmed.'};}
     else if(b.action==='claim_creation'){events.push('claim');run={...run,intent:{...run.intent,phase:'creating'}};}
     else if(b.action==='close'){events.push('close');run=null;}
     await route.fulfill({json:{run}});
@@ -312,6 +315,12 @@ for(const result of ['matched','held','reloaded','flagged','valve fault'] as con
     await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('No sensor rose');
     await expect(page.getByRole('region',{name:'AutoPair progress'})).toContainText('0/1 paired');
     expect(events).toEqual(['start']);return;
+  }
+  if(result==='adaptive'){
+    const panel=page.getByRole('region',{name:'AutoPair progress'});
+    await expect(panel.getByRole('list',{name:'Proposed matches'})).toContainText('D30GQN2D:M · +0.22 VWC points');
+    expect(events).toEqual(['start']);
+    await panel.getByRole('button',{name:'Confirm and continue with 1 pot'}).click();
   }
   await expect(page).toHaveURL(/experiment=pair-from-setup/);
   await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
