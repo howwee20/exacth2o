@@ -338,6 +338,9 @@ function ExperimentBuilderContent({
       .then(run=>{if(mounted)setSavedRun(run)}).catch(()=>{if(mounted)setSavedRun(null)});
     return ()=>{mounted=false};
   },[requestedRun,deviceId,recordingOnly,editing,scope]);
+  // A parent refresh can replace the navigation callback more often than the poll interval.
+  const openCreated = useRef(onCreated);
+  useEffect(() => { openCreated.current = onCreated; }, [onCreated]);
   const savedRecord=savedRun&&savedRun.id===requestedRun&&discovery?.id!==requestedRun?savedRun:null;
   useEffect(()=>{
     if(!discovery || usingRun || discoveryBusy || (requestedRun!==discovery.id && !["running","applying"].includes(discovery.status)))return;
@@ -347,7 +350,7 @@ function ExperimentBuilderContent({
         if (!mounted) return;
         if (run?.completedSlug && run.owner && run.id === requestedRun) {
           if (deviceId) rememberCreation(projectId,deviceId,run.id,null);
-          onCreated(run.completedSlug);
+          openCreated.current(run.completedSlug);
           return;
         }
         setDiscovery(run);
@@ -356,7 +359,7 @@ function ExperimentBuilderContent({
         .catch(e=>{if(mounted){setError(e.message);setDiscovery({...discovery})}});
     },4000);
     return ()=>{mounted=false;window.clearTimeout(timer)};
-  },[discovery,usingRun,discoveryBusy,requestedRun,scope]);
+  },[discovery,usingRun,discoveryBusy,requestedRun,scope,projectId,deviceId]);
   const testPaired = !editing && (retest || unpairedPots.size === 0);
   const nativeSetup=machine?.calibration || machine?.reason===noConfirmedOutlets;
   const selectedProbes=draft.assignments.flatMap(a=>{
