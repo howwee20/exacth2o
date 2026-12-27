@@ -2348,7 +2348,7 @@ for (const fault of ["late","weak","stale","spike","held"]) {
   });
 }
 
-for (const fault of ["claim","spike","disconnect","missing archive","clean"]) {
+for (const fault of ["claim","spike","disconnect","missing archive","failed claim","clean"]) {
   Deno.test("a recovered match stays under observation through the batch: "+fault,options,async()=>{
     const w=await wholeRun({pots:3,sensors:36,handsOff:true});
     const k=w.list[8], second=w.list[6];
@@ -2361,7 +2361,8 @@ for (const fault of ["claim","spike","disconnect","missing archive","clean"]) {
         seen=true;
         if(fault==="disconnect" && g.phase==="baseline")return json({error:"The probe returned no valid reading."},503);
       }
-      const newClaim=pot===3 && key===k && (fault==="claim" || (fault==="spike" && !g.settling && g.pass===0));
+      if(pot===3 && post && fault==="failed claim" && g.pass===1 && key===second)return json({error:"unavailable"},500);
+      const newClaim=pot===3 && key===k && (fault==="claim" || fault==="failed claim" || (fault==="spike" && !g.settling && g.pass===0));
       const wet=post && ((pot===2 && key===k) || newClaim || (pot===3 && key===second && fault==="clean"));
       skew+=5800;
       return json({sensorKey:key,rawValue:wet?1890:1830,capturedAt:new Date().toISOString()});
@@ -2382,5 +2383,32 @@ for (const fault of ["claim","spike","disconnect","missing archive","clean"]) {
         g.evidence[2].reason===(fault==="disconnect"?"Probe stopped responding":"Sensor conflict"),
         "second claim or dropout must withdraw the proposal: "+JSON.stringify(data));
     }
+  });
+}
+
+for (const fault of ["unrelated", "same probe", "earlier rise", "early gap", "two gaps"]) {
+  Deno.test("a late read failure only clears independently measured sensors: "+fault, options, async()=>{
+    const w=await wholeRun({pots:2,sensors:36,handsOff:true});
+    const gap=w.list[0], moved=w.list[3];
+    const target=fault==="same probe"?gap:fault==="earlier rise"?moved:w.list[6];
+    reader=key=>{
+      const g=w.target.progress, pot=g.potIndex+1;
+      const post=g.phase==="observe" && Date.now()>=g.openingWatch.due;
+      skew+=5800;
+      if(pot===1 && post && g.pass===1 && Boolean(g.settling)!==(fault==="early gap") &&
+        (key===gap || (fault==="two gaps" && key===w.list[2])))return json({error:"unavailable"},500);
+      const delta=!post?0:pot===1?(key===moved?3:0):key===target?60:0;
+      return json({sensorKey:key,rawValue:1830+delta,capturedAt:new Date().toISOString()});
+    };
+    const data=await w.drive(),g=w.target.progress;
+    check(data.pulses===2 && data.status==="review" && !g.handoffPhase && !g.intent.experimentId &&
+      g.evidence[1].reason.startsWith("Missing reading from ") && !g.evidence[1].complete &&
+      g.missing.includes(1),"miss must stay flagged without extra water "+JSON.stringify(data));
+    if(fault==="unrelated"){
+      check(g.matches.length===1 && g.matches[0].pot===2 && g.matches[0].sensorKey===target &&
+        g.evidence[2].isolated && g.evidence[2].adaptive.review,
+        "a different probe fully observed in both trials must be reviewable "+JSON.stringify(g.pending));
+    }else check(!g.matches.length && g.pending[2].match.sensorKey===target,
+      "a signal with missing or conflicting evidence must stay held "+fault);
   });
 }

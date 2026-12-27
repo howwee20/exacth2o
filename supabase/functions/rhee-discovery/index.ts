@@ -1183,6 +1183,16 @@ const reservedMatches = (g: Progress) => g.matches.filter(m => !g.evidence?.[m.p
 
 function withdrawProposals(g: Progress, keys: string[], reason: string) {
   if (!keys.length) return;
+  if (reason === "Sensor conflict") {
+    // A second claim on a withheld response invalidates both. Never
+    // release it just because its original source was retried.
+    for (const { match } of Object.values(g.pending ?? {})) {
+      if (!keys.includes(match.sensorKey)) continue;
+      delete g.pending![match.pot];
+      g.evidence![match.pot].reason = "Sensor conflict";
+      (g.loose ??= {})[match.sensorKey] = match.pot;
+    }
+  }
   for (const m of g.matches) {
     if (!g.evidence?.[m.pot]?.isolated || !keys.includes(m.sensorKey)) continue;
     g.matches = g.matches.filter(candidate => candidate !== m);
@@ -1198,9 +1208,12 @@ async function reviewWindows(r: Run) {
   const windows = new Map<number, NonNullable<ReturnType<typeof inspectWindow>>>();
   const add = (t: Trace) => {
     const e = evidence[t.pot];
-    if (!e?.complete || !e.coverage?.recorded || e.coverage.short.length || e.coverage.blind.length ||
-        e.coverage.eligible !== t.eligible?.length) return;
-    const w = inspectWindow(t);
+    if (!e) return;
+    const gap = e.complete ? undefined : t.eligible?.find(key =>
+      e.reason === "Missing reading from " + key && t.reads?.[key]?.state === "fault");
+    if (!gap && (!e.complete || !e.coverage?.recorded || e.coverage.short.length || e.coverage.blind.length ||
+        e.coverage.eligible !== t.eligible?.length)) return;
+    const w = inspectWindow(t,gap);
     if (!w) return;
     if (w.weak && e.reason === "No VWC rise") e.weak = w.weak;
     windows.set(t.pot,w);
@@ -1237,7 +1250,8 @@ async function reviewWindows(r: Run) {
         g.leftOut?.some(k => k.key === m.sensorKey) || !g.probes.some(k => k.key === m.sensorKey) ||
         g.matches.some(x => x.sensorKey === m.sensorKey || x.pot === m.pot) ||
         held.some(other => other !== p && other.match.sensorKey === m.sensorKey) ||
-        !sources.every(pot => evidence[pot]?.reason === "No VWC rise" && g.unanswered?.includes(pot)) ||
+        !sources.every(pot => g.unanswered?.includes(pot) &&
+          (evidence[pot]?.reason === "No VWC rise" || windows.get(pot)?.lateGap)) ||
         !isolatedResponse(p, windows)) continue;
     e.isolated = true;
     e.adaptive.review = true;
@@ -1564,14 +1578,6 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
     // A single spike or a contested rise cannot account for this pulse.
     if (!best) unanswered(g, pot);
     withdrawProposals(g, crossings, "Sensor conflict");
-    // A second claim on a withheld response invalidates both. Never
-    // release it just because its original source was retried.
-    for (const { match } of Object.values(g.pending ?? {})) {
-      if (!crossings.includes(match.sensorKey)) continue;
-      delete g.pending![match.pot];
-      g.evidence![match.pot].reason = "Sensor conflict";
-      (g.loose ??= {})[match.sensorKey] = match.pot;
-    }
   }
   const prior = best
     ? g.matches.find((m) => m.sensorKey === best.key)
@@ -2517,7 +2523,20 @@ function flagAndMoveOn(r: Run, pot: number, reason: string, rest = false) {
   const doubt = !!g.unconfirmed?.some((u) => !u.carried);
   // Water left this valve and the pot was not judged. Its sensor may still rise.
   const watered = !doubt && g.phase === "observe";
-  if (watered) unanswered(g, pot);
+  if (watered) {
+    unanswered(g, pot);
+    // Even a failed scan can disprove a previous assignment. An incomplete
+    // observation may revoke a proposed match but never establish one.
+    if (g.archive?.pot === pot && g.adaptiveVersion === adaptivePolicy.version) {
+      const t = g.archive;
+      const crossed = Object.keys(t.after).filter(key => {
+        const b = t.before[key];
+        return b?.length === 2 && t.after[key].some(a =>
+          a.v - (b[0].v + b[1].v) / 2 >= adaptivePolicy.minimum - 1e-9);
+      });
+      withdrawProposals(g, crossed, "Sensor conflict");
+    }
+  }
   const quietUntil = (g.openingWatch?.closedAt ?? Date.now()) + LATE_MS;
   const flag = (p: number) => {
     if (g.matches.some(m => m.pot === p)) return;

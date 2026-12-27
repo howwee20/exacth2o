@@ -36,6 +36,7 @@ type Window = {
   closed: number;
   last: number;
   trace: Trial;
+  lateGap?: string;
   winner: string | null;
   delta?: number;
   quiet: boolean;
@@ -98,7 +99,7 @@ function weakSignal(
 // Use acquisition times, not the order in which an HTTP response arrived.
 // Fully observed negatives must include a *later* sample from every probe.
 // Winners must come from the original two confirmations, never a later round.
-export function inspectWindow(t: Trial): Window | undefined {
+export function inspectWindow(t: Trial, missing?: string): Window | undefined {
   const { eligible: keys, openedAt: opened, closedAt: closed, recheckAt: due } =
     t;
   if (
@@ -138,6 +139,31 @@ export function inspectWindow(t: Trial): Window | undefined {
     }
     if (timed[key].length < 3 || a.at(-1)!.c! < closed + LATE_MS) late = false;
     last = Math.max(last, a.at(-1)!.c!);
+  }
+  // A failed final read cannot support a winner for this outlet. It can
+  // still provide negative evidence for a *different* sensor later. Require
+  // two full initial sweeps, a full third sweep and exactly one missing last
+  // sample from the fourth (or a later even) sweep. Never fill that gap.
+  if (missing !== undefined) {
+    const n = timed[missing]?.length;
+    if (
+      !n || n < 3 || n % 2 !== 1 || seen.size > 1 || keys.length < 2 ||
+      keys.some((k) =>
+        k !== missing && (timed[k].length !== n + 1 ||
+          timed[k].at(-1)!.c! < closed + LATE_MS)
+      )
+    ) return;
+    return {
+      pot: t.pot,
+      opened,
+      closed,
+      last,
+      trace: t,
+      quiet: false,
+      winner: null,
+      lateGap: missing,
+      weak: weakSignal(t, timed),
+    };
   }
   const result = adaptiveSweep(keys, t.before, first, opened, due);
   const winner = seen.size === 1 && result.winner && seen.has(result.winner)
@@ -181,12 +207,18 @@ export function isolatedResponse(
     // late response that would appear during the next two one-minute checks.
     // Require observed coverage through that interval before relaxing a hold.
     if (
-      !prior?.quiet ||
+      !prior || (!prior.quiet && !prior.lateGap) ||
       prior.last <
         prior.closed + LATE_MS + 2 * autoPairPolicy.waitAfterCloseMs ||
       prior.last >= trial.opened || prior.weak?.key === key ||
       prior.trace.command === trial.trace.command ||
       prior.closed + LATE_MS > baseline[1].c!
+    ) return false;
+    // Never use the partial trace as a baseline. The candidate must have
+    // independently stayed quiet through the late window and been measured
+    // twice again before the next valve opened.
+    if (
+      prior.lateGap && (prior.lateGap === key || baseline[0].c! <= prior.last)
     ) return false;
     const a = prior.trace.after[key], b = prior.trace.before[key];
     if (!a || !b || a.at(-1)!.c! > baseline[1].c!) return false;
