@@ -250,7 +250,7 @@ test('a researcher can set an idle AutoPair review aside without losing the draf
   expect(controllerWrites).toEqual([]);
 });
 
-for(const result of ['matched','adaptive','held','reloaded','flagged','valve fault'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
+for(const result of ['matched','adaptive','held','reloaded','flagged','valve fault','server'] as const)test('native AutoPair '+result+' from new experiment',async({page})=>{
   await open(page,'/portal?view=new-experiment');
   const events:string[]=[];
   let run:Record<string,unknown>|null=null,saved=false,allowResult=result!=='reloaded';
@@ -264,6 +264,12 @@ for(const result of ['matched','adaptive','held','reloaded','flagged','valve fau
     if(b.action==='start'){
       events.push('start');expect(b).toMatchObject({projectId:project,deviceId:device,setup:{name,retest:true,pots:[{pot}],existing:[]}});
       run={id:'native-run',intent:{draft:b.intent.draft,phase:'pairing'},projectId:project,deviceId:device,owner:true,system:'Test lab',sequence:true,workerVersion:2,status:'running',phase:'baseline',pot,finished:0,message:'Baseline 1/2 · 11/41',setup:b.setup,matches:[],missing:[]};
+      if(result==='server')run.handsOff=true;
+    }else if(result==='server' && b.action==='status' && run){
+      if(!b.followId)return route.fulfill({json:{run}});
+      expect(b.followId).toBe('native-run');
+      saved=true;
+      return route.fulfill({json:{run:{id:'native-run',projectId:project,deviceId:device,owner:true,status:'closed',completedSlug:slug}}});
     }else if(b.action==='status'&&run?.status==='running'&&allowResult&&['flagged','valve fault'].includes(result)){
       const valve=result==='valve fault';
       run={...run,continueOnMiss:true,phase:'review',status:'review',pot:undefined,finished:1,missing:[pot],retryRevision:98,
@@ -325,7 +331,7 @@ for(const result of ['matched','adaptive','held','reloaded','flagged','valve fau
   await expect(page).toHaveURL(/experiment=pair-from-setup/);
   await expect(page.getByRole('heading',{name,exact:true})).toBeVisible();
   await expect(page.getByRole('button',{name:'VWC',exact:true})).toHaveAttribute('aria-pressed','true');
-  expect(events).toEqual(['start','apply','preflight','claim','launch','close']);
+  expect(events).toEqual(result==='server'?['start']:['start','apply','preflight','claim','launch','close']);
 });
 
 test('valves finishing closing while looking at traces never arms or starts a valve',async({page})=>{

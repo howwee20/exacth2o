@@ -48,6 +48,7 @@ let online = () => true;
 let executorVersion = "exacth2o-control-executor/0.7.0+test";
 const healthyStatus = () => ({ valve_lock: { pulse_timing: 1, checked: true, locked: false, reason: null }, relay_boards_missing: [], sensor_boards_dark: [] });
 let piStatus: Record<string, unknown> = healthyStatus();
+let launch: ((b: any) => void) | null = null;
 let install: ((b: any) => void) | null = null;
 let others: any[] = [], machineRows: any[] = [], accessRows: any[] | null = null, second = false;
 const piCalls: { host: string; auth: string; key: string }[] = [], rpcBodies: any[] = [];
@@ -265,7 +266,11 @@ globalThis.fetch = (async (input: any, init: any = {}) => {
       ? new Response("<html>502 Bad Gateway</html>", { status: 502 })
       : new Response(null, { status: 204 });
   }
-  if (install && url.pathname === "/rest/v1/rpc/apply_rhee_discovery_batch") {
+  if (launch && url.pathname === "/rest/v1/rpc/finish_autopair_experiment") {
+    launch(await req.json());
+    return new Response(null, { status: 204 });
+  }
+  if (install && ["/rest/v1/rpc/apply_rhee_discovery_batch","/rest/v1/rpc/install_autopair_batch"].includes(url.pathname)) {
     install(await req.json());
     return new Response(null, { status: 204 });
   }
@@ -1269,6 +1274,7 @@ Deno.test("a paired pot still needs the retest choice before it can be watered",
 // ---------------------------------------------------------------- any number of pots
 // A whole run at the pace measured on Rhee on December 1: 4.9 s a read, about 7 minutes a pass over 85 sensors.
 type Plant = {
+  handsOff?: boolean;
   pots: number; sensors: number; pulseSeconds?:number; readMs?: number; tauMs?: number; rise?: number;
   wrong?: Record<number, string | null>; bad?: (key: string, n: number, at: number) => boolean;
   offline?: (at: number) => boolean; gap?: (pot: number) => number; maxTicks?: number;
@@ -1296,7 +1302,10 @@ async function wholeRun(p: Plant) {
     method: "POST", headers: { Authorization: "Bearer user" },
     body: JSON.stringify({ projectId: BENCH.project_id, deviceId: BENCH.device_id, ...body }),
   }))).json();
-  const started = await call({ action: "start", version: 2, setup: benchSetup(Array.from({ length: p.pots }, (_, n) => n + 1)) });
+  const setup = benchSetup(Array.from({ length: p.pots }, (_, n) => n + 1));
+  const started = await call({action:"start", version:2, setup, ...(p.handsOff ? {
+    handsOff:true, intent:{draft:{name:setup.name, mode:setup.mode, assignments:[], questions:[]}}
+  } : {})});
   if (!started.run) throw Error("did not start: " + started.error);
   const target = others.at(-1)!;
   if(p.pulseSeconds)target.progress.timing=1;
@@ -2217,4 +2226,50 @@ Deno.test("AutoPair and create verifies a falling winner without another pulse o
   } finally {
     curve.splice(0, curve.length, ...original);
   }
+});
+
+Deno.test("hands-off start survives a closed tab through two batches and one launch", options, async () => {
+  const batches: number[] = [], launched: any[] = [];
+  const previous = curve[0];
+  try {
+    curve[0] = 110.68;
+    const w = await wholeRun({pots:35, sensors:39, handsOff:true});
+    const t = w.target;
+    check(t.progress.handoffVersion === 1, "durable intent");
+    // No user requests after start. Only one-use scheduler tickets can advance the worker.
+    install = b => {
+      check(t.status === "applying" && t.progress.handoffPhase === "install", "never depends on a browser");
+      batches.push(b.commands.length);
+      for (const {payload:c} of b.commands) {
+        const [boardSerialId,address] = c.sensor_key.split(":");
+        const [relayAddress,channel] = c.valve_key.split(":");
+        benchPairings.push({name:c.name, Sensor:{boardSerialId,address}, Valve:{relayAddress,address:channel},
+          Calibration:{name:"curve"}, WTCPercentLimit:-999999, MeasurementInterval:30000, ValveOpenTime:1000});
+      }
+      commands.push({batch_id:b.batch_id,status:"succeeded",completed_at:new Date().toISOString()});
+      t.revision++;
+      t.lease_until = null;
+      t.progress.batch = b.batch_id;
+    };
+    launch = b => {
+      launched.push(b);
+      Object.assign(t, {status:"closed", revision:t.revision+1, lease_until:null});
+      t.progress.experimentSlug = "bench";
+    };
+    const data = await w.drive();
+    check(data.right === 35 && t.status === "applying", JSON.stringify(data) + " " + JSON.stringify(t.progress.evidence[1]?.postVwc));
+    for (let n=0;n<9;n++) await tick(t);
+    check(t.status === "closed" && batches.join() === "19,16" && launched.length === 1, batches+" "+t.progress.message);
+    check(launched[0].reviewed_draft.assignments.length===35 && !launched[0].compiled_plan.commands.length,"sensing only");
+    const result = await w.call({action:"status",followId:t.id});
+    check(result.run?.completedSlug==="bench" && result.run.projectId === BENCH.project_id && result.run.deviceId === BENCH.device_id,"the watching owner gets the right experiment");
+  } finally { curve[0] = previous; launch = install = null; }
+});
+Deno.test("hands-off rejects a strong rise with physically invalid absolute calibration", options, async () => {
+  const w = await wholeRun({pots:2, sensors:6, handsOff:true, rise:65, tauMs:20000});
+  await w.drive();
+  check(w.target.status==="review" && w.target.progress.handoffError?.includes("soil curve"),
+    w.target.progress.message + " " + JSON.stringify(w.target.progress.evidence[1]?.postVwc));
+  const result = await w.call({action:"apply",id:w.target.id,reviewRevision:w.target.revision});
+  check(result.error?.includes("soil curve"),"stale tab cannot approve invalid calibration");
 });

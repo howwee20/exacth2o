@@ -66,6 +66,8 @@ export function AutoPairProgress({ run, busy, onAction, onPot, onUse }: {
       {active && onAction && (run.owner || run.canClose) &&
         <button type="button" className="px-button is-small" disabled={busy} aria-label="Stop Autopair" onClick={() => onAction("stop")}>Stop</button>}
     </div>
+    {run.handsOff && (active || run.status === "applying") && <p role="status">You can close this tab. The experiment starts when every match is verified.</p>}
+    {run.handoffError && !complete && <p role="alert">{run.handoffError}</p>}
     <div className="ap-bar" role="progressbar" aria-label="Pots tested" aria-valuemin={0} aria-valuemax={total} aria-valuenow={tested}>
       <i style={{ width: `${(100 * paired) / total}%` }} /><i data-state="flagged" style={{ width: `${(100 * flagged.length) / total}%` }} />
     </div>

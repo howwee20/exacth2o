@@ -343,7 +343,16 @@ function ExperimentBuilderContent({
     if(!discovery || usingRun || discoveryBusy || (requestedRun!==discovery.id && !["running","applying"].includes(discovery.status)))return;
     let mounted=true;
     const timer=window.setTimeout(()=>{
-      void discoveryRequest("status",{detail:Boolean(requestedRun)},scope).then(run=>{if(mounted){setDiscovery(run);if(run?.intent?.phase!=="creating")setError(null)}})
+      void discoveryRequest("status",{detail:Boolean(requestedRun),followId:requestedRun===discovery.id?discovery.id:undefined},scope).then(run=>{
+        if (!mounted) return;
+        if (run?.completedSlug && run.owner && run.id === requestedRun) {
+          if (deviceId) rememberCreation(projectId,deviceId,run.id,null);
+          onCreated(run.completedSlug);
+          return;
+        }
+        setDiscovery(run);
+        if(run?.intent?.phase!=="creating")setError(null);
+      })
         .catch(e=>{if(mounted){setError(e.message);setDiscovery({...discovery})}});
     },4000);
     return ()=>{mounted=false;window.clearTimeout(timer)};
@@ -775,7 +784,7 @@ function ExperimentBuilderContent({
         const testing=testPaired?[...unpaired,...paired]:unpaired;
         const pots=testing.sort((a,b)=>a.pot-b.pot), existing=testPaired?[]:paired;
         const intent = {draft, alerts:alerts.current?.snapshot(), ...(editing ? {experimentId:experiment?.databaseId, revision:experiment?.currentRevisionId} : {})};
-        const started=await discoveryRequest("start",{version:2,intent,setup:{name:draft.name.trim(),mode:draft.mode,curve:selectedCurve,pots,existing,...(testPaired?{retest:true}:{})}},scope);
+        const started=await discoveryRequest("start",{version:2,handsOff:!editing && !testPaired,intent,setup:{name:draft.name.trim(),mode:draft.mode,curve:selectedCurve,pots,existing,...(testPaired?{retest:true}:{})}},scope);
         if(!started?.id || !started.owner)throw Error("The controller did not confirm this run.");
         rememberCreation(projectId,deviceId!,started.id,{draft,alerts:alerts.current?.snapshot(),phase:"pairing"});
         ownStart.current=started.id;setDiscovery(started);openRun(started.id);
@@ -884,7 +893,7 @@ function ExperimentBuilderContent({
       if(saved&&deviceId&&(phase==="apply"||phase==="create"))rememberCreation(projectId,deviceId,discovery.id,{...saved,phase:phase==="apply"?"applying":"creating"});
       void fn();
     };
-    if(discovery.status==="review" && !discovery.reviewPots?.length)once("apply",()=>discoveryAction("apply"));
+    if(discovery.status==="review" && !discovery.handsOff && !discovery.handoffError && !discovery.reviewPots?.length)once("apply",()=>discoveryAction("apply"));
     if(discovery.status!=="ready")return;
     if(!usingRun)once("matches",continueWithMatches);
     else if(editing)return;

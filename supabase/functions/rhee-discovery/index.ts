@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { compileControlPlan, inventoryFromDeviceConfig } from "../experiment-builder/experiment-policy.mjs";
 import { normalizedValveKey } from "../_shared/installation-field-map.mjs";
 import { autopairReadiness } from "../_shared/autopair-readiness.mjs";
 import {
@@ -82,6 +83,11 @@ type FieldPlan = {
 };
 type Progress = {
   intent?: {draft: Record<string, unknown>; alerts?: {enabled:boolean; bounds:{min:string; max:string}|null}; experimentId?: string; revision?: string; phase:"pairing"|"creating"};
+  // Only a new, explicitly submitted create request can opt in. No session token is saved.
+  handoffVersion?: 1;
+  handoffPhase?: "install" | "launch";
+  handoffError?: string;
+  experimentSlug?: string;
   adaptiveVersion?: 1;
   // Only new AutoPair-and-create requests opt in. Saved decisions keep their original review policy.
   verifySettling?: true;
@@ -121,7 +127,7 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { rises: Rise[]; complete: boolean; reason: string; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
+    { rises: Rise[]; complete: boolean; reason: string; postVwc?: number[]; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
   >;
   watch?: Watch;
   reads?: Record<string, ReadNote>; // last outcome for every eligible probe
@@ -227,7 +233,7 @@ const neverStops = (g: Progress) => g.continueOnMiss === true && g.rule === 2 &&
 // Explicit retries can release a pending observation recorded by an older matcher.
 // Keep these mixed-policy batches in review even when the retry itself was strong.
 const reviewPots = (g: Progress) => g.matches.filter(m =>
-  g.adaptiveVersion === adaptivePolicy.version && (g.evidence?.[m.pot]?.adaptive?.review ?? true)
+  g.handoffError || (g.adaptiveVersion === adaptivePolicy.version && (g.evidence?.[m.pot]?.adaptive?.review ?? true))
 ).map(m => m.pot);
 const passMs = (g: Progress) => g.candidates.length * (g.readMs ?? 0) * 1.25;
 const baselineAgeMs = (g: Progress) => Math.max(15 * 60_000, 1.5 * passMs(g));
@@ -388,6 +394,8 @@ const visible = (
       // A held observation is re-evaluated when the source is identified. It
       // is not itself a request to pulse another outlet.
       reviewPots: reviewPots(r.progress),
+      handsOff: !!r.progress.handoffVersion && !r.progress.handoffError,
+      handoffError: r.progress.handoffError,
       pendingPots: Object.keys(r.progress.pending ?? {}).map(Number),
       retryRevision: r.progress.continueOnMiss && r.status === "review" ? r.revision : undefined,
       settling: !!r.progress.settling,
@@ -1422,6 +1430,11 @@ async function scan(r: Run, i: Inventory) {
 function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string, metrics?:AdaptiveEvidence|null) {
   const g=r.progress;
   const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason,...(metrics ? {adaptive:metrics} : {})};
+  if (best && g.handoffVersion) {
+    // Preserve the winning probe's actual calibrated sweeps, including negative values.
+    // Relative rise alone cannot prove that the absolute moisture value can drive irrigation.
+    g.evidence![pot].postVwc = (g.after[best.key] ?? []).slice(-2).map(sample => sample.v);
+  }
   if (best && g.timing && g.openedAt) {
     const base=g.rule===2 ? (g.baseline[best.key][0].v+g.baseline[best.key][1].v)/2 : g.baseline[best.key]?.at(-1)?.v;
     const first=[...(openingSamples(g.openingWatch,g.openedAt)[best.key]??[]),...(g.after[best.key]??[])].find(s=>s.c !== undefined && base !== undefined && s.v-base>=(metrics?.required ?? autoPairPolicy.minRiseVwcPoints)-1e-9);
@@ -2116,6 +2129,66 @@ async function receipt(r: Run, m: Machine) {
   resetScans(g);
   g.message = g.timing ? "Output off. Watching VWC until the one-minute recheck." : g.singlePot ? "Pulse confirmed. Reading the first sensor responses." : "Pulse confirmed. Waiting for water to reach the probes.";
 }
+function automaticHandoff(r: Run) {
+  const g = r.progress;
+  return g.handoffVersion === 1 && g.intent?.phase === "pairing" && !g.intent.experimentId &&
+    !r.setup.retest && !r.setup.existing?.length && !g.intent.alerts?.enabled &&
+    neverStops(g) && !g.handoffError && !g.unconfirmed?.length && !g.missing.length &&
+    !g.flagged?.length && !g.leftOut?.length && !g.unanswered?.length &&
+    !Object.keys(g.pending ?? {}).length && !Object.keys(g.deferred ?? {}).length &&
+    g.matches.length === r.setup.pots.length && !reviewPots(g).length &&
+    r.setup.pots.every(({pot}) => {
+      const evidence = g.evidence?.[pot];
+      return evidence?.complete && evidence.reason === "Matched" && evidence.adaptive?.review === false &&
+        g.matches.some(m => m.pot === pot && !m.installed && m.valveKey === g.selectedValves?.[pot]);
+    });
+}
+
+function calibrationIssue(r: Run) {
+  const g = r.progress;
+  if (!g.handoffVersion) return;
+  const invalid = g.matches.filter(({pot}) => {
+    const samples = g.evidence?.[pot]?.postVwc;
+    return samples?.length !== 2 || samples.some(v => !Number.isFinite(v) || v < 0 || v > 100);
+  });
+  if (invalid.length) return "Check the soil curve for pot " + invalid.map(m => m.pot).join(", ") +
+    ". Two readings within 0–100% VWC are required. Choose a verified calibration before starting.";
+}
+
+// The scheduled worker uses the same plan compiler as the signed-in experiment builder.
+// Both the install and launch RPCs fence the lease and revalidate the actor and inventory.
+async function continueHandoff(r: Run, i: Inventory) {
+  const g = r.progress;
+  if (!automaticHandoff(r) || calibrationIssue(r)) throw Error("Review these matches before continuing.");
+  const access = requireData(await db.from("portal_access").select("role")
+    .eq("project_id", r.project_id).eq("access_scope", "project").eq("user_id", r.owner_id).maybeSingle());
+  if (!["admin", "researcher"].includes(access?.role)) throw Error("Researcher access is required.");
+  if (g.handoffPhase === "install") return await apply(r, i);
+
+  const positions = new Map(g.matches.map(m => [m.name, {zone: Math.ceil(m.pot / 25), pot_number: m.pot}]));
+  const inventoryNow = inventoryFromDeviceConfig(i.config, positions);
+  const assignments = r.setup.pots.map(({pot, group, target}) => {
+    const match = g.matches.find(m => m.pot === pot)!;
+    const pairing = inventoryNow.find((p: {name:string}) => p.name === match.name);
+    if (!pairing || pairing.sensor_key !== match.sensorKey ||
+        normalizedValveKey(pairing.valve_key) !== normalizedValveKey(match.valveKey) ||
+        pairing.calibration_name !== r.setup.curve || pairing.measurement_interval_ms !== 30000 ||
+        pairing.valve_open_time_ms !== 1000 || pairing.wtc_percent_limit !== -999999) {
+      throw Error("The installed settings for pot " + pot + " changed. Check the controller.");
+    }
+    return {pairing_name: match.name, treatment: group.trim(), watering_enabled: target !== null,
+      target_vwc_percent: target, valve_open_seconds: 1, measurement_interval_minutes: 0.5};
+  });
+  const {draft, messages, plan} = compileControlPlan({...g.intent!.draft, name:r.setup.name,
+    mode:r.setup.mode, bench_calibration_name:r.setup.curve, assignments}, inventoryNow);
+  if (messages.length || !plan || draft.questions.length) throw Error(messages.join(" ") || "Review the experiment draft.");
+  requireData(await db.rpc("finish_autopair_experiment", {
+    run_id:r.id, expected_revision:r.revision, expected_hash:i.config.config_hash,
+    reviewed_draft:draft, compiled_plan:plan,
+  }));
+  // The RPC also closes this run and increments its revision, fencing any lost-response retry.
+}
+
 async function apply(r: Run, i: Inventory) {
   const matches = r.progress.matches;
   if (
@@ -2175,7 +2248,7 @@ async function apply(r: Run, i: Inventory) {
     })
   );
   requireData(
-    await db.rpc("apply_rhee_discovery_batch", {
+    await db.rpc(r.progress.handoffPhase === "install" ? "install_autopair_batch" : "apply_rhee_discovery_batch", {
       run_id: r.id,
       expected_revision: r.revision,
       expected_hash: i.config.config_hash,
@@ -2189,7 +2262,8 @@ async function step(r: Run, action: string) {
   const g = r.progress;
   // The machine is the one the run was started on, read fresh on every step.
   const m = await machineFor(r.project_id, r.device_id);
-  if (r.status === "applying") {
+  const handoff = r.status === "applying" && g.handoffPhase;
+  if (r.status === "applying" && (!handoff || (g.batch && handoff === "install"))) {
     const list = requireData(
       await db.from("project_control_commands").select(
         "status,error,completed_at",
@@ -2248,11 +2322,12 @@ async function step(r: Run, action: string) {
   const coeff = checkSelection(
     i,
     r.setup,
-    r.status === "review" ? g.matches : [],
+    r.status === "review" || handoff ? g.matches : [],
   );
   if (JSON.stringify(coeff) !== JSON.stringify(g.coefficients)) {
     throw Error("The soil curve changed. Start a fresh discovery.");
   }
+  if (handoff && action === "tick") return await continueHandoff(r, i);
   if (r.status === "review" && action === "apply") {
     await apply(r, i);
     return;
@@ -2434,7 +2509,24 @@ async function advance(r: Run, action: string, ticket?: string) {
         "Autopair paused after losing its worker heartbeat. Review the pots before retrying.",
       );
     }
+    const wasRunning = r.status === "running";
     await step(r, action);
+    const g = r.progress;
+    // Keep all automatic transitions in a cron-dispatched status, including the gap
+    // between the 19th and 20th installations. A restart simply picks up this phase.
+    if (action === "tick" && g.handoffVersion && (wasRunning || g.handoffPhase) &&
+        (r.status === "review" || r.status === "ready")) {
+      const issue = calibrationIssue(r);
+      if (issue) g.handoffError = g.message = issue;
+      if (automaticHandoff(r)) {
+        g.handoffPhase = r.status === "ready" ? "launch" : "install";
+        delete g.batch;
+        delete g.installNext;
+        g.phase = "apply";
+        g.message = g.handoffPhase === "launch" ? "Starting the experiment." : "Saving the verified matches.";
+        r.status = "applying";
+      }
+    }
   } catch (e) {
     // Say plainly whether water was involved, so the operator never has to guess.
     const g = r.progress;
@@ -2458,6 +2550,10 @@ async function advance(r: Run, action: string, ticket?: string) {
       flagAndMoveOn(r, pot, flagReason(e), e instanceof Outage && Date.now() - (g.outageAt ?? Date.now()) >= OUTAGE_MS);
     } else if (action === "tick") {
       reviewDeferred(g);
+      if (g.handoffVersion) {
+        g.handoffError = g.message;
+        delete g.handoffPhase;
+      }
       delete g.outageAt;
       r.status = "review";
       r.progress.phase = "review";
@@ -2578,6 +2674,12 @@ Deno.serve(async (req) => {
       return reply({ trace, coverage: cov });
     }
     if (action === "status" || action === "tick") {
+      if (action === "status" && body.followId && r?.id !== body.followId) {
+        const done = await saved(m, body.followId);
+        if (done?.owner_id === user.id && done.status === "closed" && done.progress.experimentSlug) {
+          return reply({run:{id:done.id, projectId:done.project_id, deviceId:done.device_id, owner:true, status:"closed", completedSlug:done.progress.experimentSlug}});
+        }
+      }
       return reply({ run: visible(r, m, user.id, access.role === "admin", body.detail === true) });
     }
     if (!["admin", "researcher"].includes(access.role)) {
@@ -2648,6 +2750,9 @@ Deno.serve(async (req) => {
       const order = setup.pots.flatMap((p, index) => held.has(p.pot) ? [] : [index]);
       const progress: Progress = {
         ...(intent ? {intent} : {}),
+        ...(body.handsOff === true && intent && !intent.experimentId && !setup.retest && !setup.existing?.length &&
+          !intent.alerts?.enabled && Array.isArray(intent.draft.assignments) && !intent.draft.assignments.length &&
+          !(intent.draft.questions as unknown[] | undefined)?.length ? {handoffVersion:1 as const} : {}),
         adaptiveVersion: adaptivePolicy.version,
         ...(intent && !intent.experimentId && !setup.retest ? {verifySettling: true as const} : {}),
         sequence: true, continueOnMiss: true, outputTiming: reportsOutputTiming(i.runtime, i.executor),
@@ -2967,6 +3072,8 @@ Deno.serve(async (req) => {
       // A finished run never holds the experiment back. It is made from the pots that matched;
       // the others stay on the record as flagged and can be paired in a later run.
       const g = r.progress, got = new Set(g.matches.map((m) => m.pot));
+      const issue = calibrationIssue(r);
+      if (issue) return reply({error:issue},409);
       // An old browser's automatic apply cannot install a new, review-only decision.
       if (reviewPots(g).length && body.reviewRevision !== r.revision) {
         return reply({error:"Review the proposed probe matches and confirm them before saving."}, 409);
