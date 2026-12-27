@@ -2273,3 +2273,62 @@ Deno.test("hands-off rejects a strong rise with physically invalid absolute cali
   const result = await w.call({action:"apply",id:w.target.id,reviewRevision:w.target.revision});
   check(result.error?.includes("soil curve"),"stale tab cannot approve invalid calibration");
 });
+
+Deno.test("quiet serial trials keep a full late scan, roll the baseline and never infer a pairing", options, async () => {
+  const w = await wholeRun({pots:2,sensors:36,handsOff:true});
+  const counts = [0,0], late = [new Set<string>(),new Set<string>()];
+  let baselines = 0;
+  reader = (key,n) => {
+    const g = w.target.progress, index = g.potIndex;
+    const now = Date.now();
+    if (g.phase === "baseline") baselines++;
+    if (g.phase === "observe" && now >= g.openingWatch.due) {
+      counts[index]++;
+      if (now >= g.openingWatch.closedAt + 600000) late[index].add(key);
+    }
+    skew += 5900;
+    return json({sensorKey:key, rawValue:1830 + Math.sin(n)*0.54, capturedAt:new Date().toISOString()});
+  };
+  const data = await w.drive();
+  const g = w.target.progress;
+  check(data.status==="review" && !g.matches.length && g.missing.join()==="1,2" &&
+    g.unanswered.join()==="1,2" && data.pulses===2, JSON.stringify(data));
+  check(baselines===72 && counts.join()==="108,108", "redundant scans: "+[baselines,...counts]);
+  check(late.every(keys=>keys.size===36) && g.evidence[1].flatCheck && g.evidence[2].flatCheck,
+    "every probe must be read again after ten minutes");
+  const trace = g.archive;
+  for (const rows of Object.values(trace.after) as any[][]) {
+    const timed = rows.filter(s=>s.c>=trace.recheckAt);
+    check(timed.length===3 && timed.every((s,j)=>!j || timed[j-1].c<s.c), "three independent acquisitions saved once");
+  }
+});
+
+for (const fault of ["late","weak","stale","spike","held"]) {
+  Deno.test("quiet serial path preserves "+fault+" evidence and never shortcuts an ambiguous launch", options, async () => {
+    const w = await wholeRun({pots:fault==="held"?2:1,sensors:36,handsOff:true});
+    const key = w.list[6];
+    const counts = [0,0];
+    reader = k => {
+      const g = w.target.progress, i = g.potIndex;
+      const post = g.phase==="observe" && Date.now()>=(g.openingWatch?.due??Infinity);
+      if (post) counts[i]++;
+      const checkLate = post && g.settling?.checkFlat && k===key;
+      let raw = 1830;
+      if (k===key && post && ((fault==="late" && checkLate) || (fault==="held" && i===1))) raw += 75;
+      if (checkLate && fault==="weak") raw += 4;
+      if (fault==="spike" && post && !g.settling && g.pass===0 && k===key) raw += 75;
+      skew += 5800;
+      return json({sensorKey:k,rawValue:raw,capturedAt:new Date(Date.now()-(checkLate&&fault==="stale"?60000:0)).toISOString()});
+    };
+    const data = await w.drive(), g = w.target.progress;
+    check(data.status==="review" && data.pulses===(fault==="held"?2:1), JSON.stringify(data));
+    if (fault==="held") {
+      check(g.evidence[1].flatCheck && g.pending?.[2]?.match.sensorKey===key && !g.matches.length,
+        "a later rise could still belong to the earlier valve");
+    } else {
+      check(!g.evidence[1].flatCheck, "changed data passed as quiet");
+      if (fault==="late") check(counts[0]>=144 && g.matches[0]?.sensorKey===key, "delayed response needs a second late capture");
+      else check(!g.matches.length && g.missing.includes(1),"unreliable data must stay unresolved");
+    }
+  });
+}

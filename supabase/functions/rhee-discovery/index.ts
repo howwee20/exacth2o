@@ -109,7 +109,7 @@ type Progress = {
   // dependent observations out of matches and out of the install payload.
   unanswered?: number[];
   pending?: Record<number, { match: Match; sources: number[]; reason: string }>;
-  settling?: { seen?: string[]; rounds: number; unsteady?: number; earlier: Record<string, Sample[]>; after: number };
+  settling?: { checkFlat?: true; seen?: string[]; rounds: number; unsteady?: number; earlier: Record<string, Sample[]>; after: number };
   quietUntil?: number; // no baseline is read before this: an earlier pulse's water may still be arriving
   loose?: Record<string, number>; // sensors that rose in a pot's window without becoming that pot's match
   output?: { pot: number; requestedMs: number; confirmedMs: number; reportLagMs: number };
@@ -127,7 +127,7 @@ type Progress = {
   phase: Phase;
   evidence?: Record<
     number,
-    { rises: Rise[]; complete: boolean; reason: string; postVwc?: number[]; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
+    { flatCheck?: true; rises: Rise[]; complete: boolean; reason: string; postVwc?: number[]; firstRiseMs?: number; coverage?: Coverage; adaptive?: AdaptiveEvidence }
   >;
   watch?: Watch;
   reads?: Record<string, ReadNote>; // last outcome for every eligible probe
@@ -935,6 +935,28 @@ async function readPointPass(r:Run,i:Inventory,keys:string[],points:Record<strin
   }
   return true;
 }
+// A quiet run on the serial reader used to do six post-pulse sweeps plus two
+// new baseline sweeps. Only optimize *negative* decisions. A spike, motion,
+// missing value or even a small trend keeps the full settling procedure.
+function quietWindow(g: Progress, keys: string[], late: boolean) {
+  const w = g.openingWatch, earlier = g.settling?.earlier;
+  if (!w?.closedAt || !w.due || !g.openedAt || w.command !== g.command ||
+      g.readerProtocol !== 1 || !neverStops(g) || g.adaptiveVersion !== adaptivePolicy.version ||
+      !keys.length || g.settling?.seen?.length) return false;
+  const early = openingSamples(w, g.openedAt);
+  return keys.every(key => {
+    const b = g.baseline[key], current = g.after[key];
+    const pair = late ? earlier?.[key] : current;
+    if (b?.length !== 2 || pair?.length !== 2 || current?.length !== (late ? 1 : 2)) return false;
+    const mean = (b[0].v + b[1].v) / 2;
+    const points = [...b, ...(early[key] ?? []), ...pair, ...(late ? current : [])];
+    return b[1].c! < g.openedAt! && pair[0].c! >= w.due! &&
+      (!late || current[0].c! >= w.closedAt! + LATE_MS) &&
+      points.every((s, j) => Number.isFinite(s.raw) && s.raw! > 0 && Number.isFinite(s.c) &&
+        (!j || s.c! > points[j-1].c!) && Math.abs(s.v - mean) <= 0.04);
+  });
+}
+
 // Both readers collect two complete fleet sweeps and use one decision function.
 // Polling a pending Pi job uses its receipt and never creates another acquisition.
 async function strictScan(r:Run,i:Inventory) {
@@ -954,6 +976,7 @@ async function strictScan(r:Run,i:Inventory) {
   if (g.holdUntil && Date.now() < g.holdUntil) return;
   const points=base?g.baseline:g.after;
   const completedSweeps = g.pass === 2;
+  let flatCheck = false;
   if(g.pass<2){
     if(g.readerProtocol===1){
       if(!await readPointPass(r,i,keys,points,base))return;
@@ -994,7 +1017,16 @@ async function strictScan(r:Run,i:Inventory) {
       }
     }
     g.cursor=0;g.pass++;
-    if(g.pass<2)return;
+    if (g.pass < 2) {
+      const settling = g.settling;
+      if (base || !settling?.checkFlat || settling.rounds !== 1 || g.output?.pot !== pot ||
+          !quietWindow(g, keys, true)) return;
+      // Keep every acquisition once in the saved trace. Reuse the second
+      // confirmation and the full late scan as the final negative comparison.
+      for (const key of keys) points[key].unshift(settling.earlier[key].pop()!);
+      g.pass = 2;
+      flatCheck = true;
+    }
   }
   if(base){
     if(keys.some(k=>points[k]?.length!==2))throw Error("Incomplete baseline.");
@@ -1031,6 +1063,7 @@ async function strictScan(r:Run,i:Inventory) {
       if (samples.some(s => s.v - mean >= crossingFloor - 1e-9)) crossings.add(key);
     }
     const seen = [...crossings];
+    if (flatCheck && (best || seen.length)) throw Error("Unexpected change during the late check.");
     if (seen.length > 1) best = null;
     const steady = stable(keys, points) || (!!best && !!metrics?.falling &&
       stable(keys.filter(key => key !== judge.winner), points));
@@ -1051,16 +1084,27 @@ async function strictScan(r:Run,i:Inventory) {
         const kept = [...(previous?.earlier[k] ?? []), ...points[k]];
         return [k, kept.length > 8 ? [...kept.slice(0, 2), ...kept.slice(-6)] : kept];
       }));
-      const after = waitLate ? Math.max(Date.now(), Math.min(Date.now() + 60000, lateUntil))
+      // For a flat, slow two-pass acquisition start the next sweep *after*
+      // the isolation deadline. A sweep starting just before it cannot close
+      // the window, however long it takes to finish. Short and fast readers
+      // keep observing throughout the window to catch transient responses.
+      const checkFlat = !previous && steady && !best && !seen.length && !r.setup.retest &&
+        g.output?.pot === pot && Date.now() - asked >= LATE_MS / 2 && quietWindow(g, keys, false);
+      const after = checkFlat ? Math.max(Date.now(), lateUntil)
+        : waitLate ? Math.max(Date.now(), Math.min(Date.now() + 60000, lateUntil))
         : Date.now() + (previous ? 15000 : 50000);
-      g.settling = { earlier, seen, after, unsteady, rounds: (previous?.rounds ?? 0) + 1 };
+      g.settling = { ...(checkFlat ? {checkFlat:true as const} : {}), earlier, seen, after, unsteady, rounds: (previous?.rounds ?? 0) + 1 };
       g.openingWatch!.nextPass = after;
       g.after = {};
       resetScans(g);
-      g.message = "Checking for a delayed VWC rise.";
+      g.message = checkFlat ? "No rise yet. Checking all probes again after the ten-minute window."
+        : "Checking for a delayed VWC rise.";
       return;
     }
-    if (previous) {
+    if (flatCheck) {
+      reason = "No VWC rise";
+      (g.deferred ??= {})[pot] = { seen: [] };
+    } else if (previous) {
       // A unique repeat winner that just needed to settle is already known.
       // Remove it from the next candidate pool so its continued soak cannot
       // be mistaken for the next pot. Only genuinely late wins wait for review.
@@ -1089,10 +1133,10 @@ async function strictScan(r:Run,i:Inventory) {
     await verifySettledWinner(g, i, keys, best.key, metrics);
   }
   // A point-reader pass may spend 40 s in I/O after the tick's first check.
-  if (adaptive && best && await otherWatering(r, i)) {
+  if (adaptive && (best || flatCheck) && await otherWatering(r, i)) {
     throw Error("Other watering overlapped this trial. Review the response before advancing.");
   }
-  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason, best ? metrics : null);
+  finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason, best ? metrics : null, flatCheck);
 }
 
 async function verifySettledWinner(
@@ -1427,9 +1471,9 @@ async function scan(r: Run, i: Inventory) {
   const best = (g.series || oneByOne(g)) && winner && winner.delta < .3 ? null : winner;
   finishScan(r,i,pot,complete,cov,rises,best,best?"Clear response":gap||(!complete?"Incomplete readings":rises.length?"No distinct, sustained rise":"No rise recorded"));
 }
-function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string, metrics?:AdaptiveEvidence|null) {
+function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,rises:Rise[],best:Rise|null,reason:string, metrics?:AdaptiveEvidence|null, flatCheck = false) {
   const g=r.progress;
-  const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason,...(metrics ? {adaptive:metrics} : {})};
+  const evidence=(g.evidence??={})[pot]={rises:rises.slice(0,8),complete,coverage:cov,reason,...(flatCheck ? {flatCheck:true as const} : {}),...(metrics ? {adaptive:metrics} : {})};
   if (best && g.handoffVersion) {
     // Preserve the winning probe's actual calibrated sweeps, including negative values.
     // Relative rise alone cannot prove that the absolute moisture value can drive irrigation.
@@ -1568,7 +1612,9 @@ function finishScan(r:Run,i:Inventory,pot:number,complete:boolean,cov:Coverage,r
   // Two recent, complete confirmation passes can double as the next baseline.
   // The worker rechecks eligibility, stability and age before the next pulse.
   if(g.rule===2)g.candidates=g.candidates.filter(k=>!g.matches.some(m=>m.sensorKey===k));
-  const reuse = complete && !unmatched && g.candidates.every((key) => {
+  // An unanswered pulse remains unresolved and holds subsequent candidates.
+  // Only a fully observed, quiet late check can supply the next baseline on a miss.
+  const reuse = complete && (!unmatched || flatCheck) && g.candidates.every((key) => {
     const samples = g.after[key];
     return oneByOne(g)
       ? samples.length >= 2 && Date.now() - samples[samples.length - 2].t < Math.max(15 * 60000, 3 * passMs(g))
