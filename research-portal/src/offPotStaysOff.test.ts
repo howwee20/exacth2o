@@ -53,7 +53,17 @@ describe("an off pot stays off when opened and saved", () => {
     draft.assignments[0].measurement_interval_minutes = 5;
     const changed = compileControlPlan(draft, [offPot], () => "id");
     const update = changed.plan.commands.find((command: { command_type: string }) => command.command_type === "bulk_update_pairings");
-    expect(update.payload).toEqual({ pairing_names: [offPot.name], measurement_interval_seconds: 300, disable_watering: true });
+    expect(changed.plan.commands).toHaveLength(1);
+    expect(update.payload).toStrictEqual({
+      pairing_names: [offPot.name],
+      live_study: true,
+      study_bindings: [{
+        name: offPot.name, sensor_key: offPot.sensor_key, valve_key: offPot.valve_key,
+        calibration_name: offPot.calibration_name,
+      }],
+      measurement_interval_seconds: 300,
+      disable_watering: true,
+    });
     expect(JSON.stringify(changed.plan)).not.toContain("open_time_seconds");
   });
 
