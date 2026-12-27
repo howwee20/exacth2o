@@ -83,6 +83,8 @@ type FieldPlan = {
 type Progress = {
   intent?: {draft: Record<string, unknown>; alerts?: {enabled:boolean; bounds:{min:string; max:string}|null}; experimentId?: string; revision?: string; phase:"pairing"|"creating"};
   adaptiveVersion?: 1;
+  // Only new AutoPair-and-create requests opt in. Saved decisions keep their original review policy.
+  verifySettling?: true;
   rule?:2; readerProtocol?:1|2; localSweep?:string; timing?: 1; openingWatch?: OpeningWatch;
   // Opt in at creation. Never change the continuation policy of an in-flight run.
   continueOnMiss?: boolean;
@@ -943,6 +945,7 @@ async function strictScan(r:Run,i:Inventory) {
   g.candidates=keys;
   if (g.holdUntil && Date.now() < g.holdUntil) return;
   const points=base?g.baseline:g.after;
+  const completedSweeps = g.pass === 2;
   if(g.pass<2){
     if(g.readerProtocol===1){
       if(!await readPointPass(r,i,keys,points,base))return;
@@ -1063,11 +1066,55 @@ async function strictScan(r:Run,i:Inventory) {
       }
     }
   }
+  // A strong response may be falling at the end of the two complete sweeps.
+  // Keep the original evidence and candidate set. An extra read can establish
+  // stability for this same winner, never select a winner or replace a missing read.
+  if (best && metrics?.falling && metrics.review && best.delta >= autoPairPolicy.minRiseVwcPoints &&
+      g.verifySettling && g.intent?.phase === "pairing" && !g.intent.experimentId &&
+      g.output?.pot === pot && !g.settling && !g.missing.length && !g.unconfirmed?.length &&
+      !g.flagged?.length && !g.unanswered?.length && !g.deferred && !g.pending) {
+    // Use a separate lease so a slow single read cannot overrun a full fleet scan.
+    if (!completedSweeps) {
+      g.message = "Verifying the response for pot " + pot + ".";
+      return;
+    }
+    await verifySettledWinner(g, i, keys, best.key, metrics);
+  }
   // A point-reader pass may spend 40 s in I/O after the tick's first check.
   if (adaptive && best && await otherWatering(r, i)) {
     throw Error("Other watering overlapped this trial. Review the response before advancing.");
   }
   finishScan(r,i,pot,!judge.missing.length,covered(g,2),rises,best,reason, best ? metrics : null);
+}
+
+async function verifySettledWinner(
+  g: Progress, i: Inventory, keys: string[], key: string, metrics: AdaptiveEvidence,
+) {
+  const watch = g.openingWatch!;
+  // Bind the extra read to this command across any database-outage retries.
+  if (watch.verification === undefined) {
+    const probe = g.probes.find(p => p.key === key)!;
+    const asked = Date.now();
+    const read = await rawProbe(probe, i.machine);
+    const t = Date.now();
+    watch.verification = null;
+    if ("raw" in read && read.raw > 0 && read.capturedAt !== undefined) {
+      const v = vwc(g, read.raw), c = read.capturedAt;
+      if (Number.isFinite(v) && c >= asked - 1000 && c <= t + 1000 &&
+          keys.every(k => c > g.after[k][1].c!) && t - watch.due! <= observeMs(g)) {
+        watch.verification = { key, asked, t, c, raw: read.raw, v };
+      }
+    }
+  }
+  const point = watch.verification;
+  if (!point || point.key !== key) return;
+  metrics.verification = point;
+  const last = g.after[key][1];
+  if (Math.abs(point.v - last.v) > 0.10 + 1e-9) return;
+  // Reuse the full peer comparison, including raw separation, the original
+  // absolute floor and the drift test. A failed check leaves review in place.
+  const checked = adaptiveSweep(keys, g.baseline, {...g.after, [key]: [last, point]}, g.openedAt!, watch.due!);
+  if (checked.winner === key && checked.adaptive?.review === false) metrics.review = false;
 }
 
 function stable(keys: string[], points: Record<string, Sample[]>) {
@@ -2602,6 +2649,7 @@ Deno.serve(async (req) => {
       const progress: Progress = {
         ...(intent ? {intent} : {}),
         adaptiveVersion: adaptivePolicy.version,
+        ...(intent && !intent.experimentId && !setup.retest ? {verifySettling: true as const} : {}),
         sequence: true, continueOnMiss: true, outputTiming: reportsOutputTiming(i.runtime, i.executor),
         darkAtStart: [...i.darkAdapters], selectedValves, timing: 1, rule:autoPairPolicy.rule, readerProtocol:m.readerProtocol??1,
         evidence: Object.fromEntries([...held.keys()].map((pot) => [pot, { rises: [], complete: false, reason: "Valve close not confirmed" }])),
@@ -2858,6 +2906,7 @@ Deno.serve(async (req) => {
       };
       const g = {
         ...retryProgress,
+        verifySettling: undefined,
         ...(neverStops(r.progress) ? {adaptiveVersion:adaptivePolicy.version} : {}),
         phase: "baseline",
         potIndex,

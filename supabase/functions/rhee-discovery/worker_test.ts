@@ -2133,3 +2133,88 @@ Deno.test("a competing pulse during the last confirmation read vetoes the winner
   check(added && out.status==="review" && w.target.progress.matches.length===0 &&
     w.target.progress.evidence[1].reason==="Other watering overlapped this trial","last-pass water cannot become a proposal");
 });
+
+Deno.test("AutoPair and create verifies a falling winner without another pulse or operator click", options, async () => {
+  const original = [...curve];
+  const scenarios = ["plateau", "moving", "weak", "stale", "missing", "identity", "legacy", "standalone",
+    "below-floor", "dipped", "overlap", "stable", "stop"];
+  try {
+    curve.splice(0, curve.length, 0, .001);
+    for (const transport of [1, 2]) for (const scenario of scenarios) {
+      twoMachines();
+      run.status = "closed";
+      machineRows[1].autopair_reader_version = transport;
+      const call = (body: Record<string, unknown>) => act({ projectId: BENCH.project_id, ...body });
+      const setup = benchSetup([1]);
+      const intent = { draft: { name: setup.name, mode: setup.mode, assignments: [] } };
+      const start = await call({ action: "start", version: 2, setup, intent: scenario === "standalone" ? null : intent });
+      const t = others[0], key = benchKeys[2];
+      check(start.run?.id === t?.id, "start " + scenario);
+      if (scenario === "legacy") delete t.progress.verifySettling;
+      let checks = 0;
+      const value = (k: string) => {
+        const g = t.progress;
+        if (k !== key || g.phase !== "observe" || Date.now() < g.openingWatch.due) return 20000;
+        if (scenario === "weak") return g.pass === 0 ? 20400 : 20250;
+        if (scenario === "below-floor") return [20500,20350,20280][g.pass];
+        if (scenario === "stable") return 22408;
+        return [22510, 22408, scenario === "moving" ? 22200 : scenario === "dipped" ? 20000 : 22401][g.pass];
+      };
+      reader = k => {
+        skew += 2000;
+        const extra = t.progress.phase === "observe" && t.progress.pass === 2;
+        if (extra) {
+          checks++;
+          check(k === key, "only the winning probe is read");
+          if (scenario === "missing") return json({ error: "offline" }, 503);
+          if (scenario === "overlap") commands.unshift({client_request_id:"other", command_type:"manual_water",
+            status:"succeeded", requested_at:new Date().toISOString(), payload:{valve_keys:["0x20:2"]}});
+        }
+        return json({sensorKey: extra && scenario === "identity" ? benchKeys[0] : k, rawValue:value(k),
+          capturedAt:new Date(extra && scenario === "stale" ? t.progress.after[key][1].c : Date.now()).toISOString()});
+      };
+      const jobs = new Map();
+      sweepMock = ({id, keys, existing}) => {
+        if (existing) return json(jobs.get(id));
+        const start = Date.now();
+        skew += 2000;
+        const rows = keys.map((k:string) => ({key:k, began:start, c:Date.now(), raw:value(k)}));
+        jobs.set(id,{id,keys,start,end:Date.now(),rows,missing:[]});
+        return json({id,keys,start,end:null,rows:[],missing:[]});
+      };
+      await until(() => t.progress.phase === "receipt", 100, t);
+      confirmTimed(7);
+      await tick(t);
+      if (scenario === "stop") {
+        await until(() => t.progress.phase === "observe" && t.progress.pass === 2, 100, t);
+        await call({action:"stop", id:t.id});
+        check(t.status === "review" && !t.progress.matches.length && !checks, "stop before recheck");
+        continue;
+      }
+      await until(() => t.status === "review", 100, t);
+      const status = (await call({action:"status", id:t.id})).run;
+      const extra = !["weak", "standalone", "legacy", "stable"].includes(scenario);
+      check(checks === Number(extra), scenario + " extra reads " + checks + " on " + transport);
+      check(commands.filter(c => c.client_request_id !== "other").length === 1, "one pulse");
+      if (scenario === "overlap") {
+        check(!status.matches.length && status.missing.includes(1), "overlap vetoes even a plateau");
+        continue;
+      }
+      const automatic = scenario === "plateau" || scenario === "stable";
+      check(status.matches.length === 1 && status.matches[0].sensorKey === key, "unchanged winner " + scenario);
+      check(status.reviewPots.join() === (automatic ? "" : "1"), "review policy " + scenario);
+      if (scenario === "plateau") {
+        check(status.evidence[1].adaptive.verification.key === key && status.evidence[1].adaptive.verification.raw === 22401,
+          "separate corroborating measurement retained");
+      }
+      const submitted:any[] = [];
+      install = batch => submitted.push(batch);
+      try { await call({action:"apply", id:t.id}); } finally { install = null; }
+      check(submitted.length === Number(automatic), scenario + " automatic apply");
+      if (automatic) check(submitted[0].commands.length === 1 && submitted[0].commands[0].payload.disable_watering &&
+        submitted[0].commands[0].payload.sensor_key === key, "only the matched route, initially off");
+    }
+  } finally {
+    curve.splice(0, curve.length, ...original);
+  }
+});

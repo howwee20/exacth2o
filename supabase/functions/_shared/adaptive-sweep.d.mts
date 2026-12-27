@@ -4,6 +4,7 @@ export const adaptivePolicy: Readonly<{
 }>;
 export type AdaptiveEvidence = {
   required: number; noise: number; runnerUp: number | null; falling: boolean; review: boolean;
+  verification?: {key: string; asked: number; t: number; c: number; raw: number; v: number};
 };
 type Sample = {v: number; c?: number; raw?: number};
 export function adaptiveSweep(keys: string[], before: Record<string, Sample[]>, after: Record<string, Sample[]>,

@@ -6,6 +6,7 @@ export const RECHECK_MS = autoPairPolicy.waitAfterCloseMs;
 export const DEFAULT_PULSE_SECONDS = autoPairPolicy.pulseSeconds;
 export type OpeningWatch = {
   command: string; cursor: number; samples: Record<string, (Sample & {asked:number;c:number})[]>;
+  verification?: (Sample & {key: string; asked: number; c: number; raw: number}) | null;
   localId?:string; due?: number; closedAt?: number; initialized?: boolean; nextPass?:number;
 };
 export function openingSamples(w: OpeningWatch | undefined, open: number | undefined) {
