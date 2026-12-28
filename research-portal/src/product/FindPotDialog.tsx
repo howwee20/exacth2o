@@ -1,12 +1,14 @@
+import { countText } from "../countText";
 import { vwcText } from "../readingQuality";
 import { HoldWaterControl } from '../HoldWaterControl';
 import { ManualWaterClient, potDestination, routeLabel, type PotRoute, type RouteBook } from '../manualWaterApi';
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent } from "react";
 import type { PortalExperiment } from "../experimentRegistry";
 import { navigatePortal, portalRouteHref, type PortalRoute } from "../portalRoute";
 import { experimentsForPot, searchPots } from "../potIdentity";
 import type { PairingRow, SensorReading, ValveEvent } from "../types";
 import { colorForPotNumber } from "../potColors";
+import { machineColors, potGroups, type PotMachine } from "./findPotMachines";
 
 /** The one controller whose valves this dialog may operate. `blocked` is the short reason it may not operate them now. */
 type ManualControl = { projectId: string; deviceId: string; controllerName: string; blocked?: string | null };
@@ -16,7 +18,7 @@ export function WateringBlocked({ reason }: { reason: string }) {
   return <p className="px-water-blocked" role="status"><span className="px-route-badge" data-status="unmapped">{reason}</span></p>;
 }
 /** A search result. With manual control, `pot` is the physical pot its valve waters. */
-type Result = { key: string; pot: number | null; pairing: PairingRow | null; experiment: PortalExperiment | null; route: PotRoute | null };
+type Result = { key: string; machine: PotMachine; pot: number | null; pairing: PairingRow | null; experiment: PortalExperiment | null; route: PotRoute | null };
 const statusText = { ready: "Watering ready", needs_confirmation: "Needs check", no_water_line: "No water line", unmapped: "No route", conflict: "Conflict" } as const;
 
 /** What the pot panel says while it has no valve route: still loading, refused, or not on this controller. */
@@ -38,23 +40,23 @@ export function routeSourceText(route: PotRoute) {
 }
 
 /** Physical pots by number; pairings and experiments by name, shown at the pot their valve waters. */
-function searchAllPots(query: string, pairings: readonly PairingRow[], experiments: readonly PortalExperiment[], book: RouteBook | null): Result[] {
+function searchMachine(query: string, machine: PotMachine, book: RouteBook | null): Array<{ result: Result; score: number }> {
   const q = query.trim();
-  const named = searchPots(query, pairings, experiments);
+  const { pairings, experiments } = machine;
+  const named = searchPots(query, pairings, experiments, Date.now(), Infinity);
   if (!book) {
-    return named.map((match) => ({ key: match.pairing.name, pot: match.pairing.pot_number, pairing: match.pairing, experiment: match.experiment, route: null }));
+    return named.map((match) => ({ score: match.score, result: { key: `${machine.id}:${match.pairing.name}`, machine, pot: match.pairing.pot_number, pairing: match.pairing, experiment: match.experiment, route: null } }));
   }
-  const pairingFor = (route: PotRoute) => route.pairing ? pairings.find((item) => item.name === route.pairing?.name) ?? null : null;
   const scored: Array<{ result: Result; score: number }> = [];
   const seen = new Set<number>();
   if (/^\d{1,3}$/.test(q)) {
     for (const route of book.pots) {
       const text = String(route.pot);
-      const score = text === String(Number(q)) ? 100 : text.startsWith(q) ? 60 - text.length : 0;
+      const score = text === String(Number(q)) ? 100 : text.startsWith(q) ? 50 - text.length : 0;
       if (!score) continue;
-      const pairing = pairingFor(route);
+      const pairing = route.pairing ? pairings.find((item) => item.name === route.pairing?.name) ?? null : null;
       seen.add(route.pot);
-      scored.push({ score, result: { key: `pot-${route.pot}`, pot: route.pot, pairing, route,
+      scored.push({ score, result: { key: `${machine.id}:pot-${route.pot}`, machine, pot: route.pot, pairing, route,
         experiment: pairing ? experimentsForPot(pairing.name, experiments)[0] ?? null : null } });
     }
   }
@@ -62,12 +64,26 @@ function searchAllPots(query: string, pairings: readonly PairingRow[], experimen
     const route = book.pots.find((entry) => entry.pairing?.name === match.pairing.name) ?? null;
     if (route && seen.has(route.pot)) continue;
     if (route) seen.add(route.pot);
-    scored.push({ score: Math.min(match.score, 59), result: { key: `pairing-${match.pairing.name}`, pot: route?.pot ?? null, pairing: match.pairing, experiment: match.experiment, route } });
+    scored.push({ score: Math.min(match.score, 49), result: { key: `${machine.id}:pairing-${match.pairing.name}`, machine, pot: route?.pot ?? null, pairing: match.pairing, experiment: match.experiment, route } });
   }
-  return scored.sort((a, b) => b.score - a.score || (a.result.pot ?? 999) - (b.result.pot ?? 999)).slice(0, 30).map((item) => item.result);
+  return scored;
 }
 
-/** Global pot lookup: number, pairing name or experiment name; Enter opens the first match. */
+/** Best match first, and the system on screen before the others where they match equally well. */
+function searchAllPots(query: string, machines: readonly PotMachine[], book: RouteBook | null): Result[] {
+  return machines.flatMap((machine, order) => searchMachine(query, machine, order === 0 ? book : null).map((entry) => ({ ...entry, order: machines.indexOf(machine) })))
+    .sort((a, b) => b.score - a.score || a.order - b.order || (a.result.pot ?? 999) - (b.result.pot ?? 999)).map((item) => item.result);
+}
+
+const noOthers: readonly PotMachine[] = [];
+const most = 60;
+const paint = (machine: string | undefined, pot?: string) => ({ "--machine-color": machine, ...(pot ? { "--pot-color": pot } : {}) }) as CSSProperties;
+
+/**
+ * Global pot lookup: number, pairing name or experiment name; Enter opens the first match. Before anything is typed
+ * every pot is laid out by its system and experiment, in their colours. With `others` it covers those systems too, each
+ * with a tab that narrows it to that one. Only a pot of the system on screen is ever offered a valve control here.
+ */
 export function FindPotDialog({
   open,
   onClose,
@@ -76,14 +92,22 @@ export function FindPotDialog({
   routeFor,
   manualControl,
   machineName,
+  machineId = "here",
+  machineColor = null,
+  others = noOthers,
   inspectHere = false,
   wateringBlocked = null,
   sensorLabels,
   readings = [],
   valveEvents = [],
 }: {
-  /** The machine whose pots are searched. Its pots, readings and valves are the only ones shown. */
+  /** The system on screen. Its valves are the only ones this dialog may operate. */
   machineName?: string;
+  machineId?: string;
+  /** The colour chosen for it on Home. */
+  machineColor?: string | null;
+  /** The other systems this account can open. */
+  others?: readonly PotMachine[];
   /** A machine without pot pages: a found pot opens here, with its own sensor record. */
   inspectHere?: boolean;
   /** Why this machine offers no valve control, when it has no `manualControl`. */
@@ -102,7 +126,8 @@ export function FindPotDialog({
   routeFor: (pairingName: string) => PortalRoute;
 }) {
   const [selected, setSelected] = useState<number | null>(null);
-  const [inspected, setInspected] = useState<string | null>(null);
+  const [inspected, setInspected] = useState<{ machine: string; name: string } | null>(null);
+  const [only, setOnly] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [book, setBook] = useState<RouteBook | null>(null);
@@ -112,23 +137,34 @@ export function FindPotDialog({
   const listId = useId();
   const client = useMemo(() => manualControl ? new ManualWaterClient(manualControl.projectId, manualControl.deviceId) : null,
     [manualControl?.projectId, manualControl?.deviceId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const results = useMemo(() => searchAllPots(query, pairings, experiments, book), [book, experiments, pairings, query]);
+  const machines = useMemo<PotMachine[]>(() => [
+    { id: machineId, name: machineName ?? "This system", color: machineColor, pairings, experiments, labels: sensorLabels, readings, inspect: inspectHere }, ...others,
+  ], [experiments, inspectHere, machineColor, machineId, machineName, others, pairings, readings, sensorLabels]);
+  const several = machines.length > 1;
+  const colors = useMemo(() => machineColors(machines), [machines]);
+  const shown = useMemo(() => only ? machines.filter((machine) => machine.id === only) : machines, [machines, only]);
+  const groups = useMemo(() => new Map(open ? machines.map((machine) => [machine.id, potGroups(machine, colors.get(machine.id)!)]) : []), [colors, machines, open]);
+  const found = useMemo(() => searchAllPots(query, machines, book).filter((result) => !only || result.machine.id === only), [book, machines, only, query]);
+  const results = found.slice(0, most);
+  /** The colour of the experiment using the pot now. */
+  const potColor = (result: Result) => groups.get(result.machine.id)?.find((group) => group.pairings.some((pairing) => pairing.name === result.pairing?.name))?.color ?? "#a1a1a6";
   // The newest moisture reading of each pairing, for the result rows.
   const latest = useMemo(() => {
-    const byName = new Map<string, { at: number; value: number }>();
-    for (const reading of readings) {
-      const at = Date.parse(reading.device_recorded_at);
+    const byPot = new Map<string, { at: number; value: number }>();
+    for (const machine of machines) for (const reading of machine.readings ?? []) {
+      const at = Date.parse(reading.device_recorded_at), key = `${machine.id}:${reading.pairing_name}`;
       if (!Number.isFinite(at) || !Number.isFinite(reading.calibrated_value)) continue;
-      if (at > (byName.get(reading.pairing_name)?.at ?? 0)) byName.set(reading.pairing_name, { at, value: reading.calibrated_value });
+      if (at > (byPot.get(key)?.at ?? 0)) byPot.set(key, { at, value: reading.calibrated_value });
     }
-    return byName;
-  }, [readings]);
+    return byPot;
+  }, [machines]);
 
   useEffect(() => {
     if (!open) return undefined;
     setSelected(null);
     setInspected(null);
     setQuery("");
+    setOnly(null);
     setActive(0);
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
     const previous = document.activeElement as HTMLElement | null;
@@ -151,23 +187,35 @@ export function FindPotDialog({
 
   if (!open) return null;
 
+  const here = machines[0];
+  /** A pot's own page, on its own system. */
+  const hrefOf = ({ machine, pairing }: Result) => !pairing || machine.inspect ? null
+    : machine.project ? portalRouteHref({ view: "pot", pot: pairing.name }, { project: machine.project }) : portalRouteHref(routeFor(pairing.name));
   const choose = (result: Result) => {
-    if (client && result.pot != null) { setSelected(result.pot); return; }
-    if (!result.pairing) return;
-    if (inspectHere) { setInspected(result.pairing.name); return; }
+    const { machine, pairing } = result;
+    if (machine === here && client && result.pot != null) { setSelected(result.pot); return; }
+    if (!pairing) return;
+    if (machine.inspect) { setInspected({ machine: machine.id, name: pairing.name }); return; }
+    if (machine.project) { window.location.assign(hrefOf(result)!); return; }
     onClose();
-    navigatePortal(routeFor(result.pairing.name));
+    navigatePortal(routeFor(pairing.name));
+  };
+  const follow = (event: MouseEvent, result: Result) => {
+    if (hrefOf(result) && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
+    event.preventDefault();
+    choose(result);
   };
   const route = selected == null ? null : book?.pots.find((entry) => entry.pot === selected) ?? null;
   const valvePairing = route?.pairing ? pairings.find((pairing) => pairing.name === route.pairing?.name) ?? null : null;
-  const sensorPairing = inspected == null ? null : pairings.find((pairing) => pairing.name === inspected) ?? null;
+  const inspectedMachine = inspected ? machines.find((machine) => machine.id === inspected.machine) ?? null : null;
+  const sensorPairing = inspectedMachine?.pairings.find((pairing) => pairing.name === inspected?.name) ?? null;
   const panelOpen = (selected != null && client) || sensorPairing;
   // The pot numbers this machine's controller answers for, not a fixed bench size.
   const highestPot = book?.pots.length ? Math.max(...book.pots.map((entry) => entry.pot)) : null;
 
   return (
     <div className="px-dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <div className={`px-dialog${panelOpen ? " is-pot" : ""}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={(event) => {
+      <div className={`px-dialog ${panelOpen ? "is-pot" : "px-find"}`} role="dialog" aria-modal="true" aria-labelledby={titleId} onKeyDown={(event) => {
         if (event.key === "Tab") {
           const nodes = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href]'));
           const first = nodes[0], last = nodes[nodes.length - 1];
@@ -202,14 +250,14 @@ export function FindPotDialog({
             recordHref={valvePairing ? portalRouteHref(routeFor(valvePairing.name)) : null}
             onClose={onClose}
           />
-        ) : sensorPairing ? (
+        ) : sensorPairing && inspectedMachine ? (
           <SensorPanel
             titleId={titleId}
             pairing={sensorPairing}
-            sensorLabel={sensorLabels?.get(sensorPairing.name) ?? sensorPairing.name}
-            heading={experimentsForPot(sensorPairing.name, experiments)[0]?.name ?? machineName ?? ""}
-            readings={readings.filter((reading) => reading.pairing_name === sensorPairing.name)}
-            watering={wateringBlocked ?? "No valves on this machine"}
+            sensorLabel={inspectedMachine.labels?.get(sensorPairing.name) ?? sensorPairing.name}
+            heading={experimentsForPot(sensorPairing.name, inspectedMachine.experiments)[0]?.name ?? inspectedMachine.name}
+            readings={(inspectedMachine.readings ?? []).filter((reading) => reading.pairing_name === sensorPairing.name)}
+            watering={(inspectedMachine === here ? wateringBlocked : null) ?? "No valves on this machine"}
           />
         ) : <>
         <input
@@ -240,41 +288,75 @@ export function FindPotDialog({
             }
           }}
         />
+        {several ? <div className="px-find-systems" role="group" aria-label="Systems">
+          <button type="button" className="px-find-system is-all" aria-pressed={!only} onClick={() => { setOnly(null); setActive(0); }}>All systems</button>
+          {machines.map((machine) => (
+            <button key={machine.id} type="button" className="px-find-system" aria-pressed={only === machine.id} style={paint(colors.get(machine.id))}
+              onClick={() => { setOnly(only === machine.id ? null : machine.id); setActive(0); }}>
+              {machine.name}{machine.state === "loading" ? <small>Loading…</small> : machine.state === "failed" ? <small>Unavailable</small>
+                : <small aria-label={`${machine.pairings.length} pots`}>{machine.pairings.length}</small>}
+            </button>
+          ))}
+        </div> : null}
         {query.trim() ? (
-          results.length ? (
+          results.length ? <>
             <ul className="px-results" id={listId} role="listbox" aria-label="Matching pots">
-              {results.map((result, index) => (
-                <li key={result.key} role="presentation">
-                  <a
-                    id={`${listId}-${index}`}
-                    role="option"
-                    aria-selected={index === active}
-                    href={result.pairing && !inspectHere ? portalRouteHref(routeFor(result.pairing.name)) : "#"}
-                    onClick={(event) => {
-                      if (result.pairing && !inspectHere && (event.metaKey || event.ctrlKey || event.shiftKey)) return;
-                      event.preventDefault();
-                      choose(result);
-                    }}
-                  >
-                    <b>{result.pot != null ? `Pot ${result.pot}` : result.pairing?.name}</b>
-                    <span>{result.experiment?.name ?? (result.route ? (result.route.pairing?.sensorKey ? "Sensor linked" : "No sensor linked") : "Not in a current experiment")}</span>
-                    {result.pairing && latest.has(result.pairing.name) ? <span className="px-result-vwc">{vwcText(latest.get(result.pairing.name)!.value)}%</span> : null}
-                    {result.route
-                      ? result.route.status === "ready" && manualControl?.blocked
-                        ? <span className="px-route-badge" data-status="unmapped">{manualControl.blocked}</span>
-                        : <span className="px-route-badge" data-status={result.route.status}>{statusText[result.route.status]}</span>
-                      : client ? <span className="px-route-badge" data-status="unmapped">Valve not confirmed</span>
-                      : <span className="px-mono">{result.pairing ? sensorLabels?.get(result.pairing.name) ?? result.pairing.name : null}</span>}
-                  </a>
-                </li>
-              ))}
+              {results.map((result, index) => {
+                const { machine, pairing } = result;
+                const reading = pairing ? latest.get(`${machine.id}:${pairing.name}`) : undefined;
+                const mixed = several && !only;
+                const label = pairing ? machine.labels?.get(pairing.name) ?? pairing.name : "";
+                const status = machine !== here || !client ? null
+                  : result.route ? result.route.status === "ready" && manualControl?.blocked ? { tone: "unmapped", text: manualControl.blocked }
+                    : { tone: result.route.status, text: statusText[result.route.status] }
+                  : { tone: "unmapped", text: "Valve not confirmed" };
+                return (
+                  <li key={result.key} role="presentation">
+                    <a id={`${listId}-${index}`} role="option" aria-selected={index === active} href={hrefOf(result) ?? "#"}
+                      style={paint(colors.get(machine.id), potColor(result))} onClick={(event) => follow(event, result)}>
+                      <b>{result.pot != null ? `Pot ${result.pot}` : pairing?.name}</b>
+                      <span className="px-result-where">{result.experiment?.name ?? (result.route ? (result.route.pairing?.sensorKey ? "Sensor linked" : "No sensor linked") : "Not in a current experiment")}</span>
+                      {reading ? <span className="px-result-vwc">{vwcText(reading.value)}%</span> : null}
+                      {/* Among several systems a row says whose pot it is, and its watering only when something is wrong with it. */}
+                      {status && !(mixed && (status.tone === "ready" || !book)) ? <span className="px-route-badge" data-status={status.tone}>{status.text}</span> : null}
+                      {mixed ? <span className="px-result-system">{machine.name}</span>
+                        : status || label === `Pot ${result.pot}` ? null : <span className="px-mono">{label}</span>}
+                    </a>
+                  </li>
+                );
+              })}
             </ul>
-          ) : (
-            <p className="px-muted" role="status">No pot on {machineName ?? "this controller"} matches “{query.trim()}”.</p>
+            {found.length > most ? <p className="px-muted px-small">{found.length - most} more. Type more to narrow the list.</p> : null}
+          </> : shown.some((machine) => machine.state === "loading") ? <p className="px-muted" role="status">Searching…</p> : (
+            <p className="px-muted" role="status">No pot on {only || !several ? shown[0].name === "This system" ? "this controller" : shown[0].name : "any system"} matches “{query.trim()}”.</p>
           )
-        ) : (
-          <p className="px-muted px-small">{bookError ? `Valve routes unavailable: ${bookError}` : client && highestPot ? `Search any physical pot from 1 to ${highestPot}.` : "Search by pot number or name."}</p>
-        )}
+        ) : <>
+          <div className="px-find-browse">
+            {shown.map((machine) => (
+              <section key={machine.id} className="px-find-machine" aria-label={machine.name} style={paint(colors.get(machine.id))}>
+                {several && !only ? <h3>{machine.name}</h3> : null}
+                {machine.state === "loading" ? <p className="px-muted px-small" role="status">Loading pots…</p>
+                  : machine.state === "failed" ? null
+                  : machine.pairings.length ? groups.get(machine.id)!.map((group) => (
+                    <div key={group.key} className="px-find-group" style={paint(undefined, group.color)}>
+                      <h4>{group.name}<small>{countText(group.pairings.length, "pot")}</small></h4>
+                      <ul>
+                        {group.pairings.map((pairing) => {
+                          // On the system on screen a pot is its valve's pot number, once the valve map has been read.
+                          const potRoute = machine === here ? book?.pots.find((entry) => entry.pairing?.name === pairing.name) ?? null : null;
+                          const pot = potRoute?.pot ?? pairing.pot_number;
+                          const result: Result = { key: pairing.name, machine, pot: machine === here && client && !potRoute ? null : pot, pairing, experiment: null, route: potRoute };
+                          return <li key={pairing.name}><a href={hrefOf(result) ?? "#"} aria-label={`Pot ${pot}, ${group.name}, ${machine.name}`} onClick={(event) => follow(event, result)}>{pot}</a></li>;
+                        })}
+                      </ul>
+                    </div>
+                  )) : <p className="px-muted px-small">No pots set up.</p>}
+              </section>
+            ))}
+          </div>
+          {shown.some((machine) => machine.state === "failed") ? <p className="px-muted px-small" role="status">{shown.filter((machine) => machine.state === "failed").map((machine) => machine.name).join(", ")} could not be read. Close and reopen to try again.</p> : null}
+          {bookError && shown.includes(here) ? <p className="px-muted px-small">Valve routes unavailable: {bookError}</p> : null}
+        </>}
         </>}
       </div>
     </div>

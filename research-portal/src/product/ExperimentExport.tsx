@@ -109,7 +109,7 @@ export function ExperimentExport({walkerArchive, readingFloors, supplementalRead
     })();
     return () => { active = false; cancel.abort(); };
   }, [walkerArchive, supplementalReadings, readingFloors, loadPlanRecord,selectedExperiment,selectionOnly,selectedNames,deviceId,endMs,experiment.databaseId,experiment.pairingNames,experiment.assignments,experiment,pairings,projectId,queryStartMs]);
-  const input: ExperimentReportInput = useMemo(() => ({experiment:exportExperiment,currentExperiment:selectedExperiment,pairings,readings:exportReadings,events,problems,startMs,endMs,generatedAt:anchor,preserveRecordedLabels:true,controllerUnavailable,source:document.documentElement.dataset.portalMode === "demo" ? "demo data" : ""}),[anchor,endMs,events,selectedExperiment,exportExperiment,pairings,problems,exportReadings,startMs,controllerUnavailable]);
+  const input: ExperimentReportInput = useMemo(() => ({experiment:exportExperiment,currentExperiment:selectedExperiment,pairings,readings:exportReadings,events,problems,startMs,endMs,generatedAt:anchor,preserveRecordedLabels:true,controllerUnavailable,source:document.documentElement.dataset.portalMode === "demo" ? "example data" : ""}),[anchor,endMs,events,selectedExperiment,exportExperiment,pairings,problems,exportReadings,startMs,controllerUnavailable]);
   const prepared = useMemo(() => reportReadings(input), [input]);
   const html = useMemo(() => experimentBriefHtml(input, prepared), [input, prepared]);
   const filename = `exacth2o-${experiment.id.replace(/[^a-z0-9_-]/gi,"-")}-${new Date(anchor).toISOString().slice(0,10)}`;

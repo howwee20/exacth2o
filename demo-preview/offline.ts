@@ -58,5 +58,5 @@ export const supabase={
 export function portalClientWithToken(_accessToken:string){return supabase;}
 
 // No request URL or credential exists in the offline build.
-export const functionUrl = (_name: string): string => { throw new Error("Controller requests are unavailable in the offline demo"); };
+export const functionUrl = (_name: string): string => { throw new Error("Controller requests are unavailable in the example portal"); };
 export const anonKey = "offline";

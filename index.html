@@ -89,9 +89,9 @@
 </style>
 <script src="/site-navigation.js?v=20261104-header1" defer></script>
 <script src="/homepage-slideshow.js?v=20261103-autoplay2" defer></script>
-<script src="/homepage-traces.js?v=20261122-groups1" defer></script>
-<script src="/homepage-ribbon.js?v=20261121-ribbon10" defer></script>
-<script src="/homepage-autocal.js?v=20261124-phone1" defer></script>
+<script src="/homepage-traces.js?v=20261227-plain1" defer></script>
+<script src="/homepage-ribbon.js?v=20261227-whole1" defer></script>
+<script src="/homepage-autocal.js?v=20261227-middle1" defer></script>
 <script src="/site-metrics.js" defer></script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="canonical" href="https://exacth2o.com/">
@@ -101,11 +101,11 @@
 <meta property="og:url" content="https://exacth2o.com/">
 <meta property="og:image" content="https://exacth2o.com/portal-preview-20261013.jpg">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="stylesheet" href="/homepage.css?v=8245f0cf0627">
+<link rel="stylesheet" href="/homepage.css?v=9a5d8e7c7fc5">
 <link rel="stylesheet" href="/site-typography.css?v=20261111-system1">
-<link rel="stylesheet" href="/site-components.css?v=20261111-polish1">
+<link rel="stylesheet" href="/site-components.css?v=20261227-box1">
 <link rel="stylesheet" href="/site-brand-footer.css?v=20261111-system1">
-<script src="/site-brand-footer.js?v=20261104-arrival1" defer></script>
+<script src="/site-brand-footer.js?v=20261227-waves3" defer></script>
 </head>
 <body class="public-page home-page">
 
@@ -210,11 +210,11 @@
           <div class="trace-toolbar">
             <div>
               <h3>Drought response</h3>
-              <p class="trace-provenance" data-trace-provenance>Loading demo readings…</p>
+              <p class="trace-provenance" data-trace-provenance>Loading readings…</p>
             </div>
           </div>
           <div class="trace-chart-label"><span>Moisture (VWC)</span><span>72-hour window</span></div>
-          <svg id="homepage-trace-chart" class="homepage-trace-chart" role="group" tabindex="0" aria-label="Colored moisture traces from the experiment demo"></svg>
+          <svg id="homepage-trace-chart" class="homepage-trace-chart" role="group" tabindex="0" aria-label="Colored moisture traces from a drought experiment"></svg>
           <div class="trace-pot-legend" data-trace-pots aria-label="Show or hide pots"></div>
           <div class="trace-chart-footer"><span data-trace-readout aria-live="polite"></span><span data-trace-clock></span></div>
         </div>
@@ -254,7 +254,7 @@
         <p class="feat-card-index">03</p>
         <h3>Research portal</h3>
         <p>Run experiments from any browser: set targets, compare pots, and export the data.</p>
-        <a class="text-link" href="/demo">Open demo <span aria-hidden="true">›</span></a>
+        <a class="text-link" href="/demo">Explore the portal <span aria-hidden="true">›</span></a>
         <div class="feat-card-img" tabindex="0" aria-label="Enlarge the research portal picture">
           <img src="/media/portal-experiment-20261122.jpg" alt="The ExactH2O research portal showing moisture traces for every pot in an experiment" width="1530" height="1530" loading="lazy" decoding="async">
         </div>
@@ -301,13 +301,12 @@
 <svg viewBox="0 0 1040 210" aria-hidden="true" focusable="false">
     <defs>
       <pattern id="brand-lines" width="8" height="6" patternUnits="userSpaceOnUse"><rect width="8" height="1.5" fill="#c5cdc7"/></pattern>
-      <pattern id="brand-water-lines" width="8" height="6" patternUnits="userSpaceOnUse"><rect width="8" height="1.5" fill="#87b6a9"/></pattern>
-      <clipPath id="brand-water-fill"><path class="brand-water-level" d="M600 250H1040V260H600Z"/></clipPath>
+      <clipPath id="brand-water-fill"><path class="brand-water-level" d="M600 250H1040V260H600Z"/></clipPath><clipPath id="brand-water-under"><path class="brand-water-cover" d="M600 250H1040V260H600Z"/></clipPath>
     </defs>
     <g class="brand-finale-type">
       <text x="20" y="210" textLength="595" lengthAdjust="spacingAndGlyphs" fill="url(#brand-lines)">Exact</text>
       <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="url(#brand-lines)">H2O</text>
-      <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="url(#brand-water-lines)" clip-path="url(#brand-water-fill)">H2O</text>
+      <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="#f8f9f7" clip-path="url(#brand-water-under)">H2O</text><text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="#87b6a9" clip-path="url(#brand-water-fill)">H2O</text>
     </g>
   </svg>
   </a>

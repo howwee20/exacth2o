@@ -69,7 +69,7 @@ export function PhysicalPotMap({map, pairings = noPairings, availability = noAva
         {current ? <>
           <strong>Pot {current.pot}{experimentPicker ? '' : ` → ${route}`}</strong>
           <span>{measured?.detail || detail}</span>
-        </> : <span>Choose pots on the map.</span>}
+        </> : null}
       </div>
       <div className="ac-map-grid" role="group" aria-label={`Physical pots 1–${rows.length}`}>
         {rows.map(row => {

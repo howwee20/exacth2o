@@ -45,12 +45,12 @@
   gap: 16px;
   margin-top: 24px;
   padding-top: 24px;
-  border-top: 1px solid var(--px-rule, #e2e5e3);
+  border-top: 1px solid var(--px-rule, #e1e6e2);
 }
 
 .experiment-builder-optional-calibration h3 { margin: 0; }
-.experiment-builder-optional-calibration h3 span { margin-left: 8px; color: #68746e; font-size: 13px; font-weight: 400; }
-.experiment-builder-optional-calibration p { margin: 8px 0 0; color: #68746e; }
+.experiment-builder-optional-calibration h3 span { margin-left: 8px; color: #6b746e; font-size: 13px; font-weight: 400; }
+.experiment-builder-optional-calibration p { margin: 8px 0 0; color: #6b746e; }
 .experiment-builder-calibration { min-height: 0; overflow-y: auto; padding: 24px; }
 .experiment-builder.is-inline .experiment-builder-calibration { max-height: 720px; }
 .px-new-experiment-page { width: min(1180px, 100%); }
@@ -75,7 +75,7 @@
 
 .portal-inline-settings > header h2 {
   margin: 0;
-  color: #17231d;
+  color: #101f1a;
   font-size: 1rem;
 }
 
@@ -87,7 +87,7 @@
   border: 1px solid rgba(24, 37, 55, 0.1);
   border-radius: 9px;
   background: #fff;
-  color: #526071;
+  color: #566377;
   cursor: pointer;
 }
 
@@ -103,7 +103,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  color: #526071;
+  color: #566377;
   font-size: 0.76rem;
 }
 
@@ -115,21 +115,21 @@
   display: grid;
   place-items: center;
   border-radius: 10px;
-  background: #eef7f2;
+  background: #edf6ef;
   color: var(--portal-water);
 }
 
 .experiment-archive-summary strong,
 .experiment-archive-complete strong {
   display: block;
-  color: #17231d;
+  color: #101f1a;
   font-size: 0.86rem;
 }
 
 .experiment-archive-summary p,
 .experiment-archive-complete p {
   margin: 3px 0 0;
-  color: #69776f;
+  color: #6b746e;
   line-height: 1.45;
 }
 
@@ -180,7 +180,7 @@ body:has(.experiment-builder-backdrop) {
   border: 1px solid rgba(24, 37, 55, 0.1);
   border-radius: 18px;
   background: #fff;
-  color: #17231d;
+  color: #101f1a;
   box-shadow: 0 30px 90px rgba(8, 24, 17, 0.24);
 }
 
@@ -215,7 +215,7 @@ body:has(.experiment-builder-backdrop) {
   border: 1px solid rgba(24, 37, 55, 0.1);
   border-radius: 10px;
   background: #fff;
-  color: #526071;
+  color: #566377;
   cursor: pointer;
   justify-self: end;
 }
@@ -234,7 +234,7 @@ body:has(.experiment-builder-backdrop) {
   border: 1px solid rgba(24, 37, 55, 0.13);
   border-radius: 10px;
   background: #fff;
-  color: #17231d;
+  color: #101f1a;
   font: inherit;
   outline: none;
 }
@@ -322,7 +322,7 @@ body:has(.experiment-builder-backdrop) {
   border: 1px solid rgba(24, 37, 55, 0.11);
   border-radius: 9px;
   background: #fff;
-  color: #26352d;
+  color: #24342b;
   cursor: pointer;
   text-align: left;
 }
@@ -379,7 +379,7 @@ body:has(.experiment-builder-backdrop) {
 .experiment-builder-recovery button {
   min-height: 42px;
   padding: 0 18px;
-  border: 1px solid #155f42;
+  border: 1px solid #176449;
   border-radius: 999px;
   background: #1a6b4a;
   color: #ffffff;
@@ -420,7 +420,7 @@ body:has(.experiment-builder-backdrop) {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #415063;
+  color: #475569;
   font-size: 0.67rem;
 }
 
@@ -441,7 +441,7 @@ body:has(.experiment-builder-backdrop) {
 
 .experiment-builder-error {
   border: 1px solid rgba(190, 24, 93, 0.12);
-  background: #fff4f6;
+  background: #fff6f6;
   color: #9f1239;
 }
 
@@ -459,7 +459,7 @@ body:has(.experiment-builder-backdrop) {
   display: grid;
   place-items: center;
   border-radius: 50%;
-  background: #eaf8f0;
+  background: #ecfdf5;
   color: var(--portal-water);
 }
 
@@ -512,7 +512,7 @@ body:has(.experiment-builder-backdrop) {
 }
 
 .support-delete-button { color: #a12b2b; border-color: #e6baba; }
-.support-delete-button:hover:not(:disabled) { background: #fff1f1; border-color: #a12b2b; }
+.support-delete-button:hover:not(:disabled) { background: #fbeceb; border-color: #a12b2b; }
 .support-delete-button:disabled { opacity: .55; cursor: wait; }
 
 @media (prefers-reduced-motion: reduce) {

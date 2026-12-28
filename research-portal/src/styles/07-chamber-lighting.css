@@ -58,7 +58,7 @@
   font-weight: 760;
 }
 
-.chamber-status.is-online { background: #dff7e9; color: #17623e; }
+.chamber-status.is-online { background: #ddf4e5; color: #126541; }
 .chamber-status.is-offline { background: #fff0e8; color: #9a4a21; }
 
 .native-mixer-panel {
@@ -164,7 +164,7 @@
   width: 100%;
   padding: 7px 4px 5px;
   border: 0;
-  border-bottom: 2px solid #c3c8ca;
+  border-bottom: 2px solid #c7c7cc;
   border-radius: 0;
   background: transparent;
   color: #263238;
@@ -232,12 +232,12 @@
 .native-mixer-ledger th,
 .native-mixer-ledger td {
   padding: 15px 12px;
-  border-bottom: 1px solid #e4e8e6;
+  border-bottom: 1px solid #e1e6e2;
   text-align: right;
 }
 
 .native-mixer-ledger thead th {
-  color: #6d7b75;
+  color: #718078;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -267,8 +267,8 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
-  border-top: 1px solid #e4e8e6;
-  color: #76827c;
+  border-top: 1px solid #e1e6e2;
+  color: #7a8780;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -283,9 +283,9 @@
   background:
     linear-gradient(rgba(16, 35, 27, 0.025) 1px, transparent 1px),
     linear-gradient(90deg, rgba(16, 35, 27, 0.025) 1px, transparent 1px),
-    #f8fbf9;
+    #f5f9f7;
   background-size: 24px 24px;
-  color: #385247;
+  color: #385044;
   text-align: center;
 }
 
@@ -308,7 +308,7 @@
   padding: 9px 11px;
   border-radius: 9px 9px 0 0;
   background: #1a241f;
-  color: #dce8e1;
+  color: #e4efe8;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -321,7 +321,7 @@
   gap: 7px;
 }
 
-.gas-mixer-session-bar small { color: #94a69d; }
+.gas-mixer-session-bar small { color: #94a299; }
 
 .gas-mixer-session-buttons { justify-content: flex-end; }
 
@@ -331,7 +331,7 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 7px;
   background: transparent;
-  color: #e8f0ec;
+  color: #edf1ee;
   cursor: pointer;
   font: inherit;
 }
@@ -346,7 +346,7 @@
   aspect-ratio: 5 / 3;
   display: block;
   object-fit: contain;
-  background: #050806;
+  background: #0c0e0d;
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -361,8 +361,8 @@
   margin: 0;
   padding: 10px 12px;
   border-radius: 0 0 9px 9px;
-  background: #e9f8f0;
-  color: #185c40;
+  background: #ecfdf5;
+  color: #17573d;
   font-size: 0.7rem;
   text-align: center;
 }
@@ -375,8 +375,8 @@
   font-size: 0.72rem;
 }
 
-.gas-mixer-session-error { background: #fff4ef; color: #9a3f21; }
-.gas-mixer-session-notice { background: #edf8f2; color: #17623e; }
+.gas-mixer-session-error { background: #fff0e8; color: #9a3f21; }
+.gas-mixer-session-notice { background: #edf6ef; color: #126541; }
 
 .gas-mixer-session-actions { flex-wrap: wrap; justify-content: flex-end; }
 
@@ -403,7 +403,7 @@
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #64746d;
+  color: #627368;
   font-size: 0.68rem;
 }
 
@@ -420,8 +420,8 @@
 }
 
 .chamber-module > footer button:disabled {
-  background: #d8dfdb;
-  color: #7b8982;
+  background: #d9dcd9;
+  color: #7a8780;
   cursor: not-allowed;
 }
 
@@ -433,7 +433,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
   min-height: 230px;
-  background: #eef6f2;
+  background: #edf6ef;
 }
 
 .lighting-native-form {
@@ -442,7 +442,7 @@
   align-items: stretch;
   gap: 1px;
   padding: 1px;
-  background: #b9cbc2;
+  background: #b8c8bf;
 }
 
 .lighting-native-form > label {
@@ -455,7 +455,7 @@
 }
 
 .lighting-native-form > label > span:first-child {
-  color: #52625b;
+  color: #56645c;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 700;
@@ -478,12 +478,12 @@
 
 .lighting-native-switch strong {
   grid-column: 1 / -1;
-  color: #173a2c;
+  color: #173c2c;
   font-size: 1.8rem;
 }
 
 .lighting-native-intensity em {
-  color: #75817c;
+  color: #718078;
   font-size: 0.68rem;
   font-style: normal;
   line-height: 1.45;
@@ -498,7 +498,7 @@
 
 .lighting-native-number-wrap small {
   padding-bottom: 9px;
-  color: #6d7c75;
+  color: #718078;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   white-space: nowrap;
@@ -512,7 +512,7 @@
   border-bottom: 2px solid #aebdb6;
   border-radius: 0;
   background: transparent;
-  color: #173a2c;
+  color: #173c2c;
   font: inherit;
   font-variant-numeric: tabular-nums;
   font-size: 2rem;
@@ -528,12 +528,12 @@
 
 .lighting-native-number:not([readonly]):focus {
   border-bottom-color: var(--portal-water);
-  background: #f0faf5;
+  background: #edf6ef;
   outline: 3px solid rgba(26, 107, 74, 0.12);
 }
 
 .lighting-native-number[readonly] {
-  color: #9aa8a1;
+  color: #94a299;
 }
 
 .lighting-native-number.is-sending { border-bottom-color: #d89b27; }
@@ -544,7 +544,7 @@
   min-width: 0;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  background: #fbfdfc;
+  background: #ffffff;
 }
 
 .lighting-native-state dl {
@@ -559,7 +559,7 @@
   grid-template-columns: minmax(110px, 0.8fr) minmax(0, 1.2fr);
   gap: 16px;
   padding: 11px 0;
-  border-bottom: 1px solid #e1e9e5;
+  border-bottom: 1px solid #e1e6e2;
 }
 
 .lighting-native-state dl div:last-child {
@@ -567,7 +567,7 @@
 }
 
 .lighting-native-state dt {
-  color: #748079;
+  color: #718078;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -586,8 +586,8 @@
   align-items: center;
   gap: 8px;
   padding: 10px 20px;
-  border-top: 1px solid #e1e9e5;
-  color: #65736c;
+  border-top: 1px solid #e1e6e2;
+  color: #6b746e;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
@@ -598,7 +598,7 @@
   padding: 24px;
   border: 1px solid #efd2c7;
   border-radius: 12px;
-  background: #fff8f5;
+  background: #fff6f6;
   color: #7c3924;
 }
 

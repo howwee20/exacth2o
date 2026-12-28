@@ -44,4 +44,37 @@ describe("website analytics client", () => {
     const collecting = answer("collecting");
     expect(checkReportVersion("overview", collecting)).toBe(collecting);
   });
+
+  it("keeps reports in the browser for one account, and drops them on sign-out", () => {
+    const disk = new Map<string, string>();
+    const storage = { getItem: (key: string) => disk.get(key) ?? null, setItem: (key: string, value: string) => void disk.set(key, value), removeItem: (key: string) => void disk.delete(key) };
+    const page = () => new ReportCache(24, 60_000, () => storage);
+    const first = page();
+    first.set("a", ready("x"));
+    expect(disk.size).toBe(0); // Nothing is kept before an account is known.
+    first.open("ana");
+    first.set("a", ready("x"));
+    const next = page();
+    next.close(); // A page load starts without a session; that must not cost the account its reports.
+    next.open("ana");
+    expect(next.peek("a")).not.toBeNull();
+    const other = page();
+    other.open("ben");
+    expect(other.peek("a")).toBeNull();
+    expect(disk.size).toBe(0);
+    next.set("a", ready("x"));
+    next.clear();
+    expect(next.peek("a")).toBeNull();
+    expect(disk.size).toBe(0);
+  });
+
+  it("does not ask again for a report the server would answer unchanged", () => {
+    const start = Date.parse("2026-12-27T12:00:00Z");
+    const cache = new ReportCache(24, 60_000);
+    cache.set("a", ready("2026-12-27T11:59:00Z"), start);
+    expect(cache.get("a", start + 3 * 60_000)).not.toBeNull();
+    expect(cache.get("a", start + 4.5 * 60_000)).toBeNull();
+    cache.set("b", { ...ready("2026-12-27T11:59:00Z"), stale: true }, start);
+    expect(cache.get("b", start + 2 * 60_000)).toBeNull();
+  });
 });

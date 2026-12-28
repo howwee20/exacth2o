@@ -328,7 +328,7 @@
 }
 
 .portal-terms-actions {
-  background: #fbfaf7;
+  background: #f5f9f7;
 }
 
 .portal-terms-actions p {
@@ -388,15 +388,15 @@
 
 .portal-submit-btn:disabled {
   opacity: 1;
-  color: #526158;
-  background: #dce5df;
+  color: #56645c;
+  background: #e1e6e2;
   cursor: not-allowed;
 }
 
 .portal-error-line {
   margin: 1rem 0 0;
   padding: 0.85rem 1rem;
-  background: #fff1f0;
+  background: #fbeceb;
   border: 1px solid #f2b8b5;
   color: #9f1f17;
   font-size: 0.9rem;

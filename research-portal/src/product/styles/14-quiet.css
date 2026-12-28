@@ -16,8 +16,8 @@
 .px-home.px-machine-home .px-system-cap { padding-right: 20px; }
 .px-home.px-machine-home .px-system-tile { gap: 10px; min-height: 54px; padding: 10px 0 10px 20px; }
 .px-home.px-machine-home .px-system-status { order: -1; }
-.px-home.px-machine-home .px-study-list { border-top-color: #ececef; }
-.px-home.px-machine-home .px-study-row { min-height: 46px; border-top-color: #f1f1f3; }
+.px-home.px-machine-home .px-study-list { border-top-color: #e5e5e7; }
+.px-home.px-machine-home .px-study-row { min-height: 46px; border-top-color: #f5f5f7; }
 
 /* A machine's own colour runs down the card's left edge. The part of the
    bar beside the name opens the colour picker; the pencil renames. Both are there only for someone who may change them. */
@@ -89,13 +89,13 @@
 
 /* New experiment, the same way. */
 .px-shell .px-new-experiment-page .experiment-builder { border: 1px solid #e5e5e7; border-radius: 14px; box-shadow: none; }
-.px-shell .px-new-experiment-page .experiment-builder-header { border-bottom-color: #ececef; }
+.px-shell .px-new-experiment-page .experiment-builder-header { border-bottom-color: #e5e5e7; }
 .px-shell .px-new-experiment-page .experiment-builder-header > button { border: 0; background: none; color: var(--px-muted); }
 .px-shell .px-new-experiment-page .experiment-builder-header > button:hover { color: var(--px-text); }
-.px-shell .px-new-experiment-page .experiment-builder-actions { border-top-color: #ececef; }
+.px-shell .px-new-experiment-page .experiment-builder-actions { border-top-color: #e5e5e7; }
 .px-shell .px-new-experiment-page .experiment-builder-actions .is-secondary { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; box-shadow: none; color: var(--px-muted); font-weight: 400; }
 .px-shell .px-new-experiment-page .experiment-builder-actions .is-secondary:hover:not(:disabled) { color: var(--px-text); }
-.px-shell .px-new-experiment-page .xb-segment { background: #f1f1f3; box-shadow: none; }
+.px-shell .px-new-experiment-page .xb-segment { background: #f5f5f7; box-shadow: none; }
 .px-shell .px-new-experiment-page .xb-segment button.is-selected { box-shadow: 0 0 0 1px #e5e5e7; }
 .px-shell .px-new-experiment-page .xb-group { border-color: #e5e5e7; box-shadow: none; }
 .px-shell .px-new-experiment-page .xb-group.is-active { border-color: var(--px-water); box-shadow: none; }
@@ -116,22 +116,22 @@
 .px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] { border-color: #d2d2d7; background: #f5f5f7; box-shadow: none; }
 .px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure > span,
 .px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] > span { padding: 0; background: none; color: var(--px-muted); font-weight: 400; }
-.px-shell .px-experiment-page .px-pot-chart .chart-view-toggle { background: #f1f1f3; box-shadow: none; }
+.px-shell .px-experiment-page .px-pot-chart .chart-view-toggle { background: #f5f5f7; box-shadow: none; }
 .px-shell .px-experiment-page .px-pot-chart .chart-view-toggle button.is-selected { color: var(--px-text); box-shadow: 0 0 0 1px #e5e5e7; }
 .px-shell .px-experiment-page .px-pot-chart .px-split-toggle,
 .px-shell .px-experiment-page .px-pot-chart .expand-button { border-color: #e5e5e7; background: none; box-shadow: none; color: var(--px-muted); }
 .px-shell .px-experiment-page .px-pot-chart .px-split-toggle.is-selected { border-color: #d2d2d7; background: #f5f5f7; box-shadow: none; color: var(--px-text); }
 .px-shell .px-experiment-page .time-range-presets button { border-color: transparent; border-radius: 7px; background: none; color: var(--px-muted); }
 .px-shell .px-experiment-page .time-range-presets button:hover { color: var(--px-text); }
-.px-shell .px-experiment-page .time-range-presets button[aria-pressed="true"] { border-color: transparent; background: #f1f1f3; color: var(--px-text); }
+.px-shell .px-experiment-page .time-range-presets button[aria-pressed="true"] { border-color: transparent; background: #f5f5f7; color: var(--px-text); }
 .px-shell .px-experiment-page .px-pots-panel .px-comparison-menu > summary { min-height: 0; padding: 4px 0; border: 0; border-radius: 4px; background: none; color: var(--px-muted); font-weight: 400; }
 .px-shell .px-experiment-page .px-pots-panel .px-comparison-menu > summary:hover { color: var(--px-text); }
 .px-shell .px-experiment-page .px-pots-panel .px-trace-actions { gap: 16px; }
 .px-shell .px-experiment-page .px-pot-chart .has-top-pots .px-trace-row { border-color: #e5e5e7; border-radius: 9px; background: none; }
 
 /* The foot of New experiment: alerts, options, sensors and a waiting review as one flat list of rows. */
-.px-shell .experiment-builder .xb-extras { display: grid; min-width: 0; border-top: 1px solid #ececef; }
-.px-shell .experiment-builder .xb-extra { min-width: 0; margin: 0; border-bottom: 1px solid #ececef; color: var(--px-text); font-size: 14px; }
+.px-shell .experiment-builder .xb-extras { display: grid; min-width: 0; border-top: 1px solid #e5e5e7; }
+.px-shell .experiment-builder .xb-extra { min-width: 0; margin: 0; border-bottom: 1px solid #e5e5e7; color: var(--px-text); font-size: 14px; }
 .px-shell .experiment-builder .xb-extras > :last-child { border-bottom: 0; }
 .px-shell .experiment-builder .xb-extra fieldset { display: grid; gap: 0; min-width: 0; margin: 0; padding: 0; border: 0; }
 .px-shell .experiment-builder .xb-extra-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 4px 0; }
@@ -180,7 +180,7 @@
 .px-export-controls :is(select, input) { box-sizing: border-box; max-width: 100%; min-width: 0; height: 36px; margin: 0; padding: 0 10px; border: 1px solid #d2d2d7; border-radius: 8px; background-color: #fff; color: #1d1d1f; font: inherit; font-size: 14px; }
 .px-export-controls :is(select, input):focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; border-color: transparent; }
 .px-export-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
-.px-export-actions .px-button { min-height: 36px; padding: 0 14px; border-radius: 8px; box-shadow: none; font-size: 14px; font-weight: 500; }
+.px-export-actions .px-button { min-height: 36px; padding: 0 14px; border-radius: var(--px-button-radius); box-shadow: none; font-size: 14px; font-weight: 500; }
 .px-export-actions .px-button:not(.is-primary) { border: 1px solid #d2d2d7; background: #fff; color: #1d1d1f; }
 .px-export-actions .px-button:not(.is-primary):hover:not(:disabled) { background: #f5f5f7; }
 .px-export-dialog > .px-notice { margin: 0 24px 12px; padding: 0; border: 0; background: none; color: #6e6e73; font-size: 13px; }
@@ -202,8 +202,8 @@
 /* A plain table on a white card, as on Sales & support. */
 .px-quiet-table { overflow-x: auto; border: 1px solid #e5e5e7; border-radius: 14px; background: #fff; }
 .px-quiet-table .px-table { font-size: 14px; }
-.px-quiet-table .px-table th { padding: 10px 16px; border-bottom-color: #ececef; background: none; color: var(--px-muted); font: 500 12.5px var(--px-sans); text-align: left; }
-.px-quiet-table .px-table td { padding: 11px 16px; border-bottom-color: #f1f1f3; line-height: 1.5; text-align: left; }
+.px-quiet-table .px-table th { padding: 10px 16px; border-bottom-color: #e5e5e7; background: none; color: var(--px-muted); font: 500 12.5px var(--px-sans); text-align: left; }
+.px-quiet-table .px-table td { padding: 11px 16px; border-bottom-color: #f5f5f7; line-height: 1.5; text-align: left; }
 .px-quiet-table .px-table tr:last-child td { border-bottom: 0; }
 .px-quiet-table .px-table td:first-child { font-weight: 500; white-space: nowrap; }
 .px-quiet-table small { margin-left: 6px; color: var(--px-muted); font-size: 12.5px; }
@@ -219,7 +219,7 @@
 .px-admin-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .px-admin-tile-head strong, .px-admin .website-analytics-title { font-size: 15px; font-weight: 600; letter-spacing: 0; }
 .px-admin-tile-head svg, .px-admin .website-analytics-open { flex: none; width: 16px; height: 16px; color: var(--px-muted); }
-.px-admin-stats, .px-admin .website-analytics-basic-stats { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.px-admin-stats, .px-admin .website-analytics-basic-stats { display: grid; grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .px-admin-stats > span, .px-admin .website-analytics-basic-stat { display: grid; align-content: start; gap: 3px; min-width: 0; }
 .px-admin-stats strong, .px-admin .website-analytics-basic-stat strong { font-size: 26px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 /* A label wraps inside its own column; it never runs into the next number's label. */
@@ -229,10 +229,6 @@
 .px-admin .website-analytics-intro { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding-right: 28px; }
 .px-admin .website-analytics-period-label, .px-admin .website-analytics-status { color: var(--px-muted); font-size: 12.5px; }
 .px-admin .website-analytics-status { grid-column: auto; min-height: 47px; }
-.px-admin .website-analytics-trend { display: none; }
-.px-admin .website-analytics-actions { justify-content: flex-start; gap: 18px; margin: -4px 0 0; padding: 0; border: 0; }
-.px-admin .website-analytics-actions button { padding: 0; border: 0; background: none; color: var(--px-muted); font: 400 12.5px var(--px-sans); cursor: pointer; }
-.px-admin .website-analytics-actions button:hover { color: var(--px-text); }
 
 /* An admin screen opened from there: a title, one line of counts, then plain tables. */
 .px-admin-page { display: grid; gap: 14px; align-content: start; }

@@ -59,7 +59,7 @@ export function resolvePot(
 export type PotSearchResult = { pairing: PairingRow; experiment: PortalExperiment | null; score: number };
 
 /** Pot lookup by number ("17"), pairing name ("zone2-pot17") or experiment name. */
-export function searchPots(query: string, pairings: readonly PairingRow[], experiments: readonly PortalExperiment[], nowMs = Date.now()): PotSearchResult[] {
+export function searchPots(query: string, pairings: readonly PairingRow[], experiments: readonly PortalExperiment[], nowMs = Date.now(), limit = 30): PotSearchResult[] {
   const q = query.trim().toLowerCase();
   if (!q) return [];
   const number = /^\d+$/.test(q) ? Number(q) : null;
@@ -75,5 +75,5 @@ export function searchPots(query: string, pairings: readonly PairingRow[], exper
     else if (experiment && experiment.name.toLowerCase().includes(q)) score = 20;
     if (score > 0) results.push({ pairing, experiment, score });
   }
-  return results.sort((a, b) => b.score - a.score || a.pairing.zone - b.pairing.zone || a.pairing.pot_number - b.pairing.pot_number).slice(0, 30);
+  return results.sort((a, b) => b.score - a.score || a.pairing.zone - b.pairing.zone || a.pairing.pot_number - b.pairing.pot_number).slice(0, limit);
 }

@@ -7,6 +7,8 @@
   --px-action-hover: #0077ed;
   --px-control-border: #d2d2d7;
   --px-control-radius: 10px;
+  /* Action buttons are flat boxes with a small corner, as on the website. */
+  --px-button-radius: 4px;
   --px-panel-radius: 14px;
   --px-page-width: 1280px;
   --settings-action: var(--px-action);
@@ -59,7 +61,7 @@
 ) {
   min-height: 44px;
   padding: 0 18px;
-  border-radius: 999px;
+  border-radius: var(--px-button-radius);
   font: 500 14px/1.2 var(--px-sans);
   letter-spacing: 0;
   transition: background-color 150ms ease, border-color 150ms ease;
@@ -71,7 +73,7 @@
 }
 .px-shell :is(.experiment-builder .is-secondary, .settings-secondary-button, .settings-download-link):hover:not(:disabled) {
   border-color: #b8c8bf;
-  background: #fafafa;
+  background: #ffffff;
 }
 .px-shell :is(.experiment-builder .is-primary, .settings-primary-button) {
   border-color: var(--px-action);
@@ -93,7 +95,7 @@
   .settings-locked-button
 ):disabled {
   border-color: var(--px-rule);
-  background: #f0f0f2;
+  background: #f5f5f7;
   color: #86868b;
   opacity: 1;
   cursor: not-allowed;
@@ -159,7 +161,7 @@
 .px-shell .health-evidence-head h2 { color: var(--px-ink); font-size: 17px; font-weight: 600; letter-spacing: -.02em; }
 .px-shell .health-evidence-head p { color: var(--px-muted); font-size: 13px; font-weight: 400; line-height: 1.45; }
 .px-shell .health-mini-grid { gap: 10px; margin-bottom: 14px; }
-.px-shell .health-mini-fact { padding: 12px 14px; border-color: var(--px-rule); border-radius: var(--px-control-radius); background: #fafafa; }
+.px-shell .health-mini-fact { padding: 12px 14px; border-color: var(--px-rule); border-radius: var(--px-control-radius); background: #ffffff; }
 .px-shell .health-mini-fact span { color: var(--px-muted); font-size: 12px; font-weight: 400; }
 .px-shell .health-mini-fact strong { margin-top: 4px; color: var(--px-ink); font-size: 15px; font-weight: 600; }
 .px-shell .portal-health-chart { border-color: var(--px-rule); border-radius: var(--px-control-radius); background: #fff; }
@@ -194,13 +196,13 @@
 .px-shell .px-pot-chart .has-top-pots .px-experiment-tools { padding: 8px 16px; }
 /* The Pots button opens the pot list above the chart. It is a raised button, pressed in while the list is open. */
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure { gap: 8px; min-height: 36px; padding: 0 10px 0 12px; border: 1px solid rgba(16, 31, 26, .14); border-bottom-color: rgba(16, 31, 26, .22); border-radius: 8px;
-  background: linear-gradient(180deg, #fff 0, #f8faf9 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 31, 26, .06);
+  background: linear-gradient(180deg, #fff 0, #ffffff 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 31, 26, .06);
   transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease; }
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure:hover { border-color: rgba(16, 31, 26, .26); }
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure:focus-visible { outline: 2px solid var(--px-water); outline-offset: 2px; }
-.px-shell .px-pot-chart .has-top-pots .px-pots-disclosure > span { padding: 1px 7px; border-radius: 5px; background: rgba(16, 31, 26, .06); color: #4c5a53; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.px-shell .px-pot-chart .has-top-pots .px-pots-disclosure > span { padding: 1px 7px; border-radius: 5px; background: rgba(16, 31, 26, .06); color: #4d5d53; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure > svg { color: var(--px-muted); transition: transform 140ms ease; }
-.px-shell .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] { border-color: rgba(26, 107, 74, .34); background: #f1f6f3; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .08); }
+.px-shell .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] { border-color: rgba(26, 107, 74, .34); background: #edf1ee; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .08); }
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] > span { background: rgba(26, 107, 74, .12); color: #17573d; }
 .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure[aria-expanded="true"] > svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure, .px-shell .px-pot-chart .has-top-pots .px-pots-disclosure > svg { transition: none; } }
@@ -231,8 +233,8 @@
 .xb-type { min-width: 0; margin: 0; padding: 0; border: 0; }
 .xb-type legend { margin-bottom: 6px; padding: 0; color: var(--px-ink, #1d1d1f); font-size: 13px; font-weight: 500; }
 /* The type switch is a recessed track with the chosen type raised on it. */
-.xb-segment { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(118px, 1fr); gap: 3px; min-height: 44px; padding: 3px; border-radius: 10px; background: #eceeed; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .09); }
-.xb-segment button { padding: 0 16px; border: 0; border-radius: 8px; background: transparent; color: #56635c; font: 500 14px/1.2 var(--px-sans, inherit); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
+.xb-segment { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(118px, 1fr); gap: 3px; min-height: 44px; padding: 3px; border-radius: 10px; background: #edf1ee; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .09); }
+.xb-segment button { padding: 0 16px; border: 0; border-radius: 8px; background: transparent; color: #56645c; font: 500 14px/1.2 var(--px-sans, inherit); cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .xb-segment button:hover:not(:disabled, .is-selected) { color: var(--px-ink, #1d1d1f); }
 .xb-segment button.is-selected { background: #fff; color: var(--px-ink, #1d1d1f); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(16, 31, 26, .16); }
 
@@ -261,17 +263,17 @@
 .experiment-builder.is-simple .xb-group-target input { width: 84px; }
 .xb-group-count { justify-self: end; color: var(--px-muted, #6e6e73); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .xb-group-remove { display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--px-muted, #6e6e73); cursor: pointer; }
-.xb-group-remove:hover:not(:disabled) { background: #eef0ef; color: var(--px-ink, #1d1d1f); }
+.xb-group-remove:hover:not(:disabled) { background: #f5f5f7; color: var(--px-ink, #1d1d1f); }
 
 /* Every pot is a numbered key, in pot order. A pot in a group takes the group's colour. */
 .xb-pots { display: flex; flex-wrap: wrap; gap: 6px; }
 .xb-pots button { min-width: 44px; height: 34px; padding: 0 8px; border: 1px solid rgba(16, 31, 26, .14); border-bottom-color: rgba(16, 31, 26, .24); border-radius: 8px;
-  background: linear-gradient(180deg, #fff 0, #f7f9f8 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 1px rgba(16, 31, 26, .05);
+  background: linear-gradient(180deg, #fff 0, #f5f5f7 100%); box-shadow: inset 0 1px 0 #fff, 0 1px 1px rgba(16, 31, 26, .05);
   color: var(--px-ink, #1d1d1f); font: 500 13px/1 var(--px-sans, inherit); font-variant-numeric: tabular-nums; cursor: pointer;
   transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease; }
 .xb-pots button:hover:not(:disabled, .is-selected) { border-color: rgba(26, 107, 74, .5); }
 .xb-pots button.is-selected { border-color: color-mix(in srgb, var(--tone, #1a6b4a) 78%, #000); background: var(--tone, #1a6b4a); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .22); color: #fff; }
-.experiment-builder.is-simple .xb-pots button.is-occupied { border-style: dashed; border-color: rgba(16, 31, 26, .16); background: #f4f5f4; box-shadow: none; color: #9aa39e; opacity: 1; }
+.experiment-builder.is-simple .xb-pots button.is-occupied { border-style: dashed; border-color: rgba(16, 31, 26, .16); background: #f5f5f7; box-shadow: none; color: #9aa39e; opacity: 1; }
 
 .xb-more { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 8px 0 4px; }
 .xb-more > label:first-child { grid-column: 1 / -1; }
@@ -281,14 +283,14 @@
 .experiment-builder.is-simple .xb-autocal { justify-self: start; gap: 8px; color: var(--px-ink, #1d1d1f); font-size: 14px; font-weight: 500; }
 
 /* Create asks the server what the controller would change. The answer opens here, with the form above locked. */
-.experiment-builder-actions.is-confirming { align-items: flex-end; border-top-color: rgba(26, 107, 74, .28); background: #f2f7f4; }
+.experiment-builder-actions.is-confirming { align-items: flex-end; border-top-color: rgba(26, 107, 74, .28); background: #edf1ee; }
 .xb-confirm { display: grid; flex: 1 1 auto; gap: 4px; min-width: 0; outline: none; }
 .experiment-builder.is-simple .xb-confirm h3 { margin: 0; font-size: 15px; font-weight: 600; }
 .xb-confirm p { margin: 0; color: #41584b; font-size: 13px; line-height: 1.45; }
 .xb-confirm ul { display: grid; gap: 2px; max-height: 108px; margin: 4px 0 0; padding: 0; overflow-y: auto; list-style: none; font-size: 13px; line-height: 1.45; }
 .xb-confirm li { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .xb-confirm li span { color: #41584b; }
-.xb-confirm .xb-confirm-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; color: #86590c; }
+.xb-confirm .xb-confirm-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 4px; color: #8a5a12; }
 .xb-confirm .xb-confirm-note svg { flex: none; margin-top: 2px; }
 .xb-confirm-buttons { display: flex; flex: none; gap: 10px; }
 
@@ -312,10 +314,10 @@
 @media (prefers-reduced-motion: reduce) { .xb-segment button, .xb-pots button, .xb-group { transition: none; } }
 
 /* Traces: one graph per group */
-.px-shell .px-pot-chart .px-split-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border: 1px solid rgba(16, 31, 26, .14); border-bottom-color: rgba(16, 31, 26, .22); border-radius: 7px; background: linear-gradient(180deg, #fff, #f8faf9); box-shadow: 0 1px 1px rgba(16, 31, 26, .05); color: #4c5a53; font: 500 13px/1 var(--px-sans); white-space: nowrap; cursor: pointer; }
+.px-shell .px-pot-chart .px-split-toggle { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 11px; border: 1px solid rgba(16, 31, 26, .14); border-bottom-color: rgba(16, 31, 26, .22); border-radius: 7px; background: linear-gradient(180deg, #fff, #ffffff); box-shadow: 0 1px 1px rgba(16, 31, 26, .05); color: #4d5d53; font: 500 13px/1 var(--px-sans); white-space: nowrap; cursor: pointer; }
 .px-shell .px-pot-chart .px-split-toggle:hover { border-color: rgba(16, 31, 26, .26); color: var(--px-ink); }
 .px-shell .px-pot-chart .px-split-toggle:focus-visible { outline: 2px solid var(--px-water); outline-offset: 2px; }
-.px-shell .px-pot-chart .px-split-toggle.is-selected { border-color: rgba(26, 107, 74, .34); background: #f1f6f3; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .08); color: #17573d; }
+.px-shell .px-pot-chart .px-split-toggle.is-selected { border-color: rgba(26, 107, 74, .34); background: #edf1ee; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .08); color: #17573d; }
 .px-split-graphs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px 14px 4px; background: #fff; }
 .px-split-graph { min-width: 0; overflow: hidden; border: 1px solid rgba(16, 31, 26, .12); border-bottom-color: rgba(16, 31, 26, .18); border-radius: 8px; background: #fff; box-shadow: 0 1px 1px rgba(16, 31, 26, .04); }
 .px-split-graph > header { display: flex; align-items: baseline; gap: 8px; padding: 10px 14px 0; }
@@ -344,8 +346,8 @@
   .settings-danger-button,
   .settings-locked-button,
   .settings-download-link
-) { border-radius: 9px; }
-.px-shell .px-button.is-small { border-radius: 7px; }
+) { border-radius: var(--px-button-radius); }
+.px-shell .px-button.is-small { border-radius: var(--px-button-radius); }
 .px-shell :is(
   .px-button:not(.is-primary, .is-quiet),
   .px-home-button,
@@ -355,7 +357,7 @@
 ):not(:disabled) {
   border-color: rgba(16, 31, 26, .16);
   border-bottom-color: rgba(16, 31, 26, .27);
-  background: linear-gradient(180deg, #fff 0, #f6f8f7 100%);
+  background: linear-gradient(180deg, #fff 0, #f5f5f7 100%);
   box-shadow: inset 0 1px 0 #fff, 0 1px 1px rgba(16, 31, 26, .05);
 }
 .px-shell :is(
@@ -371,7 +373,7 @@
   .experiment-builder .is-secondary,
   .settings-secondary-button,
   .settings-download-link
-):active:not(:disabled) { background: #f0f3f1; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .14); }
+):active:not(:disabled) { background: #f5f5f7; box-shadow: inset 0 1px 2px rgba(16, 31, 26, .14); }
 .px-shell :is(.px-button.is-primary, .experiment-builder .is-primary, .settings-primary-button):not(:disabled) {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 1px 2px rgba(16, 31, 26, .24);
 }
@@ -399,7 +401,7 @@
 .px-account-list a { color: inherit; text-decoration: none; }
 .px-account-list a:hover { text-decoration: underline; }
 /* The last line of the team list invites someone new. */
-.px-account-list > .px-account-invite { padding-block: 8px; background: #fafbfa; }
+.px-account-list > .px-account-invite { padding-block: 8px; background: #ffffff; }
 .px-account-invite form { display: flex; flex: 1; gap: 8px; min-width: 0; }
 .px-shell .px-account-invite input { flex: 1; min-width: 0; min-height: 34px; padding: 0 10px; border: 1px solid var(--px-control-border); border-radius: 8px; background: #fff; color: var(--px-ink); font: 400 14px/1.2 var(--px-sans); }
 .px-shell .px-account-invite input:focus-visible { border-color: var(--px-water); outline: 2px solid color-mix(in srgb, var(--px-water) 35%, transparent); outline-offset: 1px; }
@@ -407,16 +409,16 @@
 
 .px-trace-detail .pot-alert-dot { width: 8px; height: 8px; border-radius: 50%; background: #c73535; }
 .px-soil-summary { margin-bottom: 1rem; }
-.px-soil-curve { padding: .75rem 0; border-top: 1px solid var(--px-line, #dbe4df); }
+.px-soil-curve { padding: .75rem 0; border-top: 1px solid var(--px-line, #e1e6e2); }
 .px-soil-curve details { margin: .6rem 0; overflow-x: auto; }
 .px-soil-curve summary { cursor: pointer; font-weight: 600; }
 .px-soil-curve th, .px-soil-curve td { padding: .35rem .6rem; text-align: left; }
 /* Quiet: the curve's name, then one hairline row for each fact, the same on the edit screen and in Settings. */
 .px-soil-rows { display: grid; }
-.px-soil-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 38px; padding: 6px 0; border-top: 1px solid #f1f1f3; color: var(--px-muted); font-size: 13.5px; }
+.px-soil-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; min-height: 38px; padding: 6px 0; border-top: 1px solid #f5f5f7; color: var(--px-muted); font-size: 13.5px; }
 .px-soil-rows > .px-soil-row:first-child { border-top: 0; }
 .px-soil-row strong { margin-left: auto; color: var(--px-text); font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
-.px-soil-summary .px-soil-curve details { margin: 2px 0 0; border-top: 1px solid #f1f1f3; }
+.px-soil-summary .px-soil-curve details { margin: 2px 0 0; border-top: 1px solid #f5f5f7; }
 .px-soil-summary .px-soil-curve summary { padding: 9px 0; color: var(--px-muted); font-size: 13px; font-weight: 400; }
 .px-soil-summary .px-soil-curve:first-of-type { border-top: 0; padding-top: 0; }
 .px-soil-summary .px-soil-curve:last-of-type { padding-bottom: 0; }

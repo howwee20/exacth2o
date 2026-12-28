@@ -3,6 +3,7 @@ import type { AuthMode } from "../portalTypes";
 import exactH2OLogo from "../assets/exacth2o-logo.jpeg";
 import { SoftwareTermsModal } from "./SoftwareTermsModal";
 import { supportEmail } from "../softwareTerms";
+import { MoistureRibbon } from "../brand/MoistureRibbon";
 
 type Props = {
   authMode: AuthMode;
@@ -62,6 +63,7 @@ export function AuthScreen({ authMode, email, password, rememberDevice, termsOpe
         </header>
 
         <section className="portal-login-panel" aria-label="Portal sign in">
+          <MoistureRibbon whole />
           <div className="portal-login-card">
             <h2>{authTitle}</h2>
             {authNote ? <p className="portal-login-note">{authNote}</p> : null}

@@ -435,7 +435,7 @@ function Workspace(props: AutocalibrateWorkspaceProps & { deviceId: string }) {
         <div>
           <Title className="ac-title">Autopair</Title>
           {!direct ? <p className="settings-muted">
-            Select pots, then run. Each clear valve-to-sensor match is recorded as it is measured.
+            Each clear valve-to-sensor match is recorded as it is measured.
           </p> : null}
         </div>
         {session ? <StatusChip tone="info">Session {session.run_id.slice(-8)} · {countText(session.pot_count, "pot")}</StatusChip> : null}

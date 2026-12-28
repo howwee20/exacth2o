@@ -40,3 +40,11 @@ export function axisTop(max: number) {
   for (const multiple of [1, 2, 4, 5, 10]) if (max <= multiple * step) return multiple * step;
   return 10 * step;
 }
+
+/** "3:12 PM" for today, "Dec 26, 3:12 PM" for any other day; null without a usable time. */
+export function formatUpdated(iso: string | null | undefined, now = new Date()) {
+  const at = new Date(iso ?? "");
+  if (!iso || !Number.isFinite(at.getTime())) return null;
+  const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return at.toDateString() === now.toDateString() ? time : `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${time}`;
+}

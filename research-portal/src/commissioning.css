@@ -74,7 +74,7 @@
 
 .commission .commission-mode label:has(input:checked) {
   border-color: #93b4f5;
-  background: #f3f6fd;
+  background: #eff6ff;
 }
 
 .commission .commission-mode input {
@@ -181,7 +181,7 @@
 
 .commission-real-banner.is-rehearsal {
   border-color: #c9d8f8;
-  background: #f3f6fd;
+  background: #eff6ff;
   color: #1e40af;
 }
 

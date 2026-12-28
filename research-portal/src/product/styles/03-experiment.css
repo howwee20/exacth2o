@@ -110,7 +110,7 @@
 .px-pot-chip b { font-variant-numeric: tabular-nums; font-weight: 500; }
 .px-pot-chip span { font-variant-numeric: tabular-nums; color: var(--px-muted); }
 .px-pot-chip:hover { border-color: var(--px-water); }
-.px-pot-chip.is-silent { border-style: dashed; border-color: #8a7f6c; background: repeating-linear-gradient(45deg, #fff, #fff 5px, #f1ece2 5px, #f1ece2 9px); }
+.px-pot-chip.is-silent { border-style: dashed; border-color: #8a7f6c; background: repeating-linear-gradient(45deg, #fff, #fff 5px, #efece5 5px, #efece5 9px); }
 .px-pot-chip.is-silent span { color: var(--px-amber); }
 
 .px-legend {
@@ -132,7 +132,7 @@
   padding: 12px 14px;
   border: 1px solid var(--px-rule);
   border-radius: var(--px-radius);
-  background: #fbfaf6;
+  background: #f6f4ef;
   color: #3d4a43;
   font-size: 13.5px;
 }

@@ -2,8 +2,8 @@
 .px-shell { -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
 .px-header { background: #101f1a; min-height: 64px; border-bottom-color: #233c30; }
 .px-header-button { border-radius: 6px; border-color: #385044; background: transparent; min-height: 36px; }
-.px-header-menu > summary { display: inline-flex; gap: 7px; width: auto; padding: 0 10px; min-height: 36px; border: 1px solid #385044; border-radius: 6px; color: #e4ece7; background: transparent; font: 500 13px var(--px-sans); }
-.px-header-menu > summary:hover { background: #263d31; color: #fff; }
+.px-header-menu > summary { display: inline-flex; gap: 7px; width: auto; padding: 0 10px; min-height: 36px; border: 1px solid #385044; border-radius: 6px; color: #e4efe8; background: transparent; font: 500 13px var(--px-sans); }
+.px-header-menu > summary:hover { background: #233c30; color: #fff; }
 .px-header-menu .px-menu-panel { color: var(--px-ink); top: calc(100% + 8px); }
 .px-page { gap: 14px; padding-top: 24px; }
 .px-title { font-family: var(--px-sans); font-size: clamp(24px, 3vw, 30px); font-weight: 600; letter-spacing: -.035em; line-height: 1.2; overflow-wrap: anywhere; }
@@ -11,7 +11,7 @@
 .px-section-label { font: 600 12px var(--px-sans); letter-spacing: .01em; text-transform: none; }
 .px-button, .px-select select, .px-select input { min-height: 36px; border-radius: 6px; }
 .px-button.is-primary { background: #176449; border-color: #176449; }
-.px-button.is-primary:hover { background: #125238; border-color: #125238; }
+.px-button.is-primary:hover { background: #17573d; border-color: #17573d; }
 .px-button:disabled { cursor: not-allowed; }
 .px-home { width: min(1180px, 100%); padding-top: 30px; gap: 24px; }
 .px-home-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
@@ -19,7 +19,7 @@
 .px-home-grid.is-single { grid-template-columns: minmax(0, 960px); justify-content: start; }
 .px-exp-card { background: #fff; border-color: var(--px-rule-strong); box-shadow: none; padding: 17px 16px 17px 20px; }
 .px-exp-card:hover { border-color: var(--px-water); box-shadow: none; }
-.px-exp-card.is-completed { background: #f0f3f1; border-color: var(--px-rule); }
+.px-exp-card.is-completed { background: #f5f5f7; border-color: var(--px-rule); }
 .px-exp-name { font-size: 16px; line-height: 1.4; }
 .px-exp-count { font: 500 13px var(--px-sans); }
 .px-exp-exception { font-size: 13px; border-top: 1px solid var(--px-rule); padding-top: 10px; }

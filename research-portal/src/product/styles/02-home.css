@@ -42,7 +42,7 @@
   box-shadow: var(--px-shadow);
 }
 
-.px-exp-card.is-completed { border-color: var(--px-rule); background: #fbfaf6; }
+.px-exp-card.is-completed { border-color: var(--px-rule); background: #f6f4ef; }
 .px-exp-card:hover { border-color: rgba(26, 107, 74, 0.38); }
 
 .px-exp-open {

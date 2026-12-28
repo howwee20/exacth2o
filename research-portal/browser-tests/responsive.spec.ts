@@ -127,50 +127,69 @@ test('mobile Applications embed loads the current release and returns home inlin
   await expect(frame.getByRole('link',{name:'Recovery after drought',exact:true})).toBeVisible();
 });
 
-test('footer water fills on arrival, drains once, and replays after leaving view', async ({page}) => {
+const dryFooter = 'M600 250H1040V260H600Z';
+/** Jumps close to the page bottom, which must not move the water, then turns the wheel the rest of the way. */
+async function swipeToFooter(page: Page, step: number, gapMs: number) {
+  const level = page.locator('.brand-water-level');
+  await page.evaluate(() => window.scrollTo({top:document.documentElement.scrollHeight - innerHeight - 500,behavior:'instant'}));
+  await page.waitForTimeout(400);
+  await expect(level).toHaveAttribute('d', dryFooter);
+  // One turn more than the 500 pixels need, so the swipe is steady to the end.
+  for (let gone = 0; gone <= 500; gone += step) { await page.mouse.wheel(0, step); await page.waitForTimeout(gapMs); }
+  await expect.poll(() => level.getAttribute('d')).not.toBe(dryFooter);
+}
+/** The highest the water's surface gets before it drains; smaller is higher. */
+const highestWater = (page: Page) => page.locator('.brand-water-level').evaluate((path, dry) => new Promise<number>((resolve) => {
+  let top = Infinity;
+  const look = () => {
+    const d = path.getAttribute('d')!;
+    if (d === dry) { resolve(top); return; }
+    top = Math.min(top, ...[...d.split('Z')[0].matchAll(/[ML]\d+ ([\d.]+)/g)].map((match) => Number(match[1])));
+    requestAnimationFrame(look);
+  };
+  look();
+}), dryFooter);
+
+test('footer water rises with the swipe, drains once, and replays after leaving view', async ({page}) => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.goto('/');
-  const footer = page.locator('.brand-finale');
   const level = page.locator('.brand-water-level');
-  const empty = 'M600 250H1040V260H600Z';
-
-  await footer.scrollIntoViewIfNeeded();
-  await expect.poll(() => level.getAttribute('d')).not.toBe(empty);
-  await expect(level).toHaveAttribute('d', empty, {timeout:2500});
+  await swipeToFooter(page, 50, 50);
+  const gentle = await highestWater(page);
   await page.mouse.wheel(0, 500);
   await page.waitForTimeout(150);
-  await expect(level).toHaveAttribute('d', empty);
+  await expect(level).toHaveAttribute('d', dryFooter);
 
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
-  await expect(footer).not.toBeInViewport();
-  await footer.scrollIntoViewIfNeeded();
-  await expect.poll(() => level.getAttribute('d')).not.toBe(empty);
+  await expect(page.locator('.brand-finale')).not.toBeInViewport();
+  await swipeToFooter(page, 900, 16);
+  const hard = await highestWater(page);
+  // A hard swipe covers the letters, which begin at about 36.
+  expect(hard).toBeLessThan(36);
+  expect(gentle).toBeGreaterThan(hard + 60);
 });
 
 test('footer water stops when it leaves view', async ({page}) => {
   await page.emulateMedia({reducedMotion:'no-preference'});
   await page.goto('/');
-  const level = page.locator('.brand-water-level');
-  await page.locator('.brand-finale').scrollIntoViewIfNeeded();
-  await expect.poll(() => level.getAttribute('d')).not.toBe('M600 250H1040V260H600Z');
+  await swipeToFooter(page, 900, 16);
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
-  await expect(level).toHaveAttribute('d', 'M600 250H1040V260H600Z');
+  await expect(page.locator('.brand-water-level')).toHaveAttribute('d', dryFooter);
 });
 
 test('footer water respects reduced motion, including a change during animation', async ({page}) => {
   await page.emulateMedia({reducedMotion:'reduce'});
   await page.goto('/');
-  const footer = page.locator('.brand-finale');
   const level = page.locator('.brand-water-level');
-  const empty = 'M600 250H1040V260H600Z';
-  await footer.scrollIntoViewIfNeeded();
-  await expect(level).toHaveAttribute('d', empty);
+  await page.evaluate(() => window.scrollTo({top:document.documentElement.scrollHeight - innerHeight - 500,behavior:'instant'}));
+  await page.waitForTimeout(400);
+  await page.mouse.wheel(0, 900);
+  await expect(page.locator('.brand-finale')).toBeInViewport({ratio:.9});
+  await expect(level).toHaveAttribute('d', dryFooter);
 
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
-  await expect(footer).not.toBeInViewport();
   await page.emulateMedia({reducedMotion:'no-preference'});
-  await footer.scrollIntoViewIfNeeded();
-  await expect.poll(() => level.getAttribute('d')).not.toBe(empty);
+  await swipeToFooter(page, 900, 16);
   await page.emulateMedia({reducedMotion:'reduce'});
-  await expect(level).toHaveAttribute('d', empty);
+  await expect(level).toHaveAttribute('d', dryFooter);
 });

@@ -2,8 +2,9 @@ import { PortalHomeButton } from "../product/PortalHomeButton";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { scheduleVisiblePolling } from "../visiblePolling";
 import "./analytics.css";
-import { type AnalyticsRange, type AnalyticsReportName, fetchReport, preferReport, type ReportEnvelope, reportKey, serviceOutdatedFailure, websiteAnalyticsReportCache } from "../websiteAnalyticsClient";
-import { formatChange, formatRange } from "./analyticsFormat";
+import { type AnalyticsRange, type AnalyticsReportName, preferReport, preloadReports, type ReportEnvelope, reportKey, requestReport, serviceOutdatedFailure, websiteAnalyticsReportCache, whenIdle } from "../websiteAnalyticsClient";
+import { formatChange, formatRange, formatUpdated } from "./analyticsFormat";
+import { ownVisitsLeftOut, setOwnVisitsLeftOut } from "./ownVisits";
 import { AnalyticsCard, BarList, TrendCard } from "./AnalyticsParts";
 import { type AcquisitionData, type Metric, type OutcomeRow, type OverviewData } from "./analyticsTypes";
 
@@ -46,9 +47,7 @@ function useReport<T>(report: AnalyticsReportName, range: AnalyticsRange) {
     };
     setState((current) => ({ key, data: (current.key === key ? current.data : null) ?? (reportCache.peek(key) as ReportEnvelope<T> | null), loading: true, error: false }));
     try {
-      const data = await fetchReport<T>(report, range, "all");
-      // Only stored reports are cached; a "collecting" answer is asked again next time.
-      if (data.status === "ready" && !data.partial) reportCache.set(key, preferReport(reportCache.peek(key) as ReportEnvelope<T> | null, data));
+      const data = await requestReport<T>(report, range);
       const stillLoading = settle();
       if (keyRef.current !== key) return;
       setState((current) => ({ key, data: preferReport(current.key === key ? current.data : null, data), loading: stillLoading, error: false }));
@@ -80,14 +79,20 @@ function hold(result: { data: ReportEnvelope<unknown> | null; loading: boolean; 
   return "Loading…";
 }
 
-const sessions = (rows: OutcomeRow[]) => rows.map((row) => ({ key: row.key, value: row.sessions }));
-const titled = (rows: OutcomeRow[]) => rows.map((row) => ({ key: row.key.charAt(0).toUpperCase() + row.key.slice(1), value: row.sessions }));
+const visits = (rows: OutcomeRow[]) => rows.map((row) => ({ key: row.key, value: row.sessions }));
 
-export default function WebsiteAnalyticsWorkspace({ onBack }: { onBack: () => void }) {
+/**
+ * What the founders ask of the website: how many people come, how many write, where the rest stop
+ * on the way, and where they came from.
+ */
+export default function WebsiteAnalyticsWorkspace({ userId, onBack }: { userId: string; onBack: () => void }) {
+  // The last reports this account saw are drawn at once while the current ones load.
+  useState(() => reportCache.open(userId));
   const [preset, setPreset] = useState<Preset>("30d");
   const [range, setRange] = useState<AnalyticsRange>({ preset: "30d" });
   const overview = useReport<OverviewData>("overview", range);
   const acquisition = useReport<AcquisitionData>("acquisition", range);
+  const [leftOut, setLeftOut] = useState(ownVisitsLeftOut);
   const choose = (next: Preset) => {
     setPreset(next);
     setRange({ preset: next });
@@ -97,13 +102,24 @@ export default function WebsiteAnalyticsWorkspace({ onBack }: { onBack: () => vo
   const sources = acquisition.data?.status === "ready" ? (acquisition.data as ReportEnvelope<AcquisitionData> & AcquisitionData) : null;
   const loading = overview.loading || acquisition.loading;
   const span = data?.range;
-  const change = (metric: Metric | null | undefined) => metric ? formatChange({ value: metric.value, previous: metric.previous, previousStart: span?.previousStart }) : null;
-  const updated = data?.updatedAt ? new Date(data.updatedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : null;
+  const change = (metric: Metric | null | undefined) => {
+    const percent = metric ? formatChange({ value: metric.value, previous: metric.previous, previousStart: span?.previousStart }) : null;
+    return percent && span ? `${percent} on the ${span.days} days before` : null;
+  };
+  const updated = formatUpdated(data?.updatedAt);
+  const behind = data?.stale || overview.error || acquisition.error;
   const days = data?.days ?? [];
   const series = (pick: (day: OverviewData["days"][number]) => number) => days.map((day) => ({ date: day.date, value: pick(day), partial: day.partial }));
   const inquiries = data ? data.acceptedInquiries ?? data.analyticsInquiries : null;
   const overviewHold = hold(overview);
   const sourcesHold = hold(acquisition);
+
+  // With this range on screen, the other two are fetched ahead so choosing one is immediate.
+  const ready = Boolean(data && sources) && !loading;
+  useEffect(() => {
+    if (!ready) return;
+    return whenIdle(() => void preloadReports(ranges.map(([id]) => id)));
+  }, [ready]);
 
   return (
     <section className="sales-support-main website-analytics-page analytics-workspace" aria-label="Web Analytics" aria-busy={loading}>
@@ -113,7 +129,7 @@ export default function WebsiteAnalyticsWorkspace({ onBack }: { onBack: () => vo
           <h1 className="px-title">Website analytics</h1>
           <p className="an-status" role="status" aria-live="polite">
             {span ? <span>{formatRange(span.start, span.end)}</span> : null}
-            {loading ? <span>{data ? "Refreshing…" : "Loading…"}</span> : updated ? <span>Updated {updated}{data?.stale ? " · delayed" : ""}</span> : null}
+            {loading ? <span>{data ? "Refreshing…" : "Loading…"}</span> : updated ? <span>Updated {updated}{behind ? " · delayed" : ""}</span> : null}
             <button type="button" onClick={() => { overview.reload(); acquisition.reload(); }} disabled={loading}>Refresh</button>
           </p>
         </div>
@@ -127,27 +143,25 @@ export default function WebsiteAnalyticsWorkspace({ onBack }: { onBack: () => vo
       {data ? (
         <div className="an-grid">
           <TrendCard label="Visitors" total={data.visitors.value} change={change(data.visitors)} points={series((day) => day.visitors)} />
-          <TrendCard label="Sessions" total={data.sessions.value} change={change(data.sessions)} points={series((day) => day.sessions)} />
-          <TrendCard label="Page views" total={data.pageviews.value} change={change(data.pageviews)} points={series((day) => day.pageviews)} />
           <TrendCard label="Inquiries" kind="bars" total={inquiries?.value} change={change(inquiries)} points={series((day) => day.acceptedInquiries ?? day.inquiries)} />
-          <AnalyticsCard label="Funnel">
+          <AnalyticsCard label="From visit to inquiry">
             <BarList
               shareOf={data.sessions.value}
               rows={[
-                { key: "Sessions", value: data.sessions.value },
-                { key: "Engaged", value: data.engagedSessions.value },
-                { key: "Used the demo", value: data.demoInteractionSessions.value },
-                { key: "Quote page", value: data.quotePageSessions.value },
+                { key: "Visits", value: data.sessions.value },
+                { key: "Opened the quote page", value: data.quotePageSessions.value },
                 { key: "Started the form", value: data.formStartSessions.value },
-                { key: "Inquiries", value: inquiries?.value ?? 0 },
+                { key: "Sent an inquiry", value: inquiries?.value ?? 0 },
               ]}
             />
           </AnalyticsCard>
-          <AnalyticsCard label="Sources">{sources ? <BarList rows={sessions(sources.referrers)} /> : <p className="an-empty">{sourcesHold}</p>}</AnalyticsCard>
-          <AnalyticsCard label="First page">{sources ? <BarList rows={sessions(sources.landingPages)} /> : <p className="an-empty">{sourcesHold}</p>}</AnalyticsCard>
-          <AnalyticsCard label="Devices">{sources ? <BarList rows={titled(sources.devices)} /> : <p className="an-empty">{sourcesHold}</p>}</AnalyticsCard>
+          <AnalyticsCard label="Where visits come from">{sources ? <BarList limit={4} rows={visits(sources.referrers)} /> : <p className="an-empty">{sourcesHold}</p>}</AnalyticsCard>
         </div>
       ) : <p className="an-empty an-hold" role={overview.error ? "alert" : undefined}>{overviewHold}</p>}
+      <p className="an-own">
+        Visits from this browser are {leftOut ? "not counted" : "counted"}.
+        <button type="button" onClick={() => { if (setOwnVisitsLeftOut(!leftOut)) setLeftOut(!leftOut); }}>{leftOut ? "Count them" : "Leave them out"}</button>
+      </p>
     </section>
   );
 }

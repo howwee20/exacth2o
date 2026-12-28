@@ -19,7 +19,7 @@ export function TargetConfirmation({ review, pots, demo, onCancel, onConfirm }: 
     <p>Are you sure you want to apply this target to {review.names.length} {review.names.length === 1 ? "pot" : "pots"}?</p>
     <p className="px-target-change"><span>{old}</span><span aria-hidden="true">→</span><strong>{review.value}% VWC</strong></p>
     <p className="px-target-pots">{pots}</p>
-    <p>{demo ? "This changes the demo only." : review.reference ? "This saves the experiment reference. Automatic watering stays off." : "This updates the watering target on the controller."}</p>
+    <p>{demo ? "This changes the example only." : review.reference ? "This saves the experiment reference. Automatic watering stays off." : "This updates the watering target on the controller."}</p>
     <div className="px-target-confirm-actions"><button type="button" className="px-button" autoFocus onClick={onCancel}>Cancel</button><button type="button" className="px-button is-primary" onClick={onConfirm}>Confirm target</button></div>
   </dialog>;
 }

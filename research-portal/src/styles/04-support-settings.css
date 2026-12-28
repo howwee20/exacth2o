@@ -94,7 +94,7 @@
   display: inline-grid;
   place-items: center;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: #f5f5f7;
   color: #334155;
   font-size: 0.82rem;
   font-weight: 850;
@@ -110,7 +110,7 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 16px;
   padding: 18px 22px;
-  border-top: 1px solid #edf0f4;
+  border-top: 1px solid #f5f5f7;
 }
 
 .support-item:first-child {
@@ -184,7 +184,7 @@
   padding: 10px;
   border: 1px solid #e8edf5;
   border-radius: 8px;
-  background: #fbfcfd;
+  background: #ffffff;
 }
 
 .support-item dt,
@@ -221,9 +221,9 @@
 .support-detail-message {
   margin-top: 18px;
   padding: 16px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #dfe5ee;
   border-radius: 8px;
-  background: #f8fafc;
+  background: #f5f5f7;
 }
 
 .support-detail-message h3 {
@@ -316,7 +316,7 @@
   padding: 9px 10px;
   border: 1px solid #dfe5ee;
   border-radius: 6px;
-  background: #f8fafc;
+  background: #f5f5f7;
 }
 
 .health-mini-fact span,
@@ -347,7 +347,7 @@
   overflow: hidden;
   border: 1px solid #dfe5ee;
   border-radius: 8px;
-  background: #fbfcfd;
+  background: #ffffff;
 }
 
 .portal-health-chart > svg {
@@ -428,7 +428,7 @@
   align-items: center;
   justify-content: center;
   padding: 0 9px;
-  border: 1px solid #dbe3ee;
+  border: 1px solid #dfe5ee;
   border-radius: 6px;
   background: #ffffff;
   color: #334155;
@@ -453,15 +453,15 @@
 .health-chart-controls button:hover:not(:disabled),
 .health-chart-controls button:focus-visible:not(:disabled) {
   border-color: #b7c5d8;
-  background: #f8fafc;
+  background: #f5f5f7;
   outline: none;
 }
 
 .health-chart-controls button:disabled {
   color: #b6c1cf;
   cursor: not-allowed;
-  background: #f8fafc;
-  border-color: #e7edf5;
+  background: #f5f5f7;
+  border-color: #e8edf5;
   box-shadow: none;
 }
 
@@ -472,7 +472,7 @@
 }
 
 .health-chart-grid {
-  stroke: #e2e8f0;
+  stroke: #dfe5ee;
   stroke-width: 1.2;
   stroke-dasharray: 5 6;
 }
@@ -567,7 +567,7 @@
   width: min(430px, 100vw);
   overflow: auto;
   padding: 28px 22px 34px;
-  border-left: 1px solid #dbe3ee;
+  border-left: 1px solid #dfe5ee;
   background: #ffffff;
   color: #0f172a;
   box-shadow: -24px 0 54px rgba(15, 23, 42, 0.18);
@@ -580,7 +580,7 @@
   gap: 16px;
   margin-bottom: 18px;
   padding-bottom: 16px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid #dfe5ee;
 }
 
 .health-selected-detail header p,
@@ -605,7 +605,7 @@
 .health-selected-detail header button {
   min-height: 38px;
   padding: 0 14px;
-  border: 1px solid #dbe3ee;
+  border: 1px solid #dfe5ee;
   border-radius: 8px;
   background: #ffffff;
   color: #172033;
@@ -617,7 +617,7 @@
 .health-selected-detail header button:hover,
 .health-selected-detail header button:focus-visible {
   border-color: #b7c5d8;
-  background: #f8fafc;
+  background: #f5f5f7;
   outline: none;
 }
 
@@ -631,7 +631,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid #dfe5ee;
   color: #64748b;
 }
 
@@ -797,7 +797,7 @@
 }
 
 .settings-sidebar nav button.is-active {
-  background: #edf2ff;
+  background: #eff6ff;
   box-shadow: inset 2px 0 0 var(--settings-action);
 }
 

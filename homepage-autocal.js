@@ -65,14 +65,14 @@
     var lie = hash(n, 81) * Math.PI * 2, way = lie + 0.6 + hash(n, 83) * 0.8;
     pot.probe = [Math.cos(lie) * 0.3, Math.sin(lie) * 0.3, way];
   });
-  var W = 0, H = 0, DPR = 1, reserve = 0, reserveB = 0, edgeL = 24, capRight = 0, visible = false, running = false;
+  var W = 0, H = 0, DPR = 1, reserve = 0, reserveB = 0, edgeL = 24, linkRight = 0, textRight = 0, visible = false, running = false;
   // How far through the move the figure is, 0 to 1. The move runs on the clock, MOVE seconds from start to end, once
   // the stage is `engaged`. With motion turned off it rests at the end, with the chart drawn.
   // The move opens at START, with the figure already tilted and swung into its 3D view.
   var START = 0.24, REST = 1, prog = still ? REST : START;
   // The move runs as far as END, a little past ARRIVE, where the chart is up. From ARRIVE the line down to the chart
   // and then the curves play over PLAY seconds.
-  var END = 0.78, ARRIVE = 0.68, PLAY = 3.2, played = 0, lastMs = 0, MOVE = 3.4, engaged = false;
+  var END = 0.78, ARRIVE = 0.68, PLAY = 3.2, played = 0, lastMs = 0, MOVE = 4.4, engaged = false;
   // The break: `split` runs 0 to 1 toward `splitGoal`, which only the By group button changes.
   var split = 0, splitGoal = 0;
   function backOut(x) { x = unit(x) - 1; return 1 + 2.2 * x * x * x + 1.2 * x * x; }
@@ -134,7 +134,13 @@
     reserve = boxA ? Math.max(0, boxA.bottom - frame.top + 16) : 0;
     reserveB = boxB ? Math.max(0, boxB.bottom - frame.top + 16) : reserve;
     edgeL = boxA ? Math.max(12, boxA.left - frame.left) : 24;
-    capRight = boxB ? boxB.right - frame.left : 0;
+    var link = capB && capB.querySelector('a');
+    linkRight = link ? link.getBoundingClientRect().right - frame.left : edgeL;
+    textRight = linkRight;
+    if (capB) capB.querySelectorAll('h2, p').forEach(function (line) {
+      var words = document.createRange(); words.selectNodeContents(line);
+      textRight = Math.max(textRight, words.getBoundingClientRect().right - frame.left);
+    });
   }
   // Where the move is headed. Once the stage is in place, pinned under the header, the page has to be dragged a good
   // way further before the bench lets go: PULL of the window's height. Over that drag the bench strains a few degrees
@@ -197,8 +203,8 @@
     // whole stage and the caption sits in the empty corner above the near end of the bench.
     var mix = function (from, to, k) { return from + (to - from) * k; };
     var top = phoneLayout ? reserve : Math.max(H * 0.07, reserve * (1 - swing));
-    // For the data part it draws back: on a wide stage to the right of the caption, on a narrow one to a strip under
-    // it. The chart takes the rest of the stage below.
+    // For the data part it draws back to the middle of the strip between the caption and the chart, which takes the
+    // rest of the stage below.
     // Between the bench and the chart runs the band the line travels along.
     var beside = W >= 900 && !phoneLayout;
     var strip = phoneLayout ? Math.min(110, Math.max(66, W * 0.2)) : Math.max(70, H * 0.14);
@@ -206,8 +212,16 @@
     var chartTop = beside ? Math.max(reserveB + 12 + band, H * 0.5) : reserveB + strip + band, chartBottom = H - (beside ? 40 : 12);
     // On a wide stage the chart is a card narrower than the page, centred under the bench.
     var chartW = beside ? Math.min(W - edgeL * 2, Math.max(960, W * 0.7)) : W - edgeL * 2, chartL = (W - chartW) / 2;
-    var boxL = mix(pad, beside ? capRight + 48 : pad, pull), boxR = mix(W - pad, W - edgeL, pull);
-    var boxT = mix(top, beside ? H * 0.09 : reserveB - 8, pull), boxB = mix(H * 0.85, chartTop - band - (beside ? 10 : 2), pull);
+    // On a wide stage it is drawn as large as it can be there, either wholly under the caption or, where that leaves
+    // it larger, level with the caption's last line and clear of its link. In a window too short for either it stands
+    // beside the caption instead. LEVEL is its width over its height at rest.
+    var LEVEL = 4.7, restB = chartTop - band - 10, underT = reserveB + 2, asideT = reserveB - 40, asideW = W - 2 * (linkRight + 28);
+    var under = Math.min(W * 0.74, (restB - underT) * LEVEL), aside = Math.min(W * 0.74, asideW, (restB - asideT) * LEVEL);
+    var restW = Math.max(under, aside), restT = aside > under ? asideT : underT, restR = (W + restW) / 2;
+    var besideW = Math.min(W - edgeL - textRight - 40, (restB - H * 0.09) * LEVEL);
+    if (besideW > restW * 1.2) { restW = besideW; restT = H * 0.09; restR = W - edgeL; }
+    var boxL = mix(pad, beside ? restR - restW : pad, pull), boxR = mix(W - pad, beside ? restR : W - edgeL, pull);
+    var boxT = mix(top, beside ? restT : reserveB - 8, pull), boxB = mix(H * 0.85, chartTop - band - (beside ? 10 : 2), pull);
     var fit = Math.max(0.01, Math.min(phoneLayout ? 2.5 : 1.8, (boxR - boxL) / (hi[0] - lo[0]), (boxB - boxT) / (hi[1] - lo[1])));
     // Point (x across, z toward the viewer, h up) to the screen.
     function at(x, z, h) {
@@ -667,7 +681,7 @@
     var gone = lastMs ? Math.min(0.1, (ms - lastMs) / 1000) : 0, was = played; lastMs = ms;
     // Forward at one steady pace; back a good deal quicker.
     if (moving) {
-      var duration = phoneLayout ? 1.55 : MOVE;
+      var duration = phoneLayout ? 2.6 : MOVE;
       var stride = gone * (END - START) / (goal > prog ? duration : duration * 0.4);
       prog = goal > prog ? Math.min(goal, prog + stride) : Math.max(goal, prog - stride);
     }

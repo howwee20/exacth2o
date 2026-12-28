@@ -104,7 +104,7 @@
     paths = selected.pots.map(pot => node('path', { fill: 'none', stroke: pot.color, 'stroke-width': 1.8, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'data-pot': pot.number }));
     points = selected.pots.map(pot => node('circle', { r: 2.8, fill: pot.color, stroke: '#fff', 'stroke-width': 1 }));
     lines.append(...paths, ...points); svg.append(lines);
-    svg.setAttribute('aria-label', `${selected.name}. ${selected.pots.length} colored pot moisture traces over a rolling three-day window. Values are from the public demo.`);
+    svg.setAttribute('aria-label', `${selected.name}. ${selected.pots.length} colored pot moisture traces over a rolling three-day window. A recorded experiment, replayed.`);
     plot.cursor = node('line', { y1: plot.top, y2: plot.top + plot.height, stroke: '#86868b', 'stroke-dasharray': '3 4', visibility: 'hidden' });
     svg.append(plot.cursor);
     plot.marker = node('circle', { r: 5, fill: '#fff', 'stroke-width': 2, visibility: 'hidden' });
@@ -153,7 +153,7 @@
   function initialize(experiment) {
     selected = experiment;
     endHour = selected.initialHour;
-    provenance.textContent = `${selected.pots.length} pots · Demo replay`;
+    provenance.textContent = `${selected.pots.length} pots`;
     legend.replaceChildren(...selected.pots.map((pot, index) => {
       const button = document.createElement('button');
       button.type = 'button'; button.textContent = `Pot ${pot.number}`;
@@ -285,14 +285,14 @@
   function load() {
     if (loading) return loading;
     loading = fetch('/homepage-traces-data.json?v=20261103-simple1').then(response => {
-      if (!response.ok) throw new Error('Demo readings could not be loaded.');
+      if (!response.ok) throw new Error('Readings could not be loaded.');
       return response.json();
     }).then(data => {
       initialize(data.experiment);
       root.setAttribute('aria-busy', 'false'); syncPlayback();
       new ResizeObserver(prepareChart).observe(svg);
     }).catch(() => {
-      provenance.textContent = 'Explore the experiment demos on the Applications page.';
+      provenance.textContent = 'Readings could not be loaded.';
       root.setAttribute('aria-busy', 'false');
     });
     return loading;

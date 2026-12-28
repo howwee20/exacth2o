@@ -8,7 +8,7 @@ export function offlineQuery(source: readonly any[]) {
     return sorted.slice(offset,offset+take);
   };
   const q:any=new Proxy({}, {get(_target,key){
-    if(['insert','update','upsert','delete'].includes(String(key)))return ()=>Promise.resolve({data:null,error:{message:'Demo data is read-only.'}});
+    if(['insert','update','upsert','delete'].includes(String(key)))return ()=>Promise.resolve({data:null,error:{message:'The example portal is read-only.'}});
     if(key==='then')return (resolve:any)=>resolve({data:result(),error:null});
     if(key==='single'||key==='maybeSingle')return ()=>Promise.resolve({data:result()[0]??null,error:null});
     if(key==='order')return (field:string,options:any={})=>{orders.push({key:field,ascending:options.ascending!==false});return q;};

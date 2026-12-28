@@ -6,19 +6,19 @@
   --px-ink: #0e1a14;
   --px-text: #1d2a24;
   --px-muted: #56645c;
-  --px-muted-2: #77857c;
-  --px-paper: #f7f9f8;
-  --px-paper-2: #edf1ef;
+  --px-muted-2: #7a8780;
+  --px-paper: #f5f5f7;
+  --px-paper-2: #edf1ee;
   --px-white: #ffffff;
   --px-rule: rgba(14, 26, 20, 0.12);
   --px-rule-strong: rgba(14, 26, 20, 0.22);
   --px-water: #1a6b4a;
-  --px-water-2: #17744f;
+  --px-water-2: #1f7a55;
   --px-water-soft: #e4efe8;
   --px-accent: #7cbf9e;
   --px-line: rgba(26, 107, 74, 0.78);
   --px-amber: #8a3f0a;
-  --px-amber-soft: #fff7e8;
+  --px-amber-soft: #fffbeb;
   --px-amber-line: rgba(180, 83, 9, 0.24);
   --px-red: #8f2424;
   --px-red-soft: #fbeceb;
@@ -74,7 +74,7 @@
   padding: 0 clamp(14px, 3vw, 40px);
   background: rgba(14, 26, 20, 0.97);
   border-bottom: 1px solid rgba(124, 191, 158, 0.15);
-  color: #f4f1eb;
+  color: #f6f4ef;
 }
 
 .px-header .dashboard-logo { width: 138px; }

@@ -39,7 +39,8 @@ body.public-page > main { flex: 1 0 auto; min-width: 0; }
 html:root {
   --exact-action: #0071e3;
   --exact-action-hover: #0077ed;
-  --exact-button-radius: 999px;
+  /* Action buttons are flat boxes with a small corner, the same on every page and in the portal. */
+  --exact-button-radius: 4px;
 }
 
 body > nav {
@@ -84,14 +85,14 @@ body > nav {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 46px;
-  padding: 12px 23px;
+  min-height: 44px;
+  padding: 11px 32px;
   border: 1px solid var(--exact-action);
   border-radius: var(--exact-button-radius);
   background: var(--exact-action);
   color: #fff;
-  font: 400 17px/1.25 var(--exact-font-sans);
-  letter-spacing: -.015em;
+  font: 500 15px/1.25 var(--exact-font-sans);
+  letter-spacing: -.005em;
   text-decoration: none;
   cursor: pointer;
   transition: background .2s ease, border-color .2s ease;
@@ -126,3 +127,10 @@ body > nav {
 
 .public-page a:focus-visible, .public-page button:focus-visible { outline:2px solid #0071e3; outline-offset:3px; }
 body > nav a:focus-visible, .mobile-menu :focus-visible { outline-color:#9dbfff; }
+
+/* The closing request with the homepage's ribbon behind it, for any page. */
+.public-page:not(.home-page) .cta-strip.has-ribbon { position: relative; padding: clamp(96px, 10vw, 144px) 24px; background: #f5f5f7; border: 0; text-align: center; }
+.public-page:not(.home-page) .cta-strip.has-ribbon > :not(canvas) { position: relative; z-index: 1; }
+.public-page:not(.home-page) .cta-strip.has-ribbon h2 { max-width: none; margin-inline: auto; text-align: center; font-size: clamp(34px, 3.4vw, 48px); font-weight: 650; line-height: 1.06; letter-spacing: -.045em; }
+.public-page:not(.home-page) .cta-strip.has-ribbon p { max-width: 500px; margin: 24px auto 40px; font-size: 18px; line-height: 1.45; color: #6e6e73; }
+.has-ribbon > .hero-ribbon { position: absolute; top: 0; left: 0; height: 100%; opacity: .32; filter: saturate(.7); pointer-events: none; }

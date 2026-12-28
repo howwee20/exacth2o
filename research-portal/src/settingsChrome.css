@@ -17,7 +17,7 @@
   min-height: 22px;
   padding: 0 8px;
   border-radius: 5px;
-  background: #f1f5f9;
+  background: #f5f5f7;
   color: #475569;
   font-size: 11.5px;
   font-weight: 600;
@@ -95,9 +95,9 @@
   display: grid;
   gap: 4px;
   padding: 26px 24px;
-  border: 1px dashed #d9dee6;
+  border: 1px dashed #d9e0e4;
   border-radius: 8px;
-  background: #faf9f6;
+  background: #f6f4ef;
   color: #172033;
   text-align: center;
 }
@@ -289,8 +289,8 @@
 .hw-search { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 10px; border: 1px solid rgba(14, 26, 20, .16); border-radius: 7px; background: #fff; color: #64748b; box-shadow: inset 0 1px 2px rgba(14, 26, 20, .05); }
 .hw-search:focus-within { border-color: #1a6b4a; outline: 2px solid rgba(26, 107, 74, .22); outline-offset: 1px; }
 .hw-search input { width: 190px; min-height: 0; padding: 0; border: 0; outline: 0; background: none; color: #172033; font: inherit; font-size: 13.5px; box-shadow: none; }
-.hw-filter { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #eef1ef; box-shadow: inset 0 1px 2px rgba(14, 26, 20, .07); }
-.hw-filter button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: #4c5a53; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+.hw-filter { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: #edf1ee; box-shadow: inset 0 1px 2px rgba(14, 26, 20, .07); }
+.hw-filter button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: none; color: #4d5d53; font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .hw-filter button span { color: #7a8780; font-size: 12px; font-variant-numeric: tabular-nums; }
 .hw-filter button.is-selected { background: #fff; color: #172033; box-shadow: 0 1px 1px rgba(14, 26, 20, .1), 0 1px 3px rgba(14, 26, 20, .08); }
 .hw-filter button:disabled { opacity: .5; cursor: default; }
@@ -301,7 +301,7 @@
 .hw-pot { display: inline-block; min-width: 30px; color: #172033; font-weight: 650; font-variant-numeric: tabular-nums; }
 .settings-table .hw-name { color: #64748b; font-size: 12px; }
 .hw-dot { display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%; background: #c3cbc6; box-shadow: 0 0 0 2px rgba(195, 203, 198, .3); }
-.hw-dot.is-ok { background: #2f9e6b; box-shadow: 0 0 0 2px rgba(47, 158, 107, .18); }
+.hw-dot.is-ok { background: #2e9e6e; box-shadow: 0 0 0 2px rgba(47, 158, 107, .18); }
 .hw-dot.is-late { background: #d08a1c; box-shadow: 0 0 0 2px rgba(208, 138, 28, .2); }
 .settings-table td.hw-none { padding: 22px 13px; color: #64748b; text-align: center; }
 @media (max-width: 760px) {

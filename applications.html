@@ -29,6 +29,7 @@
 .app-card:hover .app-card-image img { transform: scale(1.025); }
 .app-card-image.is-photo-phenotyping img { object-position: 48% center; }
 .app-card-image.is-photo-greenhouse img { object-position: center 55%; }
+.app-card-image { aspect-ratio: 1; border: 0; border-radius: 20px; }
 .app-card-title { margin-bottom: .5rem; font-size: 1.25rem; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; }
 .app-card-desc { max-width: 48ch; font-size: .95rem; line-height: 1.6; color: var(--muted); }
 
@@ -54,13 +55,14 @@
   .app-intro-grid { grid-template-columns: 1fr; gap: 1rem; align-items: start; }
   .app-intro-copy { justify-self: start; }
   .app-cards { grid-template-columns: 1fr; gap: 2.5rem; }
-  .app-card-image { max-height: 340px; }
+  .app-card-image { aspect-ratio: 4 / 3; max-height: 380px; }
   .why-bullets { grid-template-columns: 1fr; }
 }
 </style>
 <script src="/site-navigation.js?v=20261104-header1" defer></script>
+<script src="/homepage-ribbon.js?v=20261227-whole1" defer></script>
 <script src="/site-ambient.js?v=20261015-2" defer></script>
-<script src="/site-brand-footer.js?v=20261104-arrival1" defer></script>
+<script src="/site-brand-footer.js?v=20261227-waves3" defer></script>
 <script src="/site-metrics.js" defer></script>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="canonical" href="https://exacth2o.com/applications">
@@ -71,7 +73,7 @@
 <meta property="og:image" content="https://exacth2o.com/portal-preview-20261013.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="/site-typography.css?v=20261111-system1">
-<link rel="stylesheet" href="/site-components.css?v=20261111-polish1">
+<link rel="stylesheet" href="/site-components.css?v=20261227-box1">
 <link rel="stylesheet" href="/site-brand-footer.css?v=20261111-system1">
 </head>
 <body class="public-page applications-page">
@@ -155,7 +157,7 @@
 <!-- PORTAL -->
 <section class="portal-opening" id="portal-demo" aria-label="Explore the portal">
   <div class="portal-demo-heading"><h2>Explore the portal</h2></div>
-  <div class="portal-demo-stage"><iframe class="portal-demo-frame" src="/applications-demo-app/index.html?v=9c9daabc4c8a" title="ExactH2O experiment portal" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals" loading="lazy"></iframe></div>
+  <div class="portal-demo-stage"><iframe class="portal-demo-frame" src="/applications-demo-app/index.html?v=5312cad2ae6b" title="ExactH2O experiment portal" sandbox="allow-scripts allow-same-origin allow-downloads allow-modals" loading="lazy"></iframe></div>
 </section>
 
 <!-- WHY EXACTH2O -->
@@ -210,6 +212,13 @@
 
 </div><!-- /application-flow -->
 
+<section class="cta-strip has-ribbon" aria-labelledby="cta-title">
+  <canvas class="hero-ribbon" data-hero-ribbon="sheet" aria-hidden="true"></canvas>
+  <h2 id="cta-title">Discuss your setup</h2>
+  <p>Tell us about your growing setup, pot count, and irrigation requirements.</p>
+  <a href="/quote" class="btn-primary">Request a quote</a>
+</section>
+
 </main>
 
 <footer class="site-footer">
@@ -226,13 +235,12 @@
 <svg viewBox="0 0 1040 210" aria-hidden="true" focusable="false">
     <defs>
       <pattern id="brand-lines" width="8" height="6" patternUnits="userSpaceOnUse"><rect width="8" height="1.5" fill="#c5cdc7"/></pattern>
-      <pattern id="brand-water-lines" width="8" height="6" patternUnits="userSpaceOnUse"><rect width="8" height="1.5" fill="#87b6a9"/></pattern>
-      <clipPath id="brand-water-fill"><path class="brand-water-level" d="M600 250H1040V260H600Z"/></clipPath>
+      <clipPath id="brand-water-fill"><path class="brand-water-level" d="M600 250H1040V260H600Z"/></clipPath><clipPath id="brand-water-under"><path class="brand-water-cover" d="M600 250H1040V260H600Z"/></clipPath>
     </defs>
     <g class="brand-finale-type">
       <text x="20" y="210" textLength="595" lengthAdjust="spacingAndGlyphs" fill="url(#brand-lines)">Exact</text>
       <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="url(#brand-lines)">H2O</text>
-      <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="url(#brand-water-lines)" clip-path="url(#brand-water-fill)">H2O</text>
+      <text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="#f8f9f7" clip-path="url(#brand-water-under)">H2O</text><text x="625" y="210" textLength="380" lengthAdjust="spacingAndGlyphs" fill="#87b6a9" clip-path="url(#brand-water-fill)">H2O</text>
     </g>
   </svg>
   </a>

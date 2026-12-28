@@ -657,7 +657,7 @@ function ExperimentBuilderContent({
       setControlPlan({ requires_controller_stop: false, final_controller_state: "running", change_count: 0, pairing_count: normalized.assignments.length, changes: [], commands: [] });
       return;
     }
-    if (sample) { setError("Demo · not saved"); return; }
+    if (sample) { setError("Example portal · not saved"); return; }
     if (!inventoryUpdatedAt) {
       setError("Current pot inventory is unavailable.");
       return;

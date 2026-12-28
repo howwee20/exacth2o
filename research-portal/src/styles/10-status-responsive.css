@@ -2,8 +2,8 @@
 .portal-compact-row > .is-website-analytics:only-child { grid-column: auto; }
 .portal-compact-row > .is-website-analytics {
   color: #167567;
-  background: linear-gradient(145deg, #f6fbf9, #eaf5f0);
-  border-color: #cfdfd8;
+  background: linear-gradient(145deg, #f5f9f7, #edf6ef);
+  border-color: #d3dfd8;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -21,7 +21,7 @@
   gap: 6px;
   padding: 0 9px;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: #f5f5f7;
   color: #475569;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -47,8 +47,8 @@
 .freshness-pill.is-partial { background: #fef3c7; color: #92400e; }
 .freshness-pill.is-stale,
 .freshness-pill.is-offline { background: #fee2e2; color: #991b1b; }
-.freshness-pill.is-historical { background: #e0f2fe; color: #075985; }
-.freshness-pill.is-unknown { background: #eef2ff; color: #3730a3; }
+.freshness-pill.is-historical { background: #dfedfc; color: #135f8c; }
+.freshness-pill.is-unknown { background: #f5f3ff; color: #3730a3; }
 .freshness-pill.is-stale i,
 .freshness-pill.is-offline i { border-radius: 1px; }
 
@@ -70,7 +70,7 @@
 .measurement-status.is-stale,
 .measurement-status.is-offline {
   border-color: #fecaca;
-  background: #fffafa;
+  background: #fff6f6;
 }
 
 .measurement-status.is-delayed,
@@ -213,7 +213,7 @@
 .experiment-builder-assignment { grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 8px; padding: 12px; }
 .experiment-builder-assignment > strong { grid-column: 1 / -1; }
 .experiment-builder button:focus-visible, .experiment-builder summary:focus-visible { outline: 2px solid #176449; outline-offset: 3px; }
-.experiment-builder input:disabled, .experiment-builder select:disabled { background: #f0f3f1; color: #6a7b71; }
+.experiment-builder input:disabled, .experiment-builder select:disabled { background: #f5f5f7; color: #697b6e; }
 .experiment-builder-complete { text-align: center; }
 .experiment-builder-complete .experiment-builder-details { width: min(560px, 100%); }
 @media (max-width: 700px) {
@@ -235,7 +235,7 @@
   font-family: var(--portal-sans); font-size: 13px; letter-spacing: 0; text-transform: none;
 }
 .portal-form-group label { font-weight: 600; }
-.portal-form-group input { border-radius: 6px; border-color: #aebfb4; }
+.portal-form-group input { border-radius: 6px; border-color: #a6baaf; }
 .portal-form-row { flex-wrap: wrap; gap: 10px 16px; }
 .portal-form-row button, .portal-top-links a { min-height: 40px; }
 .portal-top-links a { display: inline-flex; align-items: center; }
@@ -247,4 +247,26 @@
   .portal-logo { width: 138px; }
   .portal-login-panel { padding: 96px 16px 32px; }
   .portal-login-card { padding: 24px 20px; }
+}
+
+/* Sign-in wears the website: its header, its column, its fields and its round action. */
+.portal-login-shell { background: #fff; color: #1d1d1f; }
+.portal-topbar { height: 54px; padding: 0 max(20px, calc((100% - 1200px) / 2)); background: #101f1a; border-bottom: 0; }
+.portal-top-links a { display: inline-flex; align-items: center; color: rgba(255, 255, 255, .78); font-size: 14px; }
+.portal-top-links a:hover { color: #fff; }
+.portal-login-panel { position: relative; overflow: hidden; background: #f5f5f7; }
+.portal-login-card { position: relative; z-index: 1; max-width: 440px; padding: 36px; border: 0; border-radius: 20px; background: #fff; box-shadow: 0 1px 2px rgba(16, 31, 26, .05), 0 24px 60px -24px rgba(16, 31, 26, .26); }
+.portal-login-card h2 { font-size: 34px; font-weight: 650; letter-spacing: -.045em; }
+.portal-login-note, .portal-form-group label, .portal-check, .portal-form-row, .portal-support-line, .portal-terms-prompt p { color: #6e6e73; }
+.portal-form-group label { font-size: 13px; }
+.portal-form-group input { min-height: 48px; border-color: #d2d2d7; border-radius: 10px; }
+.portal-form-group input:focus { border-color: #0071e3; box-shadow: 0 0 0 3px rgba(0, 113, 227, .18); }
+.portal-check input { accent-color: #0071e3; }
+.portal-form-row a, .portal-support-line a, .portal-inline-action, .portal-terms-check .portal-inline-action { color: #0071e3; }
+.portal-submit-btn { min-height: 44px; border-radius: 4px; background: #0071e3; font-size: 16px; font-weight: 500; }
+.portal-submit-btn:hover:not(:disabled) { background: #0077ed; }
+.portal-submit-btn:disabled { background: #e5e5e7; color: #6e6e73; opacity: 1; }
+@media (max-width: 600px) {
+  .portal-topbar { height: 48px; }
+  .portal-login-card { padding: 28px 22px; }
 }

@@ -158,8 +158,8 @@
 .portal-loading-screen .header-action {
   min-height: 40px;
   padding: 0 18px;
-  border: 1px solid #d8d8dc;
-  border-radius: 999px;
+  border: 1px solid #d2d2d7;
+  border-radius: 4px;
   background: #fff;
   color: #1d1d1f;
   font: 500 14px/1.2 var(--portal-sans);
@@ -275,7 +275,7 @@
 
 .portal-launch-card.is-walker-live {
   border-color: rgba(4, 120, 87, 0.22);
-  background: linear-gradient(145deg, #ffffff, #f0fdf8);
+  background: linear-gradient(145deg, #ffffff, #ecfdf5);
 }
 
 .portal-launch-card.is-walker-live .portal-launch-icon {
@@ -287,11 +287,11 @@
   border-color: rgba(11, 95, 79, 0.26);
   background:
     radial-gradient(circle at 92% 12%, rgba(46, 158, 110, 0.15), transparent 34%),
-    linear-gradient(145deg, #ffffff, #eef8f3);
+    linear-gradient(145deg, #ffffff, #edf6ef);
 }
 
 .portal-launch-card.is-chamber-control .portal-launch-icon {
-  background: #e5f8ee;
+  background: #ecfdf5;
   color: #0b5f4f;
 }
 
@@ -315,7 +315,7 @@
   flex: 0 0 auto;
   border: 1px solid rgba(14, 26, 20, 0.08);
   border-radius: 6px;
-  background: #f4f7fb;
+  background: #f5f5f7;
   color: #2563eb;
 }
 
@@ -474,7 +474,7 @@
   justify-content: center;
   padding: 0 9px;
   border-radius: 999px;
-  background: #f1f5f9;
+  background: #f5f5f7;
   color: #475569;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
@@ -497,6 +497,6 @@
 }
 
 .portal-status-pill.is-unknown {
-  background: #eef2ff;
+  background: #f5f3ff;
   color: #3730a3;
 }

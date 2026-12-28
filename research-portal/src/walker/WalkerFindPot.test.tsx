@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { searchPots } from "../potIdentity";
 import { WateringBlocked } from "../product/FindPotDialog";
 import type { WalkerLiveSnapshot } from "../walkerObservation";
-import { walkerFindPotData } from "./WalkerFindPot";
+import { walkerFindPotData } from "./walkerFindPotData";
 
 vi.mock("../supabase", () => ({ supabase: {} }));
 

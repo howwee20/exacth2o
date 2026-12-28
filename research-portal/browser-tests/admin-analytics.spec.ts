@@ -60,17 +60,16 @@ test('website analytics is one page of numbers and graphs, with no tabs, tables 
   await expect(screen.getByRole('heading', { name: 'Website analytics', exact: true })).toBeVisible();
   await expect(screen.locator('.an-status')).toHaveText(/^Nov 14 – Dec 13, 2026Updated \d+:\d\d [AP]MRefresh$/);
 
-  // Eight cards, in this order: four over time, then the funnel and where sessions came from.
-  await expect(screen.locator('.an-card h2')).toHaveText(['Visitors', 'Sessions', 'Page views', 'Inquiries', 'Funnel', 'Sources', 'First page', 'Devices']);
+  // Four cards: how many come, how many write, where the rest stop, and where they came from.
+  await expect(screen.locator('.an-card h2')).toHaveText(['Visitors', 'Inquiries', 'From visit to inquiry', 'Where visits come from']);
   const card = (name: string) => screen.getByRole('region', { name, exact: true });
-  await expect(card('Visitors').locator('.an-total')).toHaveText('381+27%');
+  await expect(card('Visitors').locator('.an-total')).toHaveText('381+27% on the 30 days before');
   // A previous period of zero has no percentage change, so none is shown.
   await expect(card('Inquiries').locator('.an-total')).toHaveText('3');
   await expect(card('Inquiries').locator('.an-bars i')).toHaveCount(30);
   await expect(card('Visitors').locator('.an-axis')).toHaveText('Nov 14Dec 13');
-  await expect(card('Funnel').locator('li')).toHaveText([/^Sessions514100%$/, /^Engaged21241%$/, /^Used the demo9619%$/, /^Quote page6412%$/, /^Started the form214\.1%$/, /^Inquiries30\.6%$/]);
-  await expect(card('Sources').locator('li').first()).toHaveText('Direct or unknown248');
-  await expect(card('Devices').locator('li')).toHaveText(['Desktop352', 'Mobile121', 'Tablet17']);
+  await expect(card('From visit to inquiry').locator('li')).toHaveText([/^Visits514100%$/, /^Opened the quote page6412%$/, /^Started the form214\.1%$/, /^Sent an inquiry30\.6%$/]);
+  await expect(card('Where visits come from').locator('li')).toHaveText(['Direct or unknown248', 'google.com141', 'linkedin.com58', 'canr.msu.edu31']);
 
   // Pointing at a graph reads out that day.
   const plot = card('Visitors').locator('.an-plot');
@@ -87,16 +86,30 @@ test('website analytics is one page of numbers and graphs, with no tabs, tables 
   // Nothing but the cards: no tabs, tables, filters, downloads or notes.
   await expect(screen.getByRole('navigation')).toHaveCount(0);
   await expect(screen.locator('table, select, input, details, a[download], .analytics-note')).toHaveCount(0);
-  await expect(screen.getByRole('button')).toHaveText(['Home', 'Refresh', '7 days', '30 days', '90 days']);
+  await expect(screen.getByRole('button')).toHaveText(['Home', 'Refresh', '7 days', '30 days', '90 days', 'Count them']);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  expect(new Set(asked)).toEqual(new Set(['overview:30d', 'acquisition:30d']));
+  // The range on screen is asked for first; the other two follow while the page is idle, each once.
+  expect(new Set(asked.slice(0, 2))).toEqual(new Set(['overview:30d', 'acquisition:30d']));
+  await expect.poll(() => [...asked].sort()).toEqual(['acquisition:30d', 'acquisition:7d', 'acquisition:90d', 'overview:30d', 'overview:7d', 'overview:90d']);
 
   await screen.getByRole('button', { name: '7 days', exact: true }).click();
   await expect(screen.getByRole('button', { name: '7 days', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(() => asked).toEqual(expect.arrayContaining(['overview:7d', 'acquisition:7d']));
+  await expect(card('Visitors').locator('.an-total')).toBeVisible();
+  expect(asked).toHaveLength(6);
+
+  // A reload with the service out of reach opens on the last numbers, marked as behind.
+  await page.route('https://*.supabase.co/functions/v1/website-analytics', route => route.abort());
+  await page.evaluate(() => {
+    const kept = JSON.parse(localStorage.getItem('exacth2o.website-analytics.v1')!);
+    for (const [, entry] of kept.entries) { entry.at -= 86_400_000; entry.value.updatedAt = new Date(Date.parse(entry.value.updatedAt) - 86_400_000).toISOString(); }
+    localStorage.setItem('exacth2o.website-analytics.v1', JSON.stringify(kept));
+  });
+  await page.reload();
+  await expect(card('Visitors').locator('.an-total')).toHaveText('381+27% on the 30 days before');
+  await expect(screen.locator('.an-status')).toHaveText(/Updated [A-Z][a-z]{2} \d+, \d+:\d\d [AP]M · delayed/);
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(card('Devices')).toBeVisible();
+  await expect(card('Where visits come from')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('analytics-phone.png'), fullPage: true });
   expect(writes).toEqual([]);

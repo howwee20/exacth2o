@@ -55,7 +55,9 @@ import { resolvePot } from "./potIdentity";
 import { DirectExperiment } from './product/DirectExperiment';
 import { ExperimentNotFound,ExperimentPage } from "./product/ExperimentPage";
 import { ExperimentPotGroups } from "./product/ExperimentPotGroups";
+import { SystemsFindPot, type PotSystem } from "./product/SystemsFindPot";
 import { FindPotDialog } from "./product/FindPotDialog";
+import { demoBenches } from "./product/demoBenches";
 import { WalkerFindPot } from "./walker/WalkerFindPot";
 import { machineWatering } from "./machineScope";
 import type { ManualWaterTarget } from "./product/ManualWaterPanel";
@@ -774,7 +776,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
       valveEventsRef.current = [];
       // Nothing from the previous account stays visible to the next one.
       setExperimentCatalog([]);
-      websiteAnalyticsReportCache.clear();
+      websiteAnalyticsReportCache.close();
       clearExperimentArchives();
       clearWalkerTraceCache();
       return;
@@ -1129,12 +1131,37 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     />
   );
 
-  // Find pot searches the machine on screen. On Walker Pi that is Walker's own sensors, never this project's pots or valves.
+  const directory = portalAccess.projectDirectory ?? [];
+  // Walker is an ordinary system once its people are in its project. Until then it keeps its recording pages.
+  const walkerShared = directory.some(project => project.id === walkerProjectId) || activeProjectId === walkerProjectId;
+  const homeProjects: PortalProjectSummary[] = (directory.some(project => project.id === activeProjectId)
+    ? directory
+    : [{ id: activeProjectId, name: portalAccess.projectName ?? "" }, ...directory]).map(project => ({ ...project, name: portalSystemName(project.id, project.name) }));
+  // Find pot covers every system this account can open. The one on screen comes first and is the only one it can water;
+  // a pot of another system opens on that system's own page. An account with one system sees no choice of systems.
+  const identityColor = (id: string) => machineIdentity(id)?.color ?? null;
+  const otherPotSystems: PotSystem[] = isDemo ? [] : [
+    ...homeProjects.filter(project => project.id !== gasMixerProjectId && (walkerPage ? project.id !== walkerProjectId : project.id !== activeProjectId)
+      && !(project.id === walkerProjectId && walkerAllowed)).map(project => ({ id: project.id, name: project.name, color: identityColor(project.id) })),
+    ...(walkerAllowed && !walkerPage && activeProjectId !== walkerProjectId ? [{ id: walkerProjectId, name: portalSystemName(walkerProjectId, "Walker Pi"), color: identityColor(walkerProjectId), walker: true }] : []),
+  ];
+  // The demo's two benches stand in for systems. The Applications page's sample has other experiments and keeps one list.
+  const benchExperiments = isDemo ? demoBenches.map(bench => availableExperiments.filter(experiment => experiment.id === bench.experiment && experiment.name === bench.running)) : [];
+  const demoMachines = benchExperiments.every(experiments => experiments.length) ? benchExperiments.map((experiments, index) => ({ ...demoBenches[index], experiments,
+    pairings: visiblePairings.filter(pairing => experiments[0].pairingNames.includes(pairing.name)), readings: findPotOpen ? data.readings : [] })) : [];
   const findPotDialog = walkerPage ? (
-    <WalkerFindPot open={findPotOpen} onClose={() => setFindPotOpen(false)} userId={portalAccess.userId} />
+    <WalkerFindPot open={findPotOpen} onClose={() => setFindPotOpen(false)} userId={portalAccess.userId} color={identityColor(walkerProjectId)} systems={otherPotSystems} />
+  ) : demoMachines.length ? (
+    <FindPotDialog open={findPotOpen} onClose={() => setFindPotOpen(false)} machineId={demoMachines[0].id} machineName={demoMachines[0].name} machineColor={demoMachines[0].color}
+      pairings={demoMachines[0].pairings} experiments={demoMachines[0].experiments} readings={demoMachines[0].readings} others={demoMachines.slice(1)}
+      routeFor={(pairingName) => ({ view: "pot", pot: pairingName })} />
   ) : (
-    <FindPotDialog
+    <SystemsFindPot
+      systems={otherPotSystems}
+      userId={portalAccess.userId}
+      machineId={activeProjectId}
       machineName={machineName}
+      machineColor={identityColor(activeProjectId)}
       manualControl={canUseExperimentSettings && activeProjectId && activeDeviceId ? {projectId: activeProjectId, deviceId: activeDeviceId, controllerName: machineName, blocked: watering.blocked} : undefined}
       open={findPotOpen}
       onClose={() => setFindPotOpen(false)}
@@ -1219,9 +1246,9 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     /></FeatureBoundary>);
   }
 
-  if (isAdmin && portalView === "analytics") {
+  if (isAdmin && portalAccess?.userId && portalView === "analytics") {
     return productShell(
-      <FeatureBoundary name="Web Analytics"><WebsiteAnalyticsWorkspace onBack={() => setPortalView("home")} /></FeatureBoundary>,
+      <FeatureBoundary name="Web Analytics"><WebsiteAnalyticsWorkspace key={portalAccess.userId} userId={portalAccess.userId} onBack={() => setPortalView("home")} /></FeatureBoundary>,
     );
   }
 
@@ -1434,18 +1461,12 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
         <span><strong>{salesSupportLoading ? "—" : openSupportCount}</strong><span>Open emails</span></span>
       </span>
     </button> : null}
-    <WebsiteAnalyticsTile onOpen={() => setPortalView("analytics")} />
+    {portalAccess?.userId ? <WebsiteAnalyticsTile key={portalAccess.userId} userId={portalAccess.userId} onOpen={() => setPortalView("analytics")} /> : null}
   </div>;
 
   if (isDemo) return productShell(<DemoHome />);
 
   const liveHomeExperiments=availableExperiments.filter(e=>e.status!=="archived" && !experimentIsCompleted(e,clockNowMs));
-  const directory = portalAccess.projectDirectory ?? [];
-  // Walker is an ordinary system once its people are in its project. Until then it keeps its recording pages.
-  const walkerShared = directory.some(project => project.id === walkerProjectId) || activeProjectId === walkerProjectId;
-  const homeProjects: PortalProjectSummary[] = (directory.some(project => project.id === activeProjectId)
-    ? directory
-    : [{ id: activeProjectId, name: portalAccess.projectName ?? "" }, ...directory]).map(project => ({ ...project, name: portalSystemName(project.id, project.name) }));
   const systemStatus = installationState.status === "online" ? "Online"
     : installationState.status === "offline" ? "Offline"
     : installationState.status === "unknown" && installationState.message ? installationState.message

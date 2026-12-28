@@ -3,7 +3,8 @@
    see .cta-strip .hero-ribbon in homepage.css) and "graph".
    The "graph" look is stored, not in use: it sat behind the hero headline until 14 Nov 2026. To use it again, put
    <canvas class="hero-ribbon" data-hero-ribbon="graph" aria-hidden="true"></canvas> as the first child of any
-   section that is position: relative. */
+   section that is position: relative.
+   "whole" is the sheet at one strength from edge to edge, for a screen whose words sit on their own card. */
 (function () {
   var N = 40, STEPS = 200, CH = 5, DAYS = 9, FOCAL = 520;
   var still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -47,7 +48,7 @@
   function mount(canvas) {
     var host = canvas.parentElement, ctx = canvas.getContext('2d');
     if (!ctx) return;
-    var graph = canvas.getAttribute('data-hero-ribbon') === 'graph', strip = host.classList.contains('cta-strip');
+    var graph = canvas.getAttribute('data-hero-ribbon') === 'graph', whole = canvas.getAttribute('data-hero-ribbon') === 'whole', strip = host.classList.contains('cta-strip');
     var W = 0, H = 0, running = false, visible = true;
     var pts = traces.map(function () { return new Float32Array((STEPS + 1) * 3); });
     var roll = new Float32Array(STEPS + 1);
@@ -68,6 +69,7 @@
 
     // Thin the drawing where the text sits: the middle of the closing strip, the left of the opening.
     function clearForText() {
+      if (whole) return;
       var narrow = W <= 900, fade = ctx.createLinearGradient(0, 0, W, 0);
       ctx.globalCompositeOperation = 'destination-out';
       if (strip) {
@@ -320,6 +322,8 @@
     start();
   }
 
+  // The portal draws the same ribbon behind its sign-in and empty screens.
+  window.exacth2oRibbon = mount;
   var canvases = document.querySelectorAll('[data-hero-ribbon]');
   for (var m = 0; m < canvases.length; m++) if (canvases[m].getContext) mount(canvases[m]);
 

@@ -137,7 +137,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
     if (demo) {
       setDemoTargets(old => ({ ...old, ...Object.fromEntries(names.map(n => [n, value])) }));
       setEdit(null);
-      setFlash({ value, text: 'Applied · demo only' });
+      setFlash({ value, text: 'Applied · example only' });
       applying.current = false;
       return;
     }
@@ -174,7 +174,7 @@ export function DirectExperiment({experiment, pairings, projectId, inventoryUpda
       draft.controller_changes_requested = false;
       if (kind === 'name') draft.name = text.trim();
       else draft.assignments = draft.assignments.map(a => affected.has(a.pairing_name) ? { ...a, [kind]: text.trim() || null } : a);
-      if (demo) { setLabelStatus('Demo only · not saved'); return; }
+      if (demo) { setLabelStatus('Example portal · not saved'); return; }
       await save(draft, false, affected);
       await onRefresh();
       if (mounted.current) setLabelStatus('Saved');

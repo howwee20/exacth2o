@@ -7,6 +7,7 @@ import { formatMeasurementTime, measurementFreshness } from "../measurementFresh
 import { setPortalQuery, usePortalQueryValue } from "../portalRoute";
 import type { PotMatch } from "../potIdentity";
 import { decimateForDisplay } from "../seriesStatistics";
+import { colorForPotNumber } from "../potColors";
 import { pairingWateringDisabled } from "../targetPresentation";
 import type { SensorReading } from "../types";
 import { availableMeasures, measures, potTraces, type Measure } from "../waterline";
@@ -110,7 +111,8 @@ export function PotPage({
       <div className="px-pot-grid is-reading-only">
         <div style={{ display: "grid", gap: 14, minWidth: 0 }}>
           <div className={`px-card px-reading ${latestVwc && freshness.state !== "stale" && freshness.state !== "unknown" ? "" : "is-silent"}`}>
-            {measuredInterval != null && <span>Median interval {Number((measuredInterval / 60000).toFixed(1))} min</span>}
+            {/* Said once: the line under the reading already gives the interval when the two agree. */}
+            {measuredInterval != null && !freshness.detail.includes(`expected every ${Number((measuredInterval / 60000).toFixed(1))} min`) && <span>Median interval {Number((measuredInterval / 60000).toFixed(1))} min</span>}
             {record ? (latestVwc ? <strong>{vwcText(latestVwc.value)}<small>% VWC</small></strong>
               : <strong>{record.loading ? "Loading…" : "No reading recorded"}</strong>)
             : quality ? <strong>Invalid VWC reading</strong> : latestVwc ? (
@@ -144,7 +146,7 @@ export function PotPage({
               ) : null}
             </div>
             <TimeSeriesChart
-              lines={[{ id: pairing.name, label: `Pot ${pairing.pot_number}`, color: "#1a6b4a", width: 1.8, segments }]}
+              lines={[{ id: pairing.name, label: `Pot ${pairing.pot_number}`, color: colorForPotNumber(pairing.pot_number), width: 1.8, segments }]}
               targets={showTarget ? [{ value: pairing.wtc_percent_limit, label: `Target ${pairing.wtc_percent_limit}%`, color: "#0e1a14" }] : []}
               domain={window}
               yDomain={yDomain}

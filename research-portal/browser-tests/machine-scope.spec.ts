@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Find pot, the pot panel and every valve control belong to the machine on screen.
+// Find pot lists every system the account can open, the one on screen first. The pot panel and every valve control
+// still belong to the machine on screen: a pot of another system opens on its own page.
 // Dec 2 audit, finding 01: on Walker Pi, Find pot → 96 opened Rhee's pot 96 (valve 0x20 channel 38)
 // with an enabled Hold to water. Finding 21: the testbed alone had a header Water button, enabled while offline.
 // Every backend here is a test double. No hold is ever pressed.
@@ -93,10 +94,13 @@ test('on Walker Pi, pot 96 opens Walker sensor 96-d and offers no valve of any m
   const { holds, controllerWrites } = await open(page, rhee, { online: true, path: '/portal?view=walker&study=aaaaaaaa-0000-4000-8000-000000000096' });
   await expect(page.getByRole('heading', { name: 'Test', exact: true })).toBeVisible();
   const dialog = await findPot(page, '96');
-  const result = dialog.getByRole('option');
-  await expect(result).toHaveCount(1);
+  const result = dialog.getByRole('option').first();
+  // Walker's own pot comes first and Rhee's, which has a valve but no sensor, is not offered from here.
+  await expect(dialog.getByRole('option')).toHaveCount(1);
   await expect(result).toContainText('Pot 96');
   await expect(result).toContainText('Test');
+  await expect(result).toContainText('Walker Pi');
+  await dialog.getByRole('button', { name: /^Walker Pi/ }).click();
   await expect(result).toContainText('96-d');
   await expect(result).not.toContainText('Watering ready');
   await expect(result).not.toContainText('No sensor linked');
@@ -116,11 +120,34 @@ test('on Walker Pi, pot 96 opens Walker sensor 96-d and offers no valve of any m
   await expect(page.getByRole('heading', { name: 'Walker Pi', exact: true })).toBeVisible();
   const again = await findPot(page, '96');
   await expect(again.getByRole('option')).toHaveCount(1);
-  await expect(again.getByRole('option')).toContainText('96-d');
-  // A pot number that exists on Rhee only is not a Walker pot.
+  await expect(again.getByRole('option')).toContainText('Walker Pi');
+  // A pot number that exists on Rhee only is Rhee's: it is named so, and its link opens Rhee's page.
   await again.getByRole('combobox').fill('65');
+  await expect(again.getByRole('option')).toHaveCount(1);
+  await expect(again.getByRole('option')).toContainText('Rhee Lab');
+  await expect(again.getByRole('option')).toHaveAttribute('href', new RegExp(`pot=Huiqiao-Zone3-Pot65&project=${rhee.project}$`));
+  // Its tab leaves Walker alone.
+  await again.getByRole('button', { name: /^Walker Pi/ }).click();
   await expect(again.getByText('No pot on Walker Pi matches “65”.')).toBeVisible();
   expect(holds).toEqual([]);
+  expect(controllerWrites).toEqual([]);
+});
+
+test('Find pot lays out every system, narrows to one, and never waters a pot of another', async ({ page }) => {
+  const { holds, controllerWrites } = await open(page, rhee, { online: true, path: '/portal?experiment=pan' });
+  await page.getByRole('button', { name: 'Find pot' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('link', { name: 'Pot 65, Huiqiao Pan experiment, Rhee Lab' })).toBeVisible();
+  await expect(dialog.getByRole('link', { name: 'Pot 96, Test, Walker Pi' })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath('all-systems.png') });
+  await dialog.getByRole('button', { name: /^Rhee Lab/ }).click();
+  await expect(dialog.getByRole('link', { name: /Walker Pi/ })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'All systems' }).click();
+  // Walker's pot 96 opens as Walker's sensor, though Rhee's own pot 96 has a working valve.
+  await dialog.getByRole('link', { name: 'Pot 96, Test, Walker Pi' }).click();
+  await expect(dialog.locator('.px-pot-facts')).toContainText('Sensor96-d');
+  await expect(dialog.getByRole('button', { name: /Hold to/ })).toHaveCount(0);
+  for (const hold of holds) expect([hold.projectId, hold.deviceId, hold.action]).toEqual([rhee.project, rhee.device, 'inventory']);
   expect(controllerWrites).toEqual([]);
 });
 

@@ -5,6 +5,7 @@ import type { PortalExperiment } from "../experimentRegistry";
 import type { HomeException } from "../homeExceptions";
 import type { ExperimentTab, PortalRoute } from "../portalRoute";
 import { PortalLink, useCopyRoute } from "./PortalLink";
+import { MoistureRibbon } from "../brand/MoistureRibbon";
 import "./product.css";
 
 export function ExperimentNotFound({ id, loading }: { id: string; loading: boolean }) {
@@ -14,7 +15,8 @@ export function ExperimentNotFound({ id, loading }: { id: string; loading: boole
       {loading ? (
         <p className="px-empty" role="status">Loading the experiment…</p>
       ) : (
-        <div className="px-empty" role="alert">
+        <div className="px-empty has-ribbon" role="alert">
+          <MoistureRibbon />
           <p><b>Experiment “{id}”</b></p>
           <p>Not available to this account</p>
         </div>

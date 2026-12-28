@@ -1,48 +1,29 @@
 import { useEffect, useMemo, useState } from "react";
 import { FindPotDialog } from "../product/FindPotDialog";
 import type { PortalExperiment } from "../experimentRegistry";
-import type { SensorReading } from "../types";
-import { walkerPairings, walkerStudyModel } from "../walkerExperiments";
+import { useOtherPotMachines, type PotSystem } from "../product/SystemsFindPot";
+import { walkerStudyModel } from "../walkerExperiments";
 import type { WalkerLiveSnapshot } from "../walkerObservation";
 import { loadWalkerTraceSnapshot } from "../walkerTraceCache";
 import { useWalkerOverview } from "../WalkerObservationView";
+import { walkerFindPotData } from "./walkerFindPotData";
 
-/** The snapshot's sensors, labels and readings in the shape the pot search reads. */
-export function walkerFindPotData(snapshot: WalkerLiveSnapshot | null) {
-  const sensors = snapshot?.sensors ?? [];
-  const pairings = walkerPairings(sensors);
-  const labels = new Map(sensors.map((sensor) => [sensor.source_pairing_name, sensor.display_label]));
-  const byId = new Map(sensors.map((sensor) => [sensor.source_sensor_id, sensor]));
-  const readings = (snapshot?.series ?? []).flatMap((series) => {
-    const sensor = byId.get(series.source_sensor_id);
-    if (!sensor) return [];
-    return series.points.flatMap((point, index): SensorReading[] => Number.isFinite(point.average) ? [{
-      id: series.source_sensor_id * 1_000_000 + index,
-      event_id: `walker-find-pot:${series.source_sensor_id}:${point.at}`,
-      pairing_name: sensor.source_pairing_name,
-      sensor_key: sensor.sensor_key,
-      raw_value: point.average,
-      calibrated_value: point.average,
-      temperature: null,
-      electrical_conductivity: null,
-      device_recorded_at: point.at,
-      server_received_at: point.at,
-    }] : []);
-  });
-  return { pairings, labels, readings };
-}
+type Props = { onClose: () => void; userId?: string; color?: string | null; /** The other systems this account can open. */ systems?: readonly PotSystem[] };
 
 /**
- * Find pot while Walker Pi is on screen. It searches Walker's own sensors and readings and
- * nothing else: no other machine's pots, and no valve control, because Walker has no valves.
+ * Find pot while Walker Pi is on screen. Walker's own sensors come first and offer no valve control,
+ * because Walker has no valves. A pot of any other system is listed under that system and opens on its page.
  */
-export function WalkerFindPot({ open, onClose, userId }: { open: boolean; onClose: () => void; userId?: string }) {
+export function WalkerFindPot({ open, ...rest }: Props & { open: boolean }) {
   // Nothing is loaded or polled until the search is opened.
-  return open ? <OpenWalkerFindPot onClose={onClose} userId={userId} /> : null;
+  return open ? <OpenWalkerFindPot {...rest} /> : null;
 }
 
-function OpenWalkerFindPot({ onClose, userId }: { onClose: () => void; userId?: string }) {
+const none: readonly PotSystem[] = [];
+
+function OpenWalkerFindPot({ onClose, userId, color = null, systems = none }: Props) {
   const open = true;
+  const others = useOtherPotMachines(open, systems, userId);
   const [snapshot, setSnapshot] = useState<WalkerLiveSnapshot | null>(null);
   const { experiments: studies } = useWalkerOverview();
   useEffect(() => {
@@ -59,6 +40,8 @@ function OpenWalkerFindPot({ onClose, userId }: { onClose: () => void; userId?: 
     open={open}
     onClose={onClose}
     machineName="Walker Pi"
+    machineColor={color}
+    others={others}
     inspectHere
     wateringBlocked="No valves on this machine"
     pairings={data.pairings}

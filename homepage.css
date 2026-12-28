@@ -129,14 +129,14 @@
 .home-page .cinema-actions { justify-content: flex-start; margin-top: 28px; gap: 16px; }
 .home-page .cinema-button {
   min-width: 0;
-  min-height: 46px;
-  padding: 12px 23px;
+  min-height: 44px;
+  padding: 11px 32px;
   border: 1px solid var(--action);
-  border-radius: 999px;
+  border-radius: var(--exact-button-radius, 4px);
   background: var(--action);
   color: #fff;
-  font: 400 17px/1.25 var(--sans);
-  letter-spacing: -.015em;
+  font: 500 15px/1.25 var(--sans);
+  letter-spacing: -.005em;
 }
 .home-page .cinema-button:hover { background: var(--action-hover); border-color: var(--action-hover); color: #fff; }
 .home-page .cinema-text-link { gap: 5px; min-height: 44px; color: var(--action); font: 400 17px/1.25 var(--sans); text-decoration: none; }
@@ -215,7 +215,7 @@
   .home-page .cinema-copy { max-width: 36ch; font-size: 17px; margin-top: 18px; }
   .home-page .cinema-actions { margin-top: 22px; gap: 18px; }
   .home-page .cinema-button, .home-page .cinema-text-link { font-size: 15px; }
-  .home-page .cinema-button { padding: 11px 20px; min-height: 44px; }
+  .home-page .cinema-button { padding: 11px 24px; min-height: 44px; }
   /* A compact landscape frame keeps the equipment and the next section together on phones. */
   .home-page .cinema-photo { height: auto; min-height: 0; aspect-ratio: 3 / 2; border-radius: 14px; overflow: hidden; }
   .home-page .cinema-photo img { object-fit: cover; object-position: var(--mobile-position, center); }

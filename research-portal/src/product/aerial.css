@@ -7,10 +7,10 @@
   --ax-rule: var(--px-rule-strong, rgba(14, 26, 20, 0.22));
   --ax-select: var(--px-action, #2456d6);
   --ax-green: #76ab78;
-  --ax-white: #e2e6e3;
+  --ax-white: #e1e6e2;
   --ax-blue: #568dcb;
   --ax-red: #d46d6d;
-  --ax-neutral: #c9d2cc;
+  --ax-neutral: #ccd5d0;
   --ax-pot: clamp(22px, 2.35vw, 30px);
   --ax-gap: clamp(3px, 0.35vw, 5px);
   display: grid;

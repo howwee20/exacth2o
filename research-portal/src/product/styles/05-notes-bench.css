@@ -49,7 +49,7 @@
   padding: 12px 14px 14px;
   border: 1px solid var(--px-rule-strong);
   border-radius: 10px;
-  background-color: #f7f4ee;
+  background-color: #f6f4ef;
   background-image: linear-gradient(rgba(14, 26, 20, 0.035) 1px, transparent 1px), linear-gradient(90deg, rgba(14, 26, 20, 0.035) 1px, transparent 1px);
   background-size: 23px 23px;
   overflow-x: auto;

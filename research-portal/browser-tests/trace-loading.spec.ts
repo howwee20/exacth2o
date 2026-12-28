@@ -71,7 +71,10 @@ test('active traces are prepared on Home and appear before watering history', as
   const admin = page.locator('.px-admin');
   if (!baseline) {
     await expect(admin.getByText('Visitors', { exact: true })).toBeVisible();
-    await expect(admin.getByText('Used demo', { exact: true }).locator('..')).toContainText('2');
+    await expect(admin.getByText('Visitors', { exact: true }).locator('..')).toContainText('5');
+    // Three numbers and nothing to operate: opening the page is the tile's only button.
+    await expect(admin.locator('.website-analytics-basic-stat > span')).toHaveText(['Visitors', 'Quote clicks', 'Inquiries']);
+    await expect(admin.locator('.is-website-analytics').getByRole('button')).toHaveCount(1);
     await expect(admin.locator('time')).toHaveAttribute('datetime', iso(0));
     // At every width, each number's label stays inside its own column: none runs into the next.
     const size = page.viewportSize()!;
@@ -84,11 +87,8 @@ test('active traces are prepared on Home and appear before watering history', as
       await page.screenshot({ path: testInfo.outputPath(`admin-tiles-${width}.png`) });
     }
     await page.setViewportSize(size);
-    const before = analyticsCalls;
-    await admin.getByRole('button', { name: 'Refresh website analytics', exact: true }).click();
-    await expect.poll(() => analyticsCalls).toBe(before + 1);
-    await expect(admin.getByRole('button', { name: 'Refresh website analytics' })).toBeEnabled();
-    await expect(admin.getByRole('button', { name: 'This browser excluded' })).toHaveAttribute('aria-pressed', 'true');
+    expect(analyticsCalls).toBeGreaterThan(0);
+    expect(await page.evaluate(() => localStorage.getItem('exacth2o.analytics.excluded.v2'))).toBe('1');
   }
   await page.screenshot({ path: testInfo.outputPath('analytics-freshness.png'), fullPage: true });
   expect(writes).toEqual([]);

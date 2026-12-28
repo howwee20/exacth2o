@@ -18,7 +18,7 @@
 .calibration-candidate-copy > span,
 .calibration-set-card > div > span,
 .calibration-new-study > span {
-  color: #728096;
+  color: #718096;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-weight: 700;
@@ -48,7 +48,7 @@
 .calibration-pairs-card,
 .calibration-candidate-card,
 .calibration-set-card {
-  border: 1px solid #e5e9ee;
+  border: 1px solid #e8edf5;
   border-radius: 10px;
   background: #ffffff;
   box-shadow: 0 2px 10px rgba(24, 39, 31, 0.035);
@@ -79,8 +79,8 @@
   min-width: 26px;
   padding: 5px 7px;
   border-radius: 999px;
-  background: #f0f4f7;
-  color: #516071;
+  background: #f5f5f7;
+  color: #566377;
   font-size: 0.72rem;
   text-align: center;
 }
@@ -92,7 +92,7 @@
   padding: 12px;
   border: 1px solid transparent;
   border-radius: 11px;
-  background: #f7f9fa;
+  background: #f5f5f7;
   color: #28332d;
   cursor: pointer;
   text-align: left;
@@ -100,8 +100,8 @@
 
 .calibration-study-list > button:hover,
 .calibration-study-list > button.is-active {
-  border-color: #bcdcca;
-  background: #f0faf4;
+  border-color: #bfdcca;
+  background: #edf6ef;
 }
 
 .calibration-study-list > button strong {
@@ -112,12 +112,12 @@
 }
 
 .calibration-study-list > button span {
-  color: #667468;
+  color: #627368;
   font-size: 0.75rem;
 }
 
 .calibration-study-list > button em {
-  color: #1f8058;
+  color: #258155;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
   font-style: normal;
@@ -128,18 +128,18 @@
   gap: 10px;
   margin-top: 8px;
   padding-top: 14px;
-  border-top: 1px solid #e8ecea;
+  border-top: 1px solid #edf1ee;
 }
 
 .calibration-new-study > strong {
-  color: #2d3731;
+  color: #28332d;
   font-size: 0.82rem;
 }
 
 .calibration-new-study label {
   display: grid;
   gap: 5px;
-  color: #66716b;
+  color: #6b746e;
   font-size: 0.7rem;
   font-weight: 650;
 }
@@ -149,10 +149,10 @@
   width: 100%;
   min-width: 0;
   min-height: 38px;
-  border: 1px solid #e0e6e2;
+  border: 1px solid #e1e6e2;
   border-radius: 9px;
   background: #fff;
-  color: #202b25;
+  color: #1d2a24;
   font-size: 0.77rem;
 }
 
@@ -179,7 +179,7 @@
 
 .calibration-progress-card p {
   margin-top: 5px;
-  color: #6a756e;
+  color: #6b746e;
   font-size: 0.78rem;
 }
 
@@ -194,12 +194,12 @@
 }
 
 .calibration-progress-value small {
-  color: #99a49e;
+  color: #9aa39e;
   font-size: 0.85rem;
 }
 
 .calibration-progress-value span {
-  color: #77837c;
+  color: #7a8780;
   font-size: 0.68rem;
 }
 
@@ -209,14 +209,14 @@
   bottom: 0;
   left: 0;
   height: 5px;
-  background: #edf1ef;
+  background: #edf1ee;
 }
 
 .calibration-progress-track span {
   display: block;
   height: 100%;
   border-radius: 0 999px 999px 0;
-  background: linear-gradient(90deg, #1f8b5d, #6bc999);
+  background: linear-gradient(90deg, #1f8a5c, #6bc999);
   transition: width 0.3s ease;
 }
 
@@ -233,13 +233,13 @@
 }
 
 .calibration-upload-card p {
-  color: #68736c;
+  color: #6b746e;
   font-size: 0.8rem;
   line-height: 1.5;
 }
 
 .calibration-upload-card > span {
-  color: #88928d;
+  color: #8d9693;
   font-size: 0.7rem;
 }
 
@@ -251,8 +251,8 @@
   gap: 8px;
   border: 1px dashed #8fbaa3;
   border-radius: 10px;
-  background: #f6fcf8;
-  color: #1c7450;
+  background: #f5f9f7;
+  color: #17704c;
   cursor: pointer;
   font-size: 0.8rem;
   font-weight: 750;
@@ -272,7 +272,7 @@
 
 .calibration-pairs-card > .calibration-section-heading {
   padding: 18px 20px;
-  border-bottom: 1px solid #edf0ee;
+  border-bottom: 1px solid #edf1ee;
 }
 
 .calibration-table-wrap {
@@ -289,8 +289,8 @@
 .calibration-table-wrap th,
 .calibration-table-wrap td {
   padding: 10px 11px;
-  border-bottom: 1px solid #edf0ee;
-  color: #66726b;
+  border-bottom: 1px solid #edf1ee;
+  color: #6b746e;
   text-align: left;
   white-space: nowrap;
 }
@@ -299,17 +299,17 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #fafbf9;
-  color: #87918b;
+  background: #f5f9f7;
+  color: #829089;
   font-size: 12px;
 }
 
 .calibration-table-wrap td strong {
-  color: #26312b;
+  color: #28332d;
 }
 
 .calibration-table-wrap tr.is-unmatched {
-  background: #fff9f4;
+  background: #fffaf1;
 }
 
 .calibration-table-wrap td em {
@@ -330,8 +330,8 @@
 }
 
 .calibration-table-wrap td button:hover {
-  background: #fff0f0;
-  color: #ad3030;
+  background: #fbeceb;
+  color: #ac3333;
 }
 
 .calibration-empty {
@@ -339,16 +339,16 @@
   justify-items: center;
   gap: 7px;
   padding: 38px 20px;
-  color: #849089;
+  color: #829089;
   text-align: center;
 }
 
 .calibration-empty-workspace {
   min-height: 420px;
   align-content: center;
-  border: 1px dashed #cfdbd4;
+  border: 1px dashed #d3dfd8;
   border-radius: 14px;
-  background: #fbfdfc;
+  background: #ffffff;
 }
 
 .calibration-empty h3 {
@@ -377,20 +377,20 @@
 
 .calibration-candidate-copy p,
 .calibration-set-card p {
-  color: #6a756e;
+  color: #6b746e;
   font-size: 0.79rem;
   line-height: 1.5;
 }
 
 .calibration-candidate-copy small {
-  color: #8a948e;
+  color: #8d9693;
   font-size: 0.69rem;
 }
 
 .calibration-equation-panel {
   min-width: 0;
-  border-left: 1px solid #e4eae6;
-  background: #f8faf9;
+  border-left: 1px solid #e1e6e2;
+  background: #ffffff;
   color: #34423a;
 }
 
@@ -402,28 +402,28 @@
 }
 
 .calibration-equation-panel span {
-  color: #728078;
+  color: #718078;
   font-size: 0.7rem;
 }
 
 .calibration-equation-panel > div > b {
   padding: 5px 8px;
   border-radius: 999px;
-  background: #e8eeeb;
-  color: #58665e;
+  background: #edf1ee;
+  color: #56645c;
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
 
 .calibration-equation-panel > div > b.is-ready {
-  background: #dff3e8;
-  color: #176b49;
+  background: #dceee6;
+  color: #1a6b4a;
 }
 
 .calibration-equation-panel code {
   overflow-x: auto;
   padding: 16px 0;
-  color: #176b49;
+  color: #1a6b4a;
   font-variant-numeric: tabular-nums;
   font-size: 0.9rem;
   line-height: 1.5;
@@ -440,14 +440,14 @@
   display: grid;
   gap: 2px;
   padding: 8px;
-  border: 1px solid #dfe6e2;
+  border: 1px solid #e1e6e2;
   border-radius: 8px;
   background: #ffffff;
   font-size: 0.62rem;
 }
 
 .calibration-metrics b {
-  color: #29362f;
+  color: #28332d;
   font-size: 0.75rem;
 }
 
@@ -455,7 +455,7 @@
   min-height: 112px;
   display: grid;
   place-items: center;
-  color: #8ea097;
+  color: #94a299;
   font-size: 0.78rem;
   text-align: center;
 }
@@ -467,7 +467,7 @@
   gap: 16px;
   padding: 18px 20px;
   border-color: #eadfbf;
-  background: #fffdf7;
+  background: #fffaf1;
 }
 
 @media (max-width: 1120px) {
@@ -495,7 +495,7 @@
   }
 
   .calibration-equation-panel {
-    border-top: 1px solid #e4eae6;
+    border-top: 1px solid #e1e6e2;
     border-left: 0;
   }
 
@@ -595,21 +595,21 @@
   gap: 10px;
   padding: 14px 16px;
   color: #172033;
-  background: #f8fbff;
+  background: #f5f5f7;
 }
 
 .settings-callout.is-warning {
-  border-color: #f1d7aa;
+  border-color: #ecd5a8;
   background: #fffaf1;
 }
 
 .settings-callout.is-success {
   border-color: #bce9c8;
-  background: #f5fcf7;
+  background: #f5f9f7;
 }
 
 .settings-callout.is-error {
-  border-color: #f2c7c7;
+  border-color: #f0caca;
   background: #fff6f6;
 }
 
@@ -664,7 +664,7 @@
 
 .settings-danger-button {
   border-color: #f0caca;
-  background: #fff8f8;
+  background: #fff6f6;
   color: #b42318;
 }
 
@@ -679,7 +679,7 @@
 }
 
 .settings-danger-button:hover {
-  background: #fff0f0;
+  background: #fbeceb;
 }
 
 .settings-secondary-button:disabled,
@@ -797,7 +797,7 @@
 .settings-table th {
   color: #64748b;
   font-weight: 650;
-  background: #faf9f6;
+  background: #f6f4ef;
 }
 
 .settings-table td:first-child {
@@ -844,7 +844,7 @@
 }
 
 .banner.error {
-  background: #fff1f0;
+  background: #fbeceb;
   color: #9f1f17;
   border: 1px solid #f2b8b5;
 }

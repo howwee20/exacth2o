@@ -1,0 +1,44 @@
+/* Find a pot: a tab for each system with its Home colour down the left, then its pots tinted by experiment. */
+.px-dialog.px-find { width: min(680px, 100%); }
+.px-dialog.px-find:has(> .px-find-systems) { width: min(760px, 100%); }
+
+.px-find-systems { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.px-find-system {
+  position: relative; display: inline-flex; align-items: baseline; gap: 8px; min-height: 36px; padding: 7px 12px 7px 17px; overflow: hidden;
+  border: 1px solid #e5e5e7; border-radius: 10px; background: #fff; color: var(--px-text); font: 500 14px/1.4 var(--px-sans); cursor: pointer;
+}
+.px-find-system::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 5px; background: var(--machine-color); }
+.px-find-system.is-all { padding-left: 12px; }
+.px-find-system.is-all::before { display: none; }
+.px-find-system small { color: var(--px-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.px-find-system:hover { border-color: color-mix(in srgb, var(--machine-color, #6e6e73) 45%, #fff); }
+.px-find-system[aria-pressed="true"] { border-color: var(--machine-color, #6e6e73); background: color-mix(in srgb, var(--machine-color, #6e6e73) 12%, #fff); }
+.px-find-system:focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; }
+
+.px-find-browse { display: grid; gap: 22px; max-height: min(520px, 58dvh); overflow-y: auto; }
+.px-find-machine { display: grid; gap: 14px; }
+.px-find-systems ~ .px-find-browse .px-find-machine { padding-left: 14px; border-left: 5px solid var(--machine-color); border-radius: 3px; }
+.px-find-machine > p { margin: 0; }
+.px-find-machine h3 { margin: 0; color: var(--px-text); font: 600 16px/1.3 var(--px-sans); letter-spacing: -.015em; }
+.px-find-group h4 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 7px; color: var(--px-text); font: 500 13.5px/1.4 var(--px-sans); }
+.px-find-group h4 small { color: var(--px-muted); font-size: 12px; font-weight: 400; }
+.px-find-group ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); gap: 5px; margin: 0; padding: 2px; list-style: none; }
+.px-find-group a {
+  display: grid; place-items: center; min-height: 34px; border: 1px solid color-mix(in srgb, var(--pot-color) 45%, #fff); border-radius: 8px;
+  background: color-mix(in srgb, var(--pot-color) 16%, #fff); color: var(--px-text); font: 500 13.5px/1 var(--px-sans); font-variant-numeric: tabular-nums; text-decoration: none;
+}
+.px-find-group a:hover { background: color-mix(in srgb, var(--pot-color) 34%, #fff); }
+.px-find-group a:focus-visible { outline: 2px solid #0071e3; outline-offset: 1px; }
+
+.px-find .px-results a, .px-find .px-results a:has(.px-result-vwc) { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 10px 9px 16px; overflow: hidden; }
+.px-find .px-results a::before { content: ""; position: absolute; inset: 5px auto 5px 0; width: 5px; border-radius: 3px; background: var(--machine-color); }
+.px-find .px-results b { flex: none; min-width: 52px; }
+.px-find .px-results .px-result-where { display: flex; flex: 1 1 0; align-items: center; gap: 8px; min-width: 0; }
+.px-find .px-results .px-result-where::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--pot-color); }
+.px-find .px-results :is(.px-result-vwc, .px-result-system, .px-route-badge) { flex: none; }
+.px-find .px-results .px-result-system { min-width: 76px; text-align: right; }
+@media (max-width: 520px) {
+  .px-find .px-results a, .px-find .px-results a:has(.px-result-vwc) { flex-wrap: wrap; gap: 2px 10px; }
+  .px-find .px-results .px-result-where { flex-basis: 60%; }
+  .px-find .px-results .px-result-system { min-width: 0; }
+}

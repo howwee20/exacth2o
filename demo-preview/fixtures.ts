@@ -55,7 +55,7 @@ export const experiments: any[] = [
 ].map(e => ({ ...e, databaseId: `demo-${e.id}`, currentVersion: 1, currentRevisionId: `revision-${e.id}`,
   status: e.id === 'experiment-1' ? 'published_sensing' : 'active', startedAt: stamp(startFor(e.id)),
   count: e.assignments.length, groupNames: [e.id], pairingNames: e.assignments.map(a => a.pairing_name),
-  assignments: e.assignments.map(a => ({ ...a, sensor_key_snapshot: `sample:${a.pot_number}`, valve_key_snapshot: `sample-valve:${a.pot_number}` })),
+  assignments: e.assignments.map(a => ({ ...a, sensor_key_snapshot: `sensor:${a.pot_number}`, valve_key_snapshot: `valve:${a.pot_number}` })),
 }));
 for (const e of experiments) e.currentSpec = { name: e.name, description: e.shortDescription, mode: e.mode,
   start_date: e.startedAt, visibility_roles: ['admin', 'researcher'], controller_changes_requested: false,
@@ -63,8 +63,8 @@ for (const e of experiments) e.currentSpec = { name: e.name, description: e.shor
 const assignments = new Map<number, any>(experiments.flatMap(e => e.assignments.map((a: any) => [a.pot_number, a])));
 const pairings = experiments.flatMap(e => e.assignments.map((a: any) => ({
   id: a.pot_number, name: a.pairing_name, zone: a.zone, pot_number: a.pot_number, group_name: e.id,
-  source_sensor_id: a.pot_number, sensor_key: `sample:${a.pot_number}`,
-  source_valve_id: a.pot_number, valve_key: `sample-valve:${a.pot_number}`,
+  source_sensor_id: a.pot_number, sensor_key: `sensor:${a.pot_number}`,
+  source_valve_id: a.pot_number, valve_key: `valve:${a.pot_number}`,
   wtc_percent_limit: e.id === 'experiment-1' ? -999999 : a.target_vwc_percent,
   valve_open_time_ms: e.id === 'experiment-1' ? 0 : 2000,
   measurement_interval_ms: a.measurement_interval_minutes * minute,
@@ -191,7 +191,7 @@ experiments[1].comparisonPresets = [{ name: 'Early vs delayed recovery', pairing
 experiments[2].comparisonPresets = [{ name: 'Crop water use', pairingNames: ['Pot 101', 'Pot 109', 'Pot 117'] }];
 export const recordTables: Record<string, any[]> = {
   experiment_revisions: experiments.map(e => ({ id: e.currentRevisionId, experiment_id: e.databaseId, version: 1,
-    source: e.id === 'experiment-1' ? 'recorded source replay' : 'derived demo simulation', created_at: e.startedAt, created_by: 'demo-account' })),
+    source: e.id === 'experiment-1' ? 'recorded source replay' : 'derived simulation', created_at: e.startedAt, created_by: 'demo-account' })),
   project_control_commands: [],
   experiment_assignments: experiments.flatMap(e => e.assignments.map((a: any) => ({ ...a, experiment_id: e.databaseId,
     revision_id: e.currentRevisionId, calibration_name_snapshot: null }))),
