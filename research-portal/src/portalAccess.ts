@@ -16,3 +16,18 @@ export function hasProjectDataReadAccess(role: PortalRole | null | undefined) {
 export function hasSalesSupportAccess(role: PortalRole | null | undefined, approved: unknown) {
   return role === "admin" && approved === true;
 }
+
+/** Use the stable membership order, independent of the machine selected in the URL.
+ * An admin role alone never authorizes customer data. Stop at the first approved inbox.
+ */
+export async function resolveSalesSupportProject(
+  memberships: readonly { project_id: string; role: string }[],
+  checkStaff: (projectId: string) => Promise<unknown>,
+): Promise<string | null> {
+  for (const { project_id, role } of memberships) {
+    if (role !== "admin" || !project_id) continue;
+    const approved = await checkStaff(project_id).catch(() => false);
+    if (hasSalesSupportAccess(role, approved)) return project_id;
+  }
+  return null;
+}

@@ -2,7 +2,6 @@ import { useCallback,useEffect,useRef,useState } from "react";
 import { supabaseQueryTimeoutMs,supportPollMs } from "./portalConstants";
 import { errorMessage } from "./portalFormat";
 import { initialSalesSupportData } from "./portalState";
-import type { PortalAccess } from "./portalTypes";
 import { type QuoteRequestRow,type SalesSupportData,type SupportMessageRow,type SupportThreadRow } from "./portalTypes";
 import { supabase } from "./supabase";
 import { withSupabaseTimeout } from "./supabaseTimeout";
@@ -10,15 +9,13 @@ import { scheduleVisiblePolling } from "./visiblePolling";
 
 
 
-/** SalesSupport owns this workspace behavior; App supplies the current scope. */
+/** A null project disables all reads, writes and subscriptions. */
 type Context = {
-  canUseSalesSupport: boolean;
-  activeProjectId: string;
-  portalAccess: PortalAccess;
-  sessionReady: boolean;
+  salesSupportProjectId: string | null;
+  userId?: string;
 };
 
-export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAccess, sessionReady }: Context) {
+export function useSalesSupport({ salesSupportProjectId, userId }: Context) {
   const salesSupportLoadId = useRef(0);
 
   const [salesSupportData, setSalesSupportData] = useState<SalesSupportData>(initialSalesSupportData);
@@ -29,7 +26,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
 
   const loadSalesSupport = useCallback(async (options: { silent?: boolean } = {}) => {
     const loadId = ++salesSupportLoadId.current;
-    if (!canUseSalesSupport || !activeProjectId) {
+    if (!salesSupportProjectId) {
       setSalesSupportData(initialSalesSupportData);
       return;
     }
@@ -46,7 +43,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
           supabase
             .from("quote_requests")
             .select("id, project_id, created_at, updated_at, name, email, phone, organization, application, timeline, message, source_url, referrer, notification_email, notification_status, notification_error, status, priority")
-            .eq("project_id", activeProjectId)
+            .eq("project_id", salesSupportProjectId)
             .order("created_at", { ascending: false })
             .limit(40),
           supabaseQueryTimeoutMs,
@@ -56,7 +53,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
           supabase
             .from("support_threads")
             .select("id, project_id, created_at, updated_at, last_message_at, source, status, priority, request_type, subject, customer_name, customer_email, customer_phone, customer_organization, quote_request_id, last_message_preview, last_message_from_email, last_message_subject, metadata")
-            .eq("project_id", activeProjectId)
+            .eq("project_id", salesSupportProjectId)
             .order("last_message_at", { ascending: false })
             .limit(40),
           supabaseQueryTimeoutMs,
@@ -66,7 +63,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
           supabase
             .from("support_messages")
             .select("id, thread_id, project_id, created_at, direction, channel, from_email, from_name, to_emails, subject, body_text, body_html, metadata")
-            .eq("project_id", activeProjectId)
+            .eq("project_id", salesSupportProjectId)
             .order("created_at", { ascending: false })
             .limit(80),
           supabaseQueryTimeoutMs,
@@ -90,12 +87,12 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
     } finally {
       if (!silent && loadId === salesSupportLoadId.current) setSalesSupportLoading(false);
     }
-  }, [activeProjectId, canUseSalesSupport]);
+  }, [salesSupportProjectId]);
 
   const deleteQuoteRequest = useCallback(async (quoteId: string) => {
-    if (!canUseSalesSupport || !activeProjectId) throw new Error("Sales & Support access is required to delete quotes.");
+    if (!salesSupportProjectId) throw new Error("Sales & Support access is required to delete quotes.");
     const { error } = await withSupabaseTimeout(
-      supabase.rpc("delete_quote_request", { p_project_id: activeProjectId, p_quote_id: quoteId }),
+      supabase.rpc("delete_quote_request", { p_project_id: salesSupportProjectId, p_quote_id: quoteId }),
       supabaseQueryTimeoutMs,
       "Delete quote request",
     );
@@ -111,7 +108,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
       };
     });
     void loadSalesSupport({ silent: true });
-  }, [activeProjectId, canUseSalesSupport, loadSalesSupport]);
+  }, [salesSupportProjectId, loadSalesSupport]);
 
   useEffect(() => {
     // Discard in-flight responses and cached customer details across permission/project changes.
@@ -119,30 +116,30 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
     setSalesSupportData(initialSalesSupportData);
     setSalesSupportError(null);
     setSalesSupportLoading(false);
-  }, [activeProjectId, canUseSalesSupport, portalAccess?.userId]);
+  }, [salesSupportProjectId, userId]);
 
   useEffect(() => {
-    if (!sessionReady || !canUseSalesSupport) return;
+    if (!salesSupportProjectId) return;
     void loadSalesSupport();
-  }, [canUseSalesSupport, loadSalesSupport, sessionReady]);
+  }, [salesSupportProjectId, loadSalesSupport, userId]);
 
   useEffect(() => {
-    if (!sessionReady || !canUseSalesSupport) return undefined;
+    if (!salesSupportProjectId) return undefined;
     return scheduleVisiblePolling(() => loadSalesSupport({ silent: true }), supportPollMs);
-  }, [canUseSalesSupport, loadSalesSupport, sessionReady]);
+  }, [salesSupportProjectId, loadSalesSupport]);
 
   useEffect(() => {
-    if (!sessionReady || !canUseSalesSupport || !activeProjectId) return undefined;
+    if (!salesSupportProjectId) return undefined;
 
     const channel = supabase
-      .channel(`exacth2o-sales-support-live-${activeProjectId}`)
+      .channel(`exacth2o-sales-support-live-${salesSupportProjectId}`)
       .on(
         "postgres_changes",
         {
           event: "*",
           schema: "public",
           table: "support_threads",
-          filter: `project_id=eq.${activeProjectId}`,
+          filter: `project_id=eq.${salesSupportProjectId}`,
         },
         () => {
           void loadSalesSupport({ silent: true });
@@ -154,7 +151,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
           event: "*",
           schema: "public",
           table: "quote_requests",
-          filter: `project_id=eq.${activeProjectId}`,
+          filter: `project_id=eq.${salesSupportProjectId}`,
         },
         () => {
           void loadSalesSupport({ silent: true });
@@ -165,7 +162,7 @@ export function useSalesSupport({ canUseSalesSupport, activeProjectId, portalAcc
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [activeProjectId, canUseSalesSupport, loadSalesSupport, sessionReady]);
+  }, [salesSupportProjectId, loadSalesSupport]);
 
   return { salesSupportData, setSalesSupportData, salesSupportLoading, setSalesSupportLoading, salesSupportError, setSalesSupportError, deleteQuoteRequest };
 }

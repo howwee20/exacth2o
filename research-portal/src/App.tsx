@@ -41,7 +41,7 @@ import { FeatureBoundary,FeatureLoading,lazyFeature } from "./lazyFeature";
 import { formatMeasurementTime } from "./measurementFreshness";
 import { usePageClock } from "./pageClock";
 import { readingsForPairings } from "./pairingHistory";
-import { hasExperimentSettingsAccess,hasProjectDataReadAccess,hasSalesSupportAccess } from "./portalAccess";
+import { hasExperimentSettingsAccess,hasProjectDataReadAccess } from "./portalAccess";
 import { fullTimeWindow,rememberEmailKey } from "./portalConstants";
 import { type DataMode,rollingExperimentHistoryMs,visibleExperimentPairings } from "./portalData";
 import { errorMessage,freshControllerState,runtimeStateIsFresh } from "./portalFormat";
@@ -390,7 +390,8 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
   const isAdmin = portalAccess?.role === "admin";
   const chamberAllowed = portalAccess?.gasMixerAllowed === true && portalAccess.email?.trim().toLowerCase() === "alamriek@msu.edu";
-  const canUseSalesSupport = !accessLoading && hasSalesSupportAccess(portalAccess?.role, portalAccess?.salesSupportAllowed);
+  const salesSupportProjectId = sessionReady && !accessLoading && portalAccess?.userId
+    ? portalAccess.salesSupportProjectId ?? null : null;
   const projectAccess = portalAccess?.accessScope === "project";
   const canReadProjectData = projectAccess && hasProjectDataReadAccess(portalAccess?.role);
   const canUseExperimentSettings = !isDemo && projectAccess && hasExperimentSettingsAccess(portalAccess?.role);
@@ -548,7 +549,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const { accessCheckError, loadPortalAccess } = usePortalAccess({ setAccessLoading, recoverPortalSession, setPortalAccess, expirePortalSession, setExperimentCatalog, setExperimentBuilderOpen, setEditingExperiment, setExperimentCatalogError });
   const { loadDeviceSyncState, loadValveEvents } = useControllerStatus({ isAdmin, activeProjectId, activeDeviceId, setHealthError, scopeKeyRef, setHealthHistory, setHealthSnapshot, canReadDeviceState: !isDemo && canReadProjectData, setRuntimeState, setConfigState, canReadProjectData, setValveEvents, valveEventsRef, valveLoadInFlightRef, sessionReady, portalView, experimentGraphMode });
 
-  const { salesSupportData, setSalesSupportData, salesSupportLoading, setSalesSupportLoading, salesSupportError, setSalesSupportError, deleteQuoteRequest } = useSalesSupport({ canUseSalesSupport, activeProjectId, portalAccess, sessionReady });
+  const { salesSupportData, setSalesSupportData, salesSupportLoading, setSalesSupportLoading, salesSupportError, setSalesSupportError, deleteQuoteRequest } = useSalesSupport({ salesSupportProjectId, userId: portalAccess?.userId });
   const { runPortalRefresh, runPortalRefreshRef, refresh } = usePortalReadings({ activeProjectId, activeDeviceId, scopeKeyRef, loadTokenRef, setError, setLoading, dataRef, selectedMode, recoverPortalSession, setConfigState, setData, setLastSuccessfulCheckAt, setRefreshFailedAt, expirePortalSession, realtimeRefreshInFlightRef, refreshInFlightRef, pendingRefreshRef, sessionReady, canReadProjectData, watchdogRefreshCountRef });
 
   runPortalRefreshRef.current = runPortalRefresh;
@@ -952,8 +953,28 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return <main className="px-shell">{portalHeader}<ChamberHealthView onBack={() => setPortalView("home")} /></main>;
   }
 
+  const supportPage = salesSupportProjectId && portalView === "support" ? (
+    <FeatureBoundary name="Sales & Support">
+      <SalesSupportView
+        key={`${portalAccess.userId}:${salesSupportProjectId}`}
+        data={salesSupportData}
+        loading={salesSupportLoading}
+        error={salesSupportError}
+        onDeleteQuote={deleteQuoteRequest}
+        onBackHome={() => setPortalView("home")}
+        projectId={salesSupportProjectId}
+        userId={portalAccess.userId}
+      />
+    </FeatureBoundary>
+  ) : null;
+
+  // A staff member may have a limited role on this machine. Keep its Admin tools private.
+  const supportShortcut = salesSupportProjectId ? <div className="px-home-view">
+    <button type="button" className="px-home-button" onClick={() => setPortalView("support")} aria-label="Open sales and support">Sales &amp; support</button>
+  </div> : null;
+  if (!projectAccess && supportPage) return <main className="px-shell">{portalHeader}{supportPage}</main>;
   if (!projectAccess && portalAccess.walkerResearcher) {
-    return <main className="px-shell">{portalHeader}{walkerPage ?? <MachineHome>
+    return <main className="px-shell">{portalHeader}{walkerPage ?? <MachineHome switcher={supportShortcut}>
       <WalkerMachineTile userId={portalAccess.userId} />
       {chamberAllowed && <MachineTile name="Chamber" detail="Gas mixer" to={{ view: "chamber" }} healthTo={{ view: "chamber-health" }} />}
     </MachineHome>}</main>;
@@ -962,6 +983,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     return (
       <main className="dashboard-shell portal-admin-shell">
         {portalHeader}
+        {supportShortcut}
         <GasMixerResearcherHome
           allowed={chamberAllowed}
           onOpen={() => setPortalView("chamber")}
@@ -1268,22 +1290,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
     );
   }
 
-  if (canUseSalesSupport && portalView === "support") {
-    return productShell(
-        <FeatureBoundary name="Sales & Support">
-          <SalesSupportView
-            key={`${portalAccess?.userId}:${activeProjectId}`}
-            data={salesSupportData}
-            loading={salesSupportLoading}
-            error={salesSupportError}
-            onDeleteQuote={deleteQuoteRequest}
-            onBackHome={() => setPortalView("home")}
-            projectId={activeProjectId}
-            userId={portalAccess?.userId}
-          />
-        </FeatureBoundary>
-    );
-  }
+  if (supportPage) return productShell(supportPage);
 
   if (walkerPage) return productShell(walkerPage);
   if (route.view === "machine-traces" && projectAccess) return productShell(<FeatureBoundary name="Machine probe traces">
@@ -1453,7 +1460,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
 
   const newQuoteCount = salesSupportData.quotes.filter((item) => (item.status ?? "new") === "new").length;
   const adminRows = <div className="px-admin-tiles">
-    {canUseSalesSupport ? <button type="button" className="px-admin-tile" onClick={() => setPortalView("support")} aria-label="Open sales and support">
+    {salesSupportProjectId ? <button type="button" className="px-admin-tile" onClick={() => setPortalView("support")} aria-label="Open sales and support">
       <span className="px-admin-tile-head"><strong>Sales &amp; support</strong><ArrowRight size={16} aria-hidden="true" /></span>
       <span className="px-admin-stats">
         <span><strong>{salesSupportLoading ? "—" : newSupportCount + newQuoteCount}</strong><span>New</span></span>
@@ -1475,7 +1482,7 @@ export default function App({ initialFindPot = false }: { initialFindPot?: boole
   const homeSwitcher = isAdmin ? <div className="px-home-view"><div className="chart-view-toggle" aria-label="Home view">
     <button type="button" className={homeAdmin ? "" : "is-selected"} aria-pressed={!homeAdmin} onClick={() => setHomeAdmin(false)}>List</button>
     <button type="button" className={homeAdmin ? "is-selected" : ""} aria-pressed={homeAdmin} onClick={() => setHomeAdmin(true)}>Admin</button>
-  </div></div> : null;
+  </div></div> : supportShortcut;
   if (isAdmin && homeAdmin) {
     return productShell(<MachineHome switcher={homeSwitcher} wide>
       <div className="px-admin">

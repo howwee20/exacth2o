@@ -85,7 +85,8 @@ export type PortalAccess = {
   accessScope: string;
   walkerResearcher?: boolean;
   gasMixerAllowed: boolean;
-  salesSupportAllowed?: boolean;
+  /** The staff-approved inbox, independent of the current machine's projectId. */
+  salesSupportProjectId?: string | null;
 } | null;
 
 export type InviteAcceptResponse = {

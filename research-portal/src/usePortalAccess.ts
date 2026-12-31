@@ -4,7 +4,7 @@ import {
 isSessionAuthorizationError
 } from "./authSession";
 import { type PortalExperiment } from "./experimentRegistry";
-import { parsePortalRole } from "./portalAccess";
+import { parsePortalRole, resolveSalesSupportProject } from "./portalAccess";
 import { portalAccessTimeoutMs } from "./portalConstants";
 import { needsProjectDirectory,projectDirectoryIds,scopedProjectDirectory,selectPortalAccessRow,selectProjectDevice } from "./portalProjectContext";
 import { seedMachineIdentities } from "./machineIdentityStore";
@@ -94,14 +94,15 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
           }), portalAccessTimeoutMs, "Gas mixer access",
         ).catch(() => null);
         const gas_mixer_allowed = mixerAccess?.error == null && mixerAccess?.data === true;
-        // A failed capability check hides only the inbox; research access remains usable.
-        const supportAccess = accessRow.role === "admin" ? await withSupabaseTimeout(
-          supabase.rpc("is_sales_support_staff", { check_project_id: accessRow.project_id }),
-          portalAccessTimeoutMs, "Sales & Support access",
-        ).catch(() => null) : null;
-        const sales_support_allowed = supportAccess?.error == null && supportAccess?.data === true;
+        const sales_support_project_id = await resolveSalesSupportProject(accessResponse.data ?? [], async projectId => {
+          const { data, error } = await withSupabaseTimeout(
+            supabase.rpc("is_sales_support_staff", { check_project_id: projectId }),
+            portalAccessTimeoutMs, "Sales & Support access",
+          );
+          return error == null && data === true;
+        });
         if (accessRow.access_scope !== "project") {
-          return { data: { ...accessRow, walkerResearcher, device_id: null, gas_mixer_allowed, sales_support_allowed, user_id: signedInUserId, project_name, project_directory } };
+          return { data: { ...accessRow, walkerResearcher, device_id: null, gas_mixer_allowed, sales_support_project_id, user_id: signedInUserId, project_name, project_directory } };
         }
 
         const deviceResponse = await withSupabaseTimeout(
@@ -130,7 +131,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
             ...accessRow,
             walkerResearcher,
             gas_mixer_allowed,
-            sales_support_allowed,
+            sales_support_project_id,
             user_id: signedInUserId,
             project_name,
             project_directory,
@@ -166,7 +167,7 @@ export function usePortalAccess({ setAccessLoading, recoverPortalSession, setPor
         accessScope: response.data?.access_scope ?? "none",
         walkerResearcher: response.data?.walkerResearcher === true,
         gasMixerAllowed: response.data?.gas_mixer_allowed === true,
-        salesSupportAllowed: response.data?.sales_support_allowed === true,
+        salesSupportProjectId: response.data?.sales_support_project_id ?? null,
       };
       if (!access.projectId) {
         setPortalAccess(null);
